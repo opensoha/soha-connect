@@ -5,11 +5,13 @@
 		<key>CFBundleExecutable</key>
 		<string>soha-app</string>
 		<key>CFBundleGetInfoString</key>
-		<string>Phase 1 technical preview</string>
+		<string>Soha</string>
 		<key>CFBundleIconFile</key>
 		<string>icons</string>
 		<key>CFBundleIdentifier</key>
 		<string>com.opensoha.app</string>
+		<key>CFBundleDisplayName</key>
+		<string>Soha</string>
 		<key>CFBundleName</key>
 		<string>Soha</string>
 		<key>CFBundlePackageType</key>

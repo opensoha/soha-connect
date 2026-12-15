@@ -399,6 +399,82 @@ export function openMeshInboxWindow(): Promise<{ status: "opened" }> {
   return hostRequest("/app/v1/assistant-mesh/open-inbox", jsonRequest({}));
 }
 
+export interface HostTrayStateInput {
+  locale: "zh_CN" | "en_US";
+  connectionStatus: string;
+  serverLabel: string;
+  pendingCount: number;
+}
+
+export function updateHostTrayState(
+  input: HostTrayStateInput,
+): Promise<{ status: "updated" }> {
+  return hostRequest("/app/v1/host/tray-state", jsonRequest(input));
+}
+
+export function showCompanionWindow(): Promise<{ status: "shown" }> {
+  return hostRequest("/app/v1/host/companion/show", jsonRequest({}));
+}
+
+export function hideCompanionWindow(): Promise<{ status: "hidden" }> {
+  return hostRequest("/app/v1/host/companion/hide", jsonRequest({}));
+}
+
+export interface HostNotificationCapability {
+  supported: boolean;
+  platform: string;
+  permission: string;
+  clickNavigationSupported: boolean;
+  reason?: string;
+}
+
+export interface HostNotificationInput {
+  id: string;
+  category: "approval" | "mesh_inquiry" | "delegation";
+  title: string;
+  body: string;
+  targetPath: string;
+}
+
+export function getNotificationCapability(): Promise<HostNotificationCapability> {
+  return hostRequest("/app/v1/host/notifications/capability");
+}
+
+export function sendHostNotification(
+  input: HostNotificationInput,
+): Promise<{ status: "sent" | "deduped" | "throttled" | "unsupported"; reason?: string }> {
+  return hostRequest("/app/v1/host/notifications/send", jsonRequest(input));
+}
+
+export function focusMainWindow(targetPath?: string): Promise<{ status: "focused" }> {
+  return hostRequest(
+    "/app/v1/host/focus-main",
+    jsonRequest(targetPath ? { targetPath } : {}),
+  );
+}
+
+export interface HostWindowState {
+  maximized: boolean;
+  customControls: boolean;
+  platform: string;
+}
+
+export function getWindowState(): Promise<HostWindowState> {
+  return hostRequest("/app/v1/host/window/state");
+}
+
+export function minimizeMainWindow(): Promise<{ status: "minimized" }> {
+  return hostRequest("/app/v1/host/window/minimize", jsonRequest({}));
+}
+
+export function toggleMaximizeMainWindow(): Promise<{ status: "ok"; maximized: boolean }> {
+  return hostRequest("/app/v1/host/window/toggle-maximize", jsonRequest({}));
+}
+
+export function closeMainWindow(): Promise<{ status: "closed" }> {
+  return hostRequest("/app/v1/host/window/close", jsonRequest({}));
+}
+
 export type MeshNativeAction = "device" | "execute" | "preview" | "deliver";
 export type MeshNativeInput = { id?: string; mode?: "preview" | "direct" };
 export type MeshNativeReceipt = {

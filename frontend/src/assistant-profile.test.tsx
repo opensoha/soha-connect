@@ -51,7 +51,7 @@ it("opens chat customization prompts without a modal and keeps the static poster
       assistant.avatarPosterUrl,
     );
     await click('[aria-label="编辑助手资料"]');
-    await click('.ant-dropdown-menu-item[data-menu-id$="avatar"]');
+    await click('[role="menuitem"][data-menu-id="avatar"]');
     expect(onPrompt).toHaveBeenCalledWith("avatar");
     expect(document.querySelector(".ant-modal")).toBeNull();
     expect(node.textContent).toContain("小禾");

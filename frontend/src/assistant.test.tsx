@@ -170,6 +170,7 @@ vi.mock("@/assistant-api", async (importOriginal) => ({
     ]),
     rename: vi.fn(),
     side: vi.fn(),
+    archiveSession: vi.fn(),
     cancel: vi.fn(),
     events: vi.fn(),
     resume: vi.fn(),
@@ -254,7 +255,7 @@ async function render(
 }
 
 async function settleQueries() {
-  for (let attempt = 0, stable = 0; attempt < 40 && stable < 2; attempt++) {
+  for (let attempt = 0, stable = 0; attempt < 40 && stable < 4; attempt++) {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
@@ -314,22 +315,39 @@ async function selectOption(label: string, text: string) {
     `[aria-label="${label}"]`,
   )!;
   expect(select).toBeTruthy();
+  const isBaseTrigger = select.tagName === "BUTTON";
   await act(async () => {
-    select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    select.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
-    );
+    if (isBaseTrigger) {
+      select.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      select.click();
+    } else {
+      select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      select.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    }
   });
-  const findOption = () => [
-    ...document.body.querySelectorAll<HTMLElement>(".ant-select-item-option"),
-  ].find(
-    (item) =>
-      !item.closest(".ant-select-dropdown-hidden") &&
-      (label === "模型"
-        ? item.querySelector(".ant-select-item-option-content")?.textContent ===
-          text
-        : item.textContent?.includes(text)),
-  );
+  const findOption = () => {
+    const baseOptions = [
+      ...document.body.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((item) => {
+      if (item.getAttribute("aria-disabled") === "true") return false;
+      const content = item.textContent?.trim() ?? "";
+      return label === "模型" ? content === text : content.includes(text);
+    });
+    if (baseOptions) return baseOptions;
+    return [
+      ...document.body.querySelectorAll<HTMLElement>(".ant-select-item-option"),
+    ].find(
+      (item) =>
+        !item.closest(".ant-select-dropdown-hidden") &&
+        (label === "模型"
+          ? item.querySelector(".ant-select-item-option-content")?.textContent ===
+            text
+          : item.textContent?.includes(text)),
+    );
+  };
   let option = findOption();
   for (let attempt = 0; attempt < 40 && !option; attempt++) {
     await act(async () => {
@@ -339,6 +357,10 @@ async function selectOption(label: string, text: string) {
   }
   expect(option).toBeTruthy();
   await act(async () => {
+    if (isBaseTrigger) {
+      option!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      option!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    }
     option!.click();
   });
 }
@@ -372,7 +394,7 @@ describe("personal assistant App", () => {
       },
     }]);
     try {
-      const element = await render(true, ["ai.memory.view", "ai.memory.update", "ai.gateway.approvals.view"], "/", true);
+      const element = await render(true, ["ai.memory.view", "ai.memory.update", "ai.gateway.approvals.view"], "/chat?session=chat-main", true);
       await waitForAssistantText(element, "ops · v3 · 1 条 Hook 记录");
       const systemReply = element.querySelector(".app-assistant-message.is-system");
       expect(systemReply?.textContent).not.toContain("引用回复");
@@ -386,24 +408,27 @@ describe("personal assistant App", () => {
     }
   });
 
-  it("selects an authorized runtime profile and displays the saved version for the next Chat turn", async () => {
+  it("selects an authorized runtime profile in Heya while Chat hides the picker and silently inherits chat-default", async () => {
     vi.mocked(assistantApi.runtimeProfiles).mockResolvedValue([
       {
-        id: "ops", name: "排障配置", scope: "chat", revision: 2, enabled: true, assets: [],
+        id: "ops", name: "排障配置", scope: "heya", revision: 2, enabled: true, assets: [],
         modelPreferences: { publicModel: "ops-model", reasoningEffort: "high" },
       },
-      { id: "private", name: "个人配置", scope: "heya", revision: 1, enabled: true, assets: [] },
+      {
+        id: "chat-default", name: "Chat 默认", scope: "chat", revision: 1, enabled: true, assets: [],
+        modelPreferences: { publicModel: "ops-model", reasoningEffort: "high" },
+      },
     ]);
-    vi.mocked(assistantApi.chatTasks).mockResolvedValueOnce([{
+    vi.mocked(assistantApi.tasks).mockResolvedValueOnce([{
       id: "run-1", providerId: "dsh", providerKind: "dsh", capabilityId: "general",
-      sessionId: "chat-main", status: "completed", timeoutSeconds: 10, createdBy: "user-1",
+      sessionId: "main", status: "completed", timeoutSeconds: 10, createdBy: "user-1",
       queuedAt: "2026-01-01T00:00:00Z", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
       toolExecutions: [
         { id: "loaded", adapterId: "read-only", toolName: "skill_read_only_load", status: "completed", startedAt: "2026-01-01T00:00:00Z" },
         { id: "failed", adapterId: "catalog-only", toolName: "skill_catalog_only_load", status: "failed", startedAt: "2026-01-01T00:00:00Z" },
       ],
       runtimeAssembly: {
-        profileId: "chat-default", revision: 1, status: "degraded",
+        profileId: "heya-default", revision: 1, status: "degraded",
         assets: [
           { kind: "skill", id: "checks", version: "2", status: "unavailable", code: "asset_unavailable" },
           { kind: "skill", id: "read-only", version: "2", status: "loaded" },
@@ -411,57 +436,74 @@ describe("personal assistant App", () => {
         ],
       },
     }]);
-    const previous = vi.mocked(assistantApi.chatSessions).getMockImplementation()!;
+    const previousSessions = vi.mocked(assistantApi.sessions).getMockImplementation()!;
     let current: Awaited<ReturnType<typeof assistantApi.chatMain>> = {
-      id: "chat-main", title: "普通 Chat", createdBy: "user-1", createdAt: "2026-01-01T00:00:00Z",
-      updatedAt: "2026-01-01T00:00:00Z", metadata: { conversationKind: "main" },
+      id: "main", title: "主聊天", createdBy: "user-1", createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z", metadata: { conversationKind: "personal_main" },
     };
-    vi.mocked(assistantApi.chatSessions).mockImplementation(async () => [current]);
+    vi.mocked(assistantApi.sessions).mockImplementation(async () => [current]);
     vi.mocked(assistantApi.selectRuntimeProfile).mockImplementationOnce(async (id, profileId) => {
       current = { ...current, id, metadata: { ...current.metadata, runtimeProfileId: profileId } };
       return current;
     });
     try {
-      const element = await render(true, [], "/", true);
+      const element = await render(true, [], "/", false);
+      await vi.waitFor(() =>
+        expect(element.querySelector<HTMLButtonElement>('[aria-label="运行配置"]')?.disabled).toBe(false),
+      );
       await selectOption("运行配置", "排障配置 · v2");
-      expect(assistantApi.selectRuntimeProfile).toHaveBeenCalledExactlyOnceWith("chat-main", "ops");
+      expect(assistantApi.selectRuntimeProfile).toHaveBeenCalledExactlyOnceWith("main", "ops");
       await waitForAssistantText(element, "运行配置已保存，下一轮生效。");
       expect(element.textContent).toContain("排障配置 · v2");
       expect(element.querySelector(".app-assistant-model-name")?.textContent).toBe("ops-model");
       expect(element.querySelector(".app-assistant-model-effort")?.textContent).toBe("深度");
-      expect(document.body.textContent).not.toContain("个人配置");
+      expect(document.body.textContent).not.toContain("Chat 默认");
       expect(element.textContent).toContain("已降级");
       await click("查看本轮装配详情");
-      expect(document.body.textContent).toContain("chat-default · v1");
+      expect(document.body.textContent).toContain("heya-default · v1");
       expect(document.body.textContent).toContain("Skill · checks @ 2 · 指定版本不可用");
       expect(document.body.textContent).toContain("Skill · read-only @ 2 · 目录已注册 · 正文已加载");
-      const catalogOnly = Array.from(document.querySelectorAll(".ant-popover .ant-typography"))
-        .find((item) => item.textContent?.includes("catalog-only"));
+      const catalogOnly = Array.from(
+        document.querySelectorAll(".app-assistant-assembly-popover [data-assembly-asset]"),
+      ).find((item) => item.textContent?.includes("catalog-only"));
       expect(catalogOnly?.textContent).toBe("Skill · catalog-only @ 2 · 目录已注册");
+
+      await act(async () => root?.unmount());
+      node?.remove();
+      client?.clear();
+
+      // Ordinary Chat hides the 运行配置 picker but still inherits chat-default silently
+      const chatElement = await render(true, [], "/chat?session=chat-main", true);
+      expect(chatElement.querySelector('[aria-label="运行配置"]')).toBeNull();
+      expect(chatElement.querySelector(".app-assistant-model-name")?.textContent).toBe("ops-model");
+      expect(chatElement.querySelector(".app-assistant-model-effort")?.textContent).toBe("深度");
     } finally {
       vi.mocked(assistantApi.runtimeProfiles).mockResolvedValue([]);
-      vi.mocked(assistantApi.chatSessions).mockImplementation(previous);
+      vi.mocked(assistantApi.sessions).mockImplementation(previousSessions);
     }
   });
 
-  it("keeps Chat locked after an uncertain profile save until the authoritative read succeeds", async () => {
+  it("keeps Heya locked after an uncertain profile save until the authoritative read succeeds", async () => {
     vi.mocked(assistantApi.runtimeProfiles).mockResolvedValueOnce([
-      { id: "ops", name: "排障配置", scope: "chat", revision: 2, enabled: true, assets: [] },
+      { id: "ops", name: "排障配置", scope: "heya", revision: 2, enabled: true, assets: [] },
     ]);
     vi.mocked(assistantApi.selectRuntimeProfile).mockRejectedValueOnce(new Error("lost PUT receipt"));
     vi.mocked(assistantApi.session).mockRejectedValueOnce(new Error("GET unavailable")).mockResolvedValueOnce({
-      id: "chat-main", title: "普通 Chat",
-      metadata: { conversationKind: "main", runtimeProfileId: "ops" },
+      id: "main", title: "主聊天",
+      metadata: { conversationKind: "personal_main", runtimeProfileId: "ops" },
     } as Awaited<ReturnType<typeof assistantApi.session>>);
-    const element = await render(true, [], "/", true);
+    const element = await render(true, [], "/", false);
+    await vi.waitFor(() =>
+      expect(element.querySelector<HTMLButtonElement>('[aria-label="运行配置"]')?.disabled).toBe(false),
+    );
     await selectOption("运行配置", "排障配置 · v2");
     await waitForAssistantText(element, "运行配置保存未确认，读取会话失败。确认前暂停发送。");
     expect(composerInput(element).disabled).toBe(true);
-    expect(assistantApi.session).toHaveBeenCalledExactlyOnceWith("chat-main", false);
+    expect(assistantApi.session).toHaveBeenCalledExactlyOnceWith("main", true);
     await click("重试读取会话");
     await waitForAssistantText(element, "运行配置已保存，下一轮生效。");
     expect(composerInput(element).disabled).toBe(false);
-    expect(assistantApi.selectRuntimeProfile).toHaveBeenCalledExactlyOnceWith("chat-main", "ops");
+    expect(assistantApi.selectRuntimeProfile).toHaveBeenCalledExactlyOnceWith("main", "ops");
     expect(element.textContent).toContain("排障配置 · v2");
   });
 
@@ -787,7 +829,7 @@ describe("personal assistant App", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
       });
       await act(async () => {
-        [...document.querySelectorAll<HTMLElement>(".ant-dropdown-menu-item")]
+        [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
           .find((item) => item.textContent?.includes("更改形象"))!
           .click();
         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -841,7 +883,7 @@ describe("personal assistant App", () => {
     const modalButton = (text: string) =>
       [
         ...document.body.querySelectorAll<HTMLButtonElement>(
-          ".ant-modal button",
+          '[role="alertdialog"] button, .ant-modal button',
         ),
       ].find((b) => b.textContent?.replace(/\s/g, "") === text)!;
     await enter("小");
@@ -1038,7 +1080,7 @@ describe("personal assistant App", () => {
       },
     );
     expect(assistantApi.deleteEnvironmentData).not.toHaveBeenCalled();
-    await click("对话");
+    await click("关闭详情");
     expect(
       element.querySelector<HTMLTextAreaElement>(
         'textarea[aria-label="给助手发消息"]',
@@ -1157,7 +1199,7 @@ describe("personal assistant App", () => {
     await selectOption("模型", "model-A");
     await click("模型与思考强度");
     await click("添加内容");
-    await click("添加背景");
+    await click("选择参考知识库");
     await selectOption("知识库", "运行手册");
     await act(async () => {
       [...document.body.querySelectorAll<HTMLButtonElement>("button")]
@@ -1206,6 +1248,67 @@ describe("personal assistant App", () => {
     });
     expect(assistantApi.saveMemory).not.toHaveBeenCalled();
   });
+  it("attaches text and folder files from add-menu inputs and clears them after submit", async () => {
+    vi.mocked(streamAssistant).mockResolvedValue(undefined);
+    const element = await render(true, []);
+    const fileInput = element.querySelector<HTMLInputElement>(
+      '[aria-label="选择文本或代码文件"]',
+    )!;
+    const folderInput = element.querySelector<HTMLInputElement>(
+      '[aria-label="选择文件夹"]',
+    )!;
+    expect(fileInput).toBeTruthy();
+    expect(folderInput).toBeTruthy();
+
+    const tsFile = new File(["export const x = 1"], "demo.ts", { type: "text/plain" });
+    Object.defineProperty(tsFile, "arrayBuffer", {
+      value: async () => new TextEncoder().encode("export const x = 1").buffer,
+    });
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [tsFile] });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(element.textContent).toContain("demo.ts");
+
+    const folderFile = new File(["package main"], "main.go", { type: "text/plain" });
+    Object.defineProperty(folderFile, "arrayBuffer", {
+      value: async () => new TextEncoder().encode("package main").buffer,
+    });
+    Object.defineProperty(folderFile, "webkitRelativePath", {
+      value: "repo/cmd/main.go",
+    });
+    Object.defineProperty(folderInput, "files", {
+      configurable: true,
+      value: [folderFile],
+    });
+    await act(async () => {
+      folderInput.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(element.textContent).toContain("repo/cmd/main.go");
+
+    const input = element.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="给助手发消息"]',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(input, "请分析这两个文件");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("发送");
+    expect(vi.mocked(streamAssistant).mock.calls[0][1]).toMatchObject({
+      contextSelection: {
+        attachments: [
+          expect.objectContaining({ name: "demo.ts", content: "export const x = 1" }),
+          expect.objectContaining({ name: "repo/cmd/main.go", content: "package main" }),
+        ],
+      },
+    });
+    expect(element.textContent).not.toContain("demo.ts");
+  });
   it("chooses thinking effort inside the model menu and resets it on a model change", async () => {
     vi.mocked(assistantApi.catalog).mockResolvedValueOnce({
       adapters: [],
@@ -1224,12 +1327,11 @@ describe("personal assistant App", () => {
     const chooseHigh = async () =>
       act(async () => {
         [
-          ...document.body.querySelectorAll<HTMLLabelElement>(
-            ".app-assistant-model-menu label.ant-segmented-item",
+          ...document.body.querySelectorAll<HTMLElement>(
+            '.app-assistant-model-menu [role="radio"]',
           ),
         ]
-          .find((item) => item.textContent === "深度")!
-          .querySelector("input")!
+          .find((item) => item.textContent?.trim() === "深度")!
           .click();
       });
     await chooseHigh();
@@ -1237,11 +1339,13 @@ describe("personal assistant App", () => {
       element.querySelector(".app-assistant-model-effort")?.textContent,
     ).toBe("深度");
     await selectOption("模型", "model-B");
-    const automatic = document.body.querySelector<HTMLInputElement>(
-      '.app-assistant-model-menu input[type="radio"]',
+    const automatic = document.body.querySelector<HTMLButtonElement>(
+      '.app-assistant-model-menu [role="radio"]',
     )!;
-    expect(automatic.checked).toBe(true);
-    expect(automatic.disabled).toBe(true);
+    expect(automatic.getAttribute("aria-checked")).toBe("true");
+    expect(
+      automatic.disabled || automatic.getAttribute("aria-disabled") === "true",
+    ).toBe(true);
     expect(
       element.querySelector(".app-assistant-model-effort")?.textContent,
     ).toBe("自动");
@@ -1600,13 +1704,50 @@ describe("personal assistant App", () => {
 });
 
 
-it("opens ordinary Chat without Heya or environment and recovers the same durable task", async () => {
-  vi.mocked(assistantApi.chatTasks).mockResolvedValueOnce([{id: "same-run", sessionId: "chat-main", providerKind: "dsh", executionOwner: "external", status: "running"}] as never);
-  vi.mocked(assistantApi.events).mockResolvedValue({items: [], nextSequence: 0, hasMore: false, resyncRequired: false});
-  await render(true, [], "/chat", true);
+it("opens ordinary Chat as a blank new-chat draft without calling chatMain and lazily creates session on first send", async () => {
+  vi.mocked(assistantApi.chatSide).mockResolvedValueOnce({
+    id: "chat-lazy-1",
+    title: "帮我查看构建报错原因",
+    createdBy: "user-1",
+    createdAt: "2026-12-13T00:00:00Z",
+    updatedAt: "2026-12-13T00:00:00Z",
+    metadata: { conversationKind: "side", agentProviderId: "dsh" },
+  });
+  vi.mocked(streamAssistant).mockResolvedValueOnce(undefined);
+  const element = await render(true, [], "/chat", true);
   expect(assistantApi.ensure).not.toHaveBeenCalled();
   expect(assistantApi.environment).not.toHaveBeenCalled();
-  expect(assistantApi.chatMain).toHaveBeenCalledTimes(1);
+  expect(assistantApi.chatMain).not.toHaveBeenCalled();
+  expect(assistantApi.chatTasks).not.toHaveBeenCalled();
+  expect(element.textContent).toContain("新对话");
+  expect(element.querySelector('[aria-label="运行配置"]')).toBeNull();
+  expect(composerInput(element).disabled).toBe(false);
+
+  await enterMessage(element, "帮我查看构建报错原因");
+  await click("发送");
+  expect(assistantApi.chatSide).toHaveBeenCalledExactlyOnceWith("帮我查看构建报错原因");
+  expect(streamAssistant).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(streamAssistant).mock.calls[0][0]).toBe("chat-lazy-1");
+});
+
+it("lists legacy main session in archivable Chat history and archives via DELETE", async () => {
+  vi.mocked(assistantApi.archiveSession).mockResolvedValueOnce(undefined);
+  await render(true, [], "/chat", true);
+  await click("切换话题");
+  expect(document.body.textContent).toContain("历史对话");
+  expect(document.body.textContent).toContain("普通 Chat");
+  expect(document.body.textContent).not.toContain("主要聊天");
+  await click("归档 普通 Chat");
+  expect(assistantApi.archiveSession).toHaveBeenCalledExactlyOnceWith("chat-main");
+});
+
+it("opens existing ordinary Chat session without Heya or environment and recovers the same durable task", async () => {
+  vi.mocked(assistantApi.chatTasks).mockResolvedValueOnce([{id: "same-run", sessionId: "chat-main", providerKind: "dsh", executionOwner: "external", status: "running"}] as never);
+  vi.mocked(assistantApi.events).mockResolvedValue({items: [], nextSequence: 0, hasMore: false, resyncRequired: false});
+  await render(true, [], "/chat?session=chat-main", true);
+  expect(assistantApi.ensure).not.toHaveBeenCalled();
+  expect(assistantApi.environment).not.toHaveBeenCalled();
+  expect(assistantApi.chatMain).not.toHaveBeenCalled();
   expect(streamAssistant).not.toHaveBeenCalled();
   expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="给助手发消息"]')?.disabled).toBe(true);
 });
@@ -1615,7 +1756,7 @@ it("aborts reception immediately and keeps ordinary composer locked until durabl
   vi.mocked(assistantApi.chatTasks).mockResolvedValue([{id: "stop-run", sessionId: "chat-main", providerKind: "dsh", executionOwner: "external", status: "running"}] as never);
   vi.mocked(assistantApi.events).mockResolvedValue({items: [], nextSequence: 0, hasMore: false, resyncRequired: false});
   vi.mocked(assistantApi.cancel).mockRejectedValueOnce(new Error("offline"));
-  await render(true, [], "/chat", true);
+  await render(true, [], "/chat?session=chat-main", true);
   await click("停止接收");
   expect(vi.mocked(assistantApi.cancel).mock.calls[0][0]).toBe("stop-run");
   expect(document.body.textContent).toContain("取消处理中");
@@ -1649,7 +1790,7 @@ it("immediately aborts a live stream while durable cancel is still unresolved", 
     await new Promise<void>((_resolve, reject) => streamSignal.addEventListener("abort", () => reject(new Error("aborted")), {once: true}));
   });
   vi.mocked(assistantApi.cancel).mockRejectedValueOnce(new Error("offline"));
-  const element = await render(true, [], "/chat", true);
+  const element = await render(true, [], "/chat?session=chat-main", true);
   const input = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="给助手发消息"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, "hello");
@@ -1706,7 +1847,7 @@ it.each([false, true])("shows durable memory degradation while conversation stay
   vi.mocked(assistantApi.chatTasks).mockResolvedValue([]);
   if (!ordinary) vi.mocked(assistantApi.tasks).mockResolvedValueOnce([]);
   vi.mocked(assistantApi.messages).mockResolvedValueOnce([{id:"degraded-reply",sessionId:ordinary ? "chat-main" : "main",role:"assistant",content:"仍可对话",metadata:{contextSnapshot:{truncations:["memory_unavailable"]}}}] as never);
-  const element = await render(true, [], ordinary ? "/chat" : "/", ordinary);
+  const element = await render(true, [], ordinary ? "/chat?session=chat-main" : "/", ordinary);
   await waitForAssistantText(element, "长期记忆暂不可用，本次对话将继续");
   expect(element.textContent).not.toContain("memory_unavailable");
   expect(element.querySelector<HTMLTextAreaElement>('textarea[aria-label="给助手发消息"]')?.disabled).toBe(false);
@@ -1807,7 +1948,7 @@ it("treats enabled false with true flags as disabled for switches and cross-mode
 it("keeps legacy Native checkpoints readable without a resume control", async () => {
   vi.mocked(assistantApi.chatTasks).mockResolvedValue([{id: "legacy-paused", sessionId: "chat-main", providerKind: "native", status: "running", phase: "paused", stopReason: "waiting_input", output: {pendingQuestion: "old checkpoint", executionReadOnly: true, stopReason: "legacy_reconciliation_required"}}] as never);
   vi.mocked(assistantApi.events).mockResolvedValue({items: [], nextSequence: 0, hasMore: false, resyncRequired: false});
-  await render(true, [], "/chat", true);
+  await render(true, [], "/chat?session=chat-main", true);
   expect(document.body.textContent).toContain("历史任务只读");
   expect(document.body.textContent).toContain("历史执行已隔离，等待核对");
   expect(document.body.textContent).not.toContain("补充并继续");
@@ -1821,7 +1962,7 @@ it("restores cancellation pending from the legacy journal by reads only", async 
   vi.mocked(assistantApi.findRequest).mockResolvedValue({id: "stopping-run", sessionId: "chat-main", providerKind: "dsh", executionOwner: "external", status: "running", phase: "cancelling"} as never);
   vi.mocked(assistantApi.chatTasks).mockResolvedValue([]);
   vi.mocked(assistantApi.events).mockResolvedValue({items: [], nextSequence: 0, hasMore: false, resyncRequired: false});
-  await render(true, [], "/chat", true);
+  await render(true, [], "/chat?session=chat-main", true);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
   expect(document.body.textContent).toContain("取消处理中");
   expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="给助手发消息"]')?.disabled).toBe(true);
@@ -1862,7 +2003,7 @@ it("reconciles a read-only stopped request without claiming terminality or locki
   vi.mocked(assistantApi.findRequest).mockResolvedValueOnce(run as never);
   vi.mocked(assistantApi.chatTasks).mockResolvedValueOnce([run] as never);
   vi.mocked(assistantApi.events).mockResolvedValue({items: [], nextSequence: 0, hasMore: false, resyncRequired: false});
-  await render(true, [], "/chat", true);
+  await render(true, [], "/chat?session=chat-main", true);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
   expect(readPendingRequests(owner, "chat-main")).toEqual([]);
   expect(JSON.parse(localStorage.getItem(`soha.app.run-request.v2:${encodeURIComponent(owner)}/chat-main/legacy-stop`)!)).toMatchObject({cancelPending: true, acknowledged: true, runId: run.id});
@@ -1874,9 +2015,11 @@ it("reconciles a read-only stopped request without claiming terminality or locki
   expect(streamAssistant).not.toHaveBeenCalled();
 });
 
-it("opens a main or older side Chat outside the recent list with only Chat permission", async () => {
+it("opens an older side Chat outside the recent list and switches to history with only Chat permission", async () => {
   const recent = Array.from({ length: 20 }, (_, index) => ({
-    id: `recent-${index}`, title: `近期话题 ${index}`, metadata: { conversationKind: "side" },
+    id: index === 0 ? "chat-main" : `recent-${index}`,
+    title: index === 0 ? "普通 Chat" : `近期话题 ${index}`,
+    metadata: { conversationKind: index === 0 ? "main" : "side" },
   }));
   vi.mocked(assistantApi.chatTasks).mockResolvedValue([]);
   vi.mocked(assistantApi.chatSessions).mockResolvedValue(recent as never);
@@ -1889,7 +2032,8 @@ it("opens a main or older side Chat outside the recent list with only Chat permi
     expect(assistantApi.messages).toHaveBeenCalledWith("older");
     expect(assistantApi.chatTasks).toHaveBeenCalledWith("older");
     await vi.waitFor(() => expect(composerInput(element).disabled).toBe(false));
-    await click("主聊天");
+    await click("切换话题");
+    await click("普通 Chat");
     expect(assistantApi.messages).toHaveBeenCalledWith("chat-main");
     expect(assistantApi.chatTasks).toHaveBeenCalledWith("chat-main");
     await vi.waitFor(() => expect(composerInput(element).disabled).toBe(false));
@@ -1942,7 +2086,7 @@ it.each([
       onEvent({ id: "run-event", sessionId: session, runId: "accepted-run", type: "agent.status", providerKind: "dsh", providerId: "dsh", status: "queued", sequence: 1, createdAt: "2026-10-06T00:00:00Z" });
     throw new ApiError(200, code, "提交未完成");
   });
-  const element = await render(true, [], "/chat", true);
+  const element = await render(true, [], "/chat?session=chat-main", true);
   await enterMessage(element, "本轮消息");
   await click("发送");
   const owner = selectAssistantOwner(useAppStore.getState());
@@ -1960,13 +2104,13 @@ it("retries the exact cross-client Run after reload even when the task list omit
   vi.mocked(assistantApi.cancel)
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce({ ...run, status: "canceled" } as never);
-  await render(true, [], "/chat", true);
+  await render(true, [], "/chat?session=chat-main", true);
   await click("停止接收");
   await act(async () => root?.unmount());
   node?.remove();
   client?.clear();
 
-  const element = await render(true, [], "/chat", true);
+  const element = await render(true, [], "/chat?session=chat-main", true);
   expect(element.textContent).toContain("取消处理中");
   expect(composerInput(element).disabled).toBe(true);
   expect(assistantApi.cancel).toHaveBeenCalledTimes(1);
@@ -2006,7 +2150,7 @@ it.each([false, true])("keeps an external Run locked while cancellation awaits t
     vi.mocked(assistantApi.chatTasks).mockResolvedValueOnce([]);
     vi.mocked(assistantApi.cancel).mockResolvedValueOnce(pending as never);
   }
-  const element = await render(true, [], "/chat", true);
+  const element = await render(true, [], "/chat?session=chat-main", true);
   if (localStop) await click("停止接收");
 
   await waitForAssistantText(element, "取消处理中");
@@ -2040,7 +2184,7 @@ it("opens approved Heya main and old side conversations and tasks outside the re
   expect(assistantApi.messages).toHaveBeenCalledWith("heya-older");
   await click("任务");
   await waitForAssistantText(element, "旧旁聊后台任务");
-  await click("对话");
+  await click("切换话题");
   await click("主聊天");
   expect(assistantApi.session).toHaveBeenCalledWith("main", true);
   expect(assistantApi.messages).toHaveBeenCalledWith("main");
@@ -2100,7 +2244,7 @@ it("keeps approval from a persisted Native message read-only when its Run is mis
   } as never);
   const element = await render(true, [
     "ai.gateway.approvals.view", "ai.gateway.approvals.approve", "ai.gateway.approvals.reject", "ai.gateway.approvals.cancel",
-  ], "/chat", true);
+  ], "/chat?session=chat-main", true);
   await waitForAssistantText(element, "旧冻结参数");
   expect(element.querySelector(".app-assistant-approval button")).toBeNull();
   expect(assistantApi.decide).not.toHaveBeenCalled();

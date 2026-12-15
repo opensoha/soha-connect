@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -127,8 +128,8 @@ func newCompanionWindow(app *application.App, positions *windowPositionStore) *a
 
 	window := app.Window.NewWithOptions(options)
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-		window.Hide()
 		event.Cancel()
+		application.InvokeAsync(func() { window.Hide() })
 	})
 	window.OnWindowEvent(events.Common.WindowDidMove, func(_ *application.WindowEvent) {
 		x, y := window.Position()
@@ -139,9 +140,123 @@ func newCompanionWindow(app *application.App, positions *windowPositionStore) *a
 	return window
 }
 
-func configureSystemTray(app *application.App, mainWindow, companionWindow *application.WebviewWindow, icon []byte) {
+type trayStateInput struct {
+	Locale           string `json:"locale"`
+	ConnectionStatus string `json:"connectionStatus"`
+	ServerLabel      string `json:"serverLabel"`
+	PendingCount     int    `json:"pendingCount"`
+}
+
+func normalizeTrayState(in trayStateInput) trayStateInput {
+	if in.Locale != "en_US" {
+		in.Locale = "zh_CN"
+	}
+	switch in.ConnectionStatus {
+	case "online", "checking", "offline", "unconfigured", "not_ready", "tls_error", "incompatible":
+	default:
+		in.ConnectionStatus = "checking"
+	}
+	label := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 0x20 {
+			return -1
+		}
+		return r
+	}, in.ServerLabel))
+	runes := []rune(label)
+	in.ServerLabel = strings.TrimSpace(string(runes[:min(len(runes), 64)]))
+	in.PendingCount = max(0, min(in.PendingCount, 999))
+	return in
+}
+
+type trayLabels struct {
+	Status        string
+	Tooltip       string
+	ShowMain      string
+	ShowCompanion string
+	HideCompanion string
+	Quit          string
+}
+
+func formatTrayLabels(state trayStateInput) trayLabels {
+	tooltip := "Soha"
+	if state.PendingCount > 0 {
+		tooltip = fmt.Sprintf("Soha (%d)", state.PendingCount)
+	}
+	var zh, en string
+	switch state.ConnectionStatus {
+	case "online":
+		zh, en = "已连接", "Connected"
+		if state.PendingCount > 0 {
+			zh += fmt.Sprintf(" · %d 条待处理", state.PendingCount)
+			en += fmt.Sprintf(" · %d pending", state.PendingCount)
+		} else if state.ServerLabel != "" {
+			zh += " · " + state.ServerLabel
+			en += " · " + state.ServerLabel
+		}
+	case "offline":
+		zh, en = "连接断开", "Offline"
+	case "unconfigured":
+		zh, en = "未配置服务器", "Server not configured"
+	case "not_ready":
+		zh, en = "服务未就绪", "Service not ready"
+	case "tls_error":
+		zh, en = "证书校验失败", "TLS error"
+	case "incompatible":
+		zh, en = "服务端版本不兼容", "Incompatible server"
+	default:
+		zh, en = "正在连接...", "Connecting..."
+	}
+	if state.Locale == "en_US" {
+		return trayLabels{en, tooltip, "Show Soha", "Show Companion", "Hide Companion", "Quit"}
+	}
+	return trayLabels{zh, tooltip, "打开 Soha", "显示伴随窗", "隐藏伴随窗", "退出"}
+}
+
+type trayController struct {
+	mu        sync.Mutex
+	labels    trayLabels
+	applied   trayLabels
+	scheduled bool
+
+	dispatch func(func())
+	refresh  func(previous, next trayLabels)
+}
+
+func (c *trayController) Update(in trayStateInput) {
+	labels := formatTrayLabels(normalizeTrayState(in))
+	c.mu.Lock()
+	if labels == c.labels {
+		c.mu.Unlock()
+		return
+	}
+	c.labels = labels
+	if c.scheduled {
+		c.mu.Unlock()
+		return
+	}
+	c.scheduled = true
+	c.mu.Unlock()
+
+	c.dispatch(func() {
+		for {
+			c.mu.Lock()
+			previous, next := c.applied, c.labels
+			if previous == next {
+				c.scheduled = false
+				c.mu.Unlock()
+				return
+			}
+			c.applied = next
+			c.mu.Unlock()
+			c.refresh(previous, next)
+		}
+	})
+}
+
+func configureSystemTray(app *application.App, mainWindow *application.WebviewWindow, icon []byte, showCompanion, hideCompanion func()) *trayController {
+	initial := formatTrayLabels(normalizeTrayState(trayStateInput{}))
 	tray := app.SystemTray.New()
-	tray.SetTooltip("Soha")
+	tray.SetTooltip(initial.Tooltip)
 	if runtime.GOOS == "darwin" {
 		if padded, err := macTrayIcon(icon); err == nil {
 			icon = padded
@@ -153,24 +268,45 @@ func configureSystemTray(app *application.App, mainWindow, companionWindow *appl
 		tray.SetIcon(icon)
 	}
 	menu := app.NewMenu()
-	menu.Add("Show Soha").OnClick(func(_ *application.Context) {
+	status := menu.Add(initial.Status).SetEnabled(false)
+	showMain := menu.Add(initial.ShowMain).OnClick(func(_ *application.Context) {
 		activateMainWindow(mainWindow)
 	})
-	menu.Add("Show Companion").OnClick(func(_ *application.Context) {
-		companionWindow.Reload()
-		companionWindow.Show().Focus()
+	show := menu.Add(initial.ShowCompanion).OnClick(func(_ *application.Context) {
+		showCompanion()
 	})
-	menu.Add("Hide Companion").OnClick(func(_ *application.Context) {
-		companionWindow.Hide()
+	hide := menu.Add(initial.HideCompanion).OnClick(func(_ *application.Context) {
+		hideCompanion()
 	})
 	menu.AddSeparator()
-	menu.Add("Quit").OnClick(func(_ *application.Context) {
+	quit := menu.Add(initial.Quit).OnClick(func(_ *application.Context) {
 		app.Quit()
 	})
 	tray.SetMenu(menu)
 	tray.OnClick(func() {
 		activateMainWindow(mainWindow)
 	})
+	return &trayController{
+		labels:   initial,
+		applied:  initial,
+		dispatch: application.InvokeAsync,
+		refresh: func(previous, next trayLabels) {
+			// SetLabel updates the attached native items. Menu.Update builds
+			// a separate application menu on Windows and Linux.
+			if previous.Status != next.Status {
+				status.SetLabel(next.Status)
+			}
+			if previous.ShowMain != next.ShowMain {
+				showMain.SetLabel(next.ShowMain)
+				show.SetLabel(next.ShowCompanion)
+				hide.SetLabel(next.HideCompanion)
+				quit.SetLabel(next.Quit)
+			}
+			if previous.Tooltip != next.Tooltip {
+				tray.SetTooltip(next.Tooltip)
+			}
+		},
+	}
 }
 
 func macTrayIcon(data []byte) ([]byte, error) {

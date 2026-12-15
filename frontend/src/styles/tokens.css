@@ -1,0 +1,184 @@
+/* Single source of visual tokens and Apple Materials discipline for Soha App. */
+
+:root {
+  /* Core surfaces (clean paper light) */
+  --surface-canvas: #ffffff;
+  --surface-elevated: #f7f7f8;
+  --surface-subtle: #efeff1;
+  --surface-glass: rgba(246, 246, 248, 0.78);
+  --surface-glass-hover: rgba(235, 235, 240, 0.88);
+  --surface-glass-solid: #f4f4f6;
+  --surface-overlay: rgba(15, 23, 42, 0.36);
+
+  /* Hairline borders */
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --border-glass: rgba(15, 23, 42, 0.1);
+
+  /* Typography colors */
+  --text-primary: #111214;
+  --text-secondary: #5a5d66;
+  --text-muted: #8a8e99;
+
+  /* Monochrome primary action */
+  --action-primary-bg: #18181b;
+  --action-primary-hover: #27272a;
+  --action-primary-text: #ffffff;
+  --action-primary-muted: rgba(24, 24, 27, 0.08);
+
+  /* Live semantic colors (strictly for status, badges, alerts, focus) */
+  --status-success: #16a34a;
+  --status-success-bg: rgba(22, 163, 74, 0.1);
+  --status-warning: #d97706;
+  --status-warning-bg: rgba(217, 119, 6, 0.12);
+  --status-error: #dc2626;
+  --status-error-bg: rgba(220, 38, 38, 0.1);
+  --status-info: #2563eb;
+  --status-info-bg: rgba(37, 99, 235, 0.1);
+
+  /* Concentric radii (4-tier system) */
+  --radius-shell: 16px;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-pill: 999px;
+
+  /* Consistent vertical & card layout spacing */
+  --space-section-gap: 16px;
+  --space-card-gap: 16px;
+  --space-stack-gap: 12px;
+
+  /* Typography scale (5-tier system) */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    monospace;
+  --text-size-title: 20px;
+  --text-size-section: 15px;
+  --text-size-body: 14px;
+  --text-size-control: 13px;
+  --text-size-meta: 12px;
+
+  /* Shadows */
+  --shadow-subtle: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.06),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-floating: 0 20px 50px rgba(15, 23, 42, 0.14),
+    0 2px 8px rgba(15, 23, 42, 0.06);
+
+  /* Glass filter */
+  --glass-blur: blur(22px) saturate(165%);
+
+  /* Legacy variable aliases so B2/B3 panels immediately inherit the new palette */
+  --app-bg: var(--surface-canvas);
+  --surface: var(--surface-canvas);
+  --surface-muted: var(--surface-elevated);
+  --border: var(--border-subtle);
+  --text: var(--text-primary);
+  --primary: var(--action-primary-bg);
+  --primary-muted: var(--action-primary-muted);
+  --success: var(--status-success);
+  --warning: var(--status-warning);
+  --error: var(--status-error);
+  --shadow: var(--shadow-card);
+
+  /* Semantic --soha-* aliases consumed by Space Map & Portal extra styles */
+  --soha-bg-canvas: var(--surface-canvas);
+  --soha-bg-surface: var(--surface-elevated);
+  --soha-bg-elevated: var(--surface-elevated);
+  --soha-bg-hover: var(--surface-subtle);
+  --soha-border-subtle: var(--border-subtle);
+  --soha-border-default: var(--border-strong);
+  --soha-border-strong: var(--border-strong);
+  --soha-text-primary: var(--text-primary);
+  --soha-text-secondary: var(--text-secondary);
+  --soha-text-tertiary: var(--text-muted);
+  --soha-accent: var(--action-primary-bg);
+  --soha-accent-soft: var(--action-primary-muted);
+
+  font-family: var(--font-sans);
+  font-size: var(--text-size-body);
+  color: var(--text-primary);
+  background: var(--surface-canvas);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root[data-theme="dark"] {
+  /* Neutral graphite dark (zero navy tint) */
+  --surface-canvas: #0f0f11;
+  --surface-elevated: #17171a;
+  --surface-subtle: #222226;
+  --surface-glass: rgba(22, 22, 26, 0.74);
+  --surface-glass-hover: rgba(38, 38, 44, 0.82);
+  --surface-glass-solid: #16161a;
+  --surface-overlay: rgba(0, 0, 0, 0.56);
+
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-glass: rgba(255, 255, 255, 0.12);
+
+  --text-primary: #f4f4f6;
+  --text-secondary: #a1a4ae;
+  --text-muted: #6e727d;
+
+  --action-primary-bg: #f4f4f6;
+  --action-primary-hover: #e4e4e7;
+  --action-primary-text: #111214;
+  --action-primary-muted: rgba(244, 244, 246, 0.12);
+
+  --status-success: #22c55e;
+  --status-success-bg: rgba(34, 197, 94, 0.15);
+  --status-warning: #f59e0b;
+  --status-warning-bg: rgba(245, 158, 11, 0.15);
+  --status-error: #ef4444;
+  --status-error-bg: rgba(239, 68, 68, 0.16);
+  --status-info: #60a5fa;
+  --status-info-bg: rgba(96, 165, 250, 0.15);
+
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-card: 0 12px 28px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-floating: 0 24px 60px rgba(0, 0, 0, 0.56),
+    0 2px 10px rgba(0, 0, 0, 0.32);
+}
+
+/* macOS native translucency support: allow native MacBackdropTranslucent behind chrome */
+:root[data-platform="darwin"],
+:root[data-platform="darwin"] body {
+  background: transparent;
+}
+
+/* Companion frameless transparent window surface */
+:root[data-surface="companion"],
+:root[data-surface="companion"] body,
+:root[data-surface="companion"] #root,
+:root[data-surface="companion"] .ant-app {
+  background: transparent !important;
+}
+
+/* Apple Materials Discipline: glass for chrome/overlays, solid for reading content */
+.soha-glass-chrome {
+  background: var(--surface-glass);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+
+.soha-solid-surface {
+  background: var(--surface-canvas);
+}
+
+.soha-elevated-surface {
+  background: var(--surface-elevated);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .soha-glass-chrome {
+    background: var(--surface-glass-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

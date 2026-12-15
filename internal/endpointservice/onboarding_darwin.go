@@ -18,7 +18,7 @@ import (
 	"unsafe"
 )
 
-const darwinManagedBundle = "/Applications/soha-app.app"
+const darwinManagedBundle = "/Applications/Soha.app"
 
 func NewDarwinOnboardingService(directory, version, allocator string, uid uint32) (*OnboardingService, error) {
 	helper := filepath.Join(darwinManagedBundle, "Contents", "Library", "Helpers", "soha-app-service")

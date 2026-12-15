@@ -156,6 +156,41 @@ vi.mock("@/native/host", () => ({
   installSoftware: vi.fn(),
   getSoftwareTask: vi.fn(),
   openBrowserURL: vi.fn(),
+  updateHostTrayState: vi.fn().mockResolvedValue({ status: "updated" }),
+  showCompanionWindow: vi.fn().mockResolvedValue({ status: "shown" }),
+  hideCompanionWindow: vi.fn().mockResolvedValue({ status: "hidden" }),
+  getNotificationCapability: vi.fn().mockResolvedValue({
+    supported: true,
+    platform: "darwin",
+    permission: "granted",
+    clickNavigationSupported: true,
+  }),
+  sendHostNotification: vi.fn().mockResolvedValue({ status: "sent" }),
+  focusMainWindow: vi.fn().mockResolvedValue({ status: "focused" }),
+  getWindowState: vi.fn().mockResolvedValue({
+    platform: "darwin",
+    customControls: false,
+    maximized: false,
+    fullscreen: false,
+  }),
+  minimizeMainWindow: vi.fn().mockResolvedValue({
+    platform: "darwin",
+    customControls: false,
+    maximized: false,
+    fullscreen: false,
+  }),
+  toggleMaximizeMainWindow: vi.fn().mockResolvedValue({
+    platform: "darwin",
+    customControls: false,
+    maximized: true,
+    fullscreen: false,
+  }),
+  closeMainWindow: vi.fn().mockResolvedValue({
+    platform: "darwin",
+    customControls: false,
+    maximized: false,
+    fullscreen: false,
+  }),
 }));
 
 vi.mock("@/api", async (importOriginal) => {
@@ -466,6 +501,19 @@ describe("desktop app", () => {
       items: [],
       unreadCount: 0,
     });
+    vi.mocked(getPortalBootstrap).mockResolvedValue({
+      principal: { ...principal, permissionKeys: [] },
+      categories: [],
+      applications: [],
+      favorites: [],
+      recent: [],
+      security: {
+        principal: { ...principal, permissionKeys: [] },
+        mfaEnabled: false,
+        linkedSources: [],
+        activeSession: 1,
+      },
+    });
     vi.mocked(listPortalInboxItems).mockResolvedValue({
       items: [],
       counts: {
@@ -521,7 +569,6 @@ describe("desktop app", () => {
       themeMode: "system",
       locale: "zh_CN",
       portalCardSize: "standard",
-      networkConnection: { selectedWifiKey: "", wifiAutoConnect: false, wiredAutoConnect: false },
     });
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -553,14 +600,16 @@ describe("desktop app", () => {
     });
 
     expect(container.textContent).toContain("admin");
-    expect(container.textContent).toContain("个人资料");
+    expect(container.querySelector('a[aria-label="个人资料"]')).not.toBeNull();
     expect(container.textContent).toContain("设置");
     expect(container.textContent).toContain("当前账号没有查看公告的权限");
-    expect(
-      container.querySelector(".status-band")?.getAttribute("aria-label"),
-    ).toBe("会话状态");
-    expect(container.textContent).toContain("软件库");
-    expect(container.textContent).toContain("应用门户");
+    expect(container.querySelector(".status-band")).toBeNull();
+    await waitForUI(() =>
+      expect(container.querySelector(".portal-workbench")).not.toBeNull(),
+    );
+    expect(container.querySelector(".rail-footer .connection-indicator")).not.toBeNull();
+    expect(container.textContent).toContain("软件");
+    expect(container.querySelector("nav")?.textContent).not.toContain("门户");
     expect(getAnnouncementInbox).not.toHaveBeenCalled();
     expect(registerEndpointDevice).toHaveBeenCalledWith("endpoint-mac-1", {
       name: "macbook.local",
@@ -847,14 +896,14 @@ describe("desktop app", () => {
   it.each([{ permissionKeys: [] }, { permissionKeys: ["observe.ai.chat"] }])("replaces the authority snapshot when a session is renewed (%j)", async ({ permissionKeys }) => {
     vi.mocked(getBootstrap).mockResolvedValueOnce({ ...bootstrap, permissionSnapshot: { permissionKeys: ["observe.ai.chat"] } });
     const queryClient = await renderAppToHome();
-    expect(container.textContent).toContain("Heya");
+    expect(container.textContent).toContain("对话");
     queryClient.setQueryData(["refresh-fixture"], "same-owner-data");
     const listener = vi.mocked(setSessionListener).mock.calls.find(([candidate]) => typeof candidate === "function")?.[0];
     const fresh = { ...bootstrap, permissionSnapshot: { permissionKeys } };
     await act(async () => listener?.({ accessToken: "renewed-fixture", user: principal }, fresh));
     expect(useAppStore.getState().bootstrap).toEqual(fresh);
     expect(queryClient.getQueryData(["refresh-fixture"])).toBe("same-owner-data");
-    expect(container.textContent?.includes("Heya")).toBe(permissionKeys.includes("observe.ai.chat"));
+    expect(container.textContent?.includes("对话")).toBe(permissionKeys.includes("observe.ai.chat"));
   });
 
   it("drops the previous user's query cache when refresh changes identity", async () => {
@@ -1081,21 +1130,23 @@ describe("desktop app", () => {
     expect(useAppStore.getState().session).toBeNull();
   });
 
-  it("uses native sidebar chrome and clears local session when icon logout fails remotely", async () => {
+  it("uses native sidebar chrome and clears local session when profile logout fails remotely", async () => {
     vi.mocked(logoutServer).mockRejectedValueOnce(new Error("offline"));
     const queryClient = await renderAppToHome();
     queryClient.setQueryData(["private"], { secret: true });
 
-    const footer = container.querySelector(".sidebar-footer");
-    const logout =
-      footer?.querySelector<HTMLButtonElement>(
-        'button[aria-label="退出登录"]',
-      ) ?? null;
+    const footer = container.querySelector(".rail-footer");
     expect(container.querySelector(".brand")).toBeNull();
-    expect(container.querySelector(".sidebar-drag-region")).not.toBeNull();
+    expect(container.querySelector(".rail-sidebar")).not.toBeNull();
+    expect(footer?.querySelector('button[aria-label="退出登录"]')).toBeNull();
+
+    await clickNavigation("个人资料");
+    await waitForUI(() =>
+      expect(container.querySelector(".profile-logout-btn")).not.toBeNull(),
+    );
+    const logout = container.querySelector<HTMLButtonElement>(".profile-logout-btn");
     expect(logout).not.toBeNull();
-    expect(logout?.textContent).toBe("");
-    expect(logout?.getAttribute("title")).toBe("退出登录");
+    expect(logout?.textContent).toContain("退出登录");
     await act(async () => logout?.click());
     await act(async () => {
       await vi.waitFor(() => expect(getLoginOptions).toHaveBeenCalledOnce());
@@ -1127,27 +1178,48 @@ describe("desktop app", () => {
     expect(queryClient.getQueryData(["private"])).toBeUndefined();
   });
 
-  it("keeps the sidebar navigation at its full size", async () => {
+  it("renders compact grouped rail with left-rail search trigger, pure 38px window chrome, and jumps via Cmd+K command palette", async () => {
     await renderAppToHome();
 
-    const shell = container.querySelector(".desktop-shell");
-    expect(shell?.hasAttribute("data-navigation-size")).toBe(false);
-    expect(container.querySelector('button[aria-label="收起导航"]')).toBeNull();
+    const shell = container.querySelector(".desktop-shell.rail-shell");
+    expect(shell).not.toBeNull();
+    expect(container.querySelector(".window-chrome-bar")).not.toBeNull();
+    expect(container.querySelector(".workspace-header")).toBeNull();
+    expect(container.querySelector(".rail-search-btn")).not.toBeNull();
     expect(
-      container.querySelector(".nav-item > span:last-child")?.textContent,
+      container.querySelector(".nav-item .nav-item-label")?.textContent,
     ).toBe("首页");
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
+      );
+    });
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const settingsOption = Array.from(
+      dialog?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [],
+    ).find((option) => option.textContent?.includes("设置"));
+    expect(settingsOption).toBeDefined();
+    await act(async () => settingsOption?.click());
+    await waitForUI(() =>
+      expect(container.querySelector(".page > h1")?.textContent).toBe("设置"),
+    );
   });
 
-  it("switches Wi-Fi, wired, VPN, and proxy under one network entry", async () => {
+  it("separates network admission (Wi-Fi/wired), VPN, proxy, security, and settings in the left rail", async () => {
     await renderAppToHome();
     await clickNavigation("网络");
 
     const labels = Array.from(
-      container.querySelectorAll(".nav-item > span:last-child"),
+      container.querySelectorAll(".rail-nav-item .rail-nav-label"),
     ).map((item) => item.textContent?.trim());
     expect(labels).toContain("网络");
-    expect(labels).not.toContain("VPN");
-    expect(labels).not.toContain("代理");
+    expect(labels).toContain("VPN");
+    expect(labels).toContain("代理");
+    expect(labels).toContain("安全");
+    expect(labels).toContain("设置");
+    expect(labels).not.toContain("网络与安全");
 
     await waitForUI(() =>
       expect(container.textContent).toContain("当前网络服务尚不支持原生 EAP 接入配置"),
@@ -1164,20 +1236,20 @@ describe("desktop app", () => {
       .toEqual(["—", "—", "—"]);
     expect(findButton(container, "连接 Wi-Fi")).toBeNull();
     expect(container.textContent).toContain("请将网线接入组织的有线网络");
-    await act(async () => useAppStore.getState().setNetworkConnection({ selectedWifiKey: JSON.stringify(["site-1", "Soha-Staff"]), wifiAutoConnect: true, wiredAutoConnect: true }));
     expect(runAdmissionAction).not.toHaveBeenCalled();
 
-    await clickSegmentedOption("VPN");
+    await clickNavigation("VPN");
     await waitForUI(() =>
       expect(container.textContent).toContain("等待组织连接配置"),
     );
     expect(container.querySelector(".vpn-mode-switch")).toBeNull();
     expect(container.textContent).toContain("连接方案由组织统一管理");
     expect(container.querySelector<HTMLButtonElement>(".vpn-panel .network-connect-button")?.disabled).toBe(true);
+    expect(container.querySelector(".rail-nav-item.active")?.textContent).toContain("VPN");
 
-    await clickSegmentedOption("上网代理");
+    await clickNavigation("代理");
     expect(container.textContent).toContain("macOS 代理执行服务尚未随当前构建交付");
-    expect(container.querySelector(".nav-item.active")?.textContent).toContain("网络");
+    expect(container.querySelector(".rail-nav-item.active")?.textContent).toContain("代理");
   });
 
   it.each([false, true])("gates an approved automatic Wi-Fi attempt (profile changes during probe: %s)", async (changesDuringProbe) => {
@@ -1407,7 +1479,7 @@ describe("desktop app", () => {
       container.querySelector(".connection-indicator")?.textContent,
     ).toContain("无法连接服务");
     expect(
-      container.querySelector(".status-band .connection-state.offline"),
+      container.querySelector(".rail-footer .connection-indicator.offline"),
     ).not.toBeNull();
 
     const retry = container.querySelector<HTMLButtonElement>(
@@ -1645,17 +1717,22 @@ describe("desktop app", () => {
       );
     });
     await waitForUI(() =>
+      expect(findButton(container, "编辑资料")).not.toBeNull(),
+    );
+    await act(async () => findButton(container, "编辑资料")?.click());
+    await waitForUI(() =>
       expect(
-        container.querySelector('input[autocomplete="name"]'),
+        document.querySelector('.ant-modal input[autocomplete="name"]'),
       ).not.toBeNull(),
     );
-    expect(container.textContent).toContain("完整显示");
+    const editModal = document.querySelector<HTMLElement>(".ant-modal")!;
+    expect(editModal.textContent).toContain("完整显示");
 
     await setInput(
-      container.querySelector('input[autocomplete="name"]'),
+      editModal.querySelector('input[autocomplete="name"]'),
       updated.displayName,
     );
-    await act(async () => findButton(container, "保存")?.click());
+    await act(async () => findButton(editModal, "保存")?.click());
     await act(async () => {
       await vi.waitFor(() => expect(updateProfile).toHaveBeenCalledOnce());
     });
@@ -1669,17 +1746,25 @@ describe("desktop app", () => {
     expect(useAppStore.getState().session?.user.displayName).toBe(
       updated.displayName,
     );
+    await waitForUI(() => expect(document.querySelector(".ant-modal")).toBeNull());
 
+    await act(async () => findButton(container, "修改密码")?.click());
+    await waitForUI(() =>
+      expect(
+        document.querySelector('.ant-modal input[autocomplete="current-password"]'),
+      ).not.toBeNull(),
+    );
+    const pwdModal = document.querySelector<HTMLElement>(".ant-modal")!;
     await setInput(
-      container.querySelector('input[autocomplete="current-password"]'),
+      pwdModal.querySelector('input[autocomplete="current-password"]'),
       "current-secret",
     );
-    const newPasswordInputs = container.querySelectorAll<HTMLInputElement>(
+    const newPasswordInputs = pwdModal.querySelectorAll<HTMLInputElement>(
       'input[autocomplete="new-password"]',
     );
     await setInput(newPasswordInputs.item(0), "new-password");
     await setInput(newPasswordInputs.item(1), "different-password");
-    await act(async () => findButton(container, "修改密码")?.click());
+    await act(async () => findButton(pwdModal, "修改密码")?.click());
     await act(async () => {
       await vi.waitFor(() =>
         expect(document.body.textContent).toContain("两次输入的新密码不一致"),
@@ -1688,7 +1773,7 @@ describe("desktop app", () => {
     expect(changePassword).not.toHaveBeenCalled();
 
     await setInput(newPasswordInputs.item(1), "new-password");
-    await act(async () => findButton(container, "修改密码")?.click());
+    await act(async () => findButton(pwdModal, "修改密码")?.click());
     await act(async () => {
       await vi.waitFor(() =>
         expect(changePassword).toHaveBeenCalledWith(
@@ -1697,15 +1782,7 @@ describe("desktop app", () => {
         ),
       );
     });
-    await act(async () => {
-      await vi.waitFor(() =>
-        expect(
-          container.querySelector<HTMLInputElement>(
-            'input[autocomplete="current-password"]',
-          )?.value,
-        ).toBe(""),
-      );
-    });
+    await waitForUI(() => expect(document.querySelector(".ant-modal")).toBeNull());
   });
 
   it("saves a new Server while offline and clears the old session", async () => {
@@ -1942,7 +2019,7 @@ describe("desktop app", () => {
     expect(container.textContent).toContain("连接服务器");
     expect(container.textContent).toContain("当前构建未配置签名更新源");
     expect(findButton(container, "检查更新")?.disabled).toBe(true);
-    expect(findButton(container, "配置同步")?.disabled).toBe(true);
+    expect(findButton(container, "配置同步")).toBeNull();
     expect(
       findButton(container, "检查更新")?.closest(".ant-descriptions"),
     ).toBeNull();
@@ -2087,7 +2164,7 @@ describe("desktop app", () => {
     await waitForUI(() => expect(container.textContent).toContain("等待组织连接配置"));
   });
 
-  it("keeps the active VPN profile when opening the server picker again", async () => {
+  it("keeps the active VPN profile and inline access point when returning to VPN", async () => {
     const profiles = ["office", "engineering"].map((id) => ({
       profileId: id, profileRevision: 1, name: id, siteId: "site-1",
       networkSpaceId: "space-1", mode: "external_vpn_ztna" as const, allowManualSelection: true,
@@ -2102,15 +2179,13 @@ describe("desktop app", () => {
       profileId: "engineering", gatewayId: "engineering-gateway", selection: "manual",
     });
     await renderAppToHome();
-    await clickNetworkTab("VPN");
-    await clickSegmentedOption("Wi-Fi");
-    await clickSegmentedOption("VPN");
-    const picker = () => container.querySelector<HTMLButtonElement>('button[aria-label="当前服务器 · engineering gateway"]');
-    await waitForUI(() => expect(picker()).not.toBeNull());
-    await act(async () => picker()?.click());
-    await waitForUI(() => expect(document.querySelector<HTMLInputElement>('input[value="engineering-gateway"]')?.checked).toBe(true));
-    expect(document.querySelector('input[value="office-gateway"]')).toBeNull();
-    await act(async () => findButton(document.body, "确认切换")?.click());
+    await clickNavigation("VPN");
+    await clickNavigation("网络");
+    await clickNavigation("VPN");
+    await waitForUI(() => expect(container.querySelector<HTMLInputElement>('input[value="engineering-gateway"]')?.checked).toBe(true));
+    expect(container.querySelector('input[value="office-gateway"]')).toBeNull();
+    expect(document.querySelector('.ant-modal')).toBeNull();
+    await act(async () => findButton(container, "确认切换")?.click());
     await waitForUI(() => expect(createVPNIntent).toHaveBeenCalledWith({
       deviceId: disconnectedNetworkStatus.deviceId, profileId: "engineering",
       selection: "manual", gatewayId: "engineering-gateway",
@@ -2226,11 +2301,7 @@ describe("desktop app", () => {
         ?.closest(".ant-space")
         ?.contains(findButton(container, "打开日志目录") || null),
     ).toBe(true);
-    expect(
-      checkButton
-        ?.closest(".ant-space")
-        ?.contains(findButton(container, "配置同步") || null),
-    ).toBe(true);
+    expect(findButton(container, "配置同步")).toBeNull();
     await act(async () => checkButton?.click());
     await waitForUI(() => expect(checkButton?.disabled).toBe(true));
     checkButton?.click();
@@ -2288,7 +2359,7 @@ describe("desktop app", () => {
     );
 
     const close = container.querySelector<HTMLButtonElement>(
-      ".update-banner .ant-alert-close-icon",
+      '.update-banner button[aria-label="取消"]',
     );
     expect(close).not.toBeNull();
     await act(async () => close?.click());
@@ -2514,7 +2585,7 @@ describe("desktop app", () => {
     expect(getSoftwareTask).toHaveBeenCalledOnce();
   });
 
-  it("localizes Chat, uses distinct nav icons, and gates Portal Inbox & Space Map on identity.portal.view", async () => {
+  it("renders split Network/Security, visible ordinary Chat, hidden unprovisioned Heya, and gates Inbox & Space on identity.portal.view", async () => {
     vi.mocked(getBootstrap).mockResolvedValue({
       user: principal,
       currentUser: principal,
@@ -2527,38 +2598,47 @@ describe("desktop app", () => {
     await renderAppToHome();
     const navLinks = Array.from(container.querySelectorAll("nav a.nav-item"));
     const navLabels = navLinks.map(
-      (link) => link.querySelector("span:last-child")?.textContent?.trim() || "",
+      (link) => link.querySelector(".nav-item-label")?.textContent?.trim() || "",
     );
-    expect(navLabels).toContain("对话");
-    expect(navLabels).toContain("Heya");
-    expect(navLabels).not.toContain("Chat");
-    expect(navLabels).not.toContain("待办收件箱");
-    expect(findButton(container, "空间工作台")).toBeNull();
+    expect(navLabels).toEqual(["首页", "对话", "网络", "VPN", "代理", "安全", "软件", "设置"]);
+    expect(navLabels.every((label) => !label.includes("与"))).toBe(true);
+    expect(navLabels).not.toContain("门户");
+    expect(navLabels).not.toContain("Heya");
+    expect(navLabels).not.toContain("收件箱");
+    expect(navLabels).not.toContain("办公区");
 
     const iconClassOf = (label: string) => {
       const link = navLinks.find(
         (candidate) =>
-          candidate.querySelector("span:last-child")?.textContent?.trim() === label,
+          candidate.querySelector(".nav-item-label")?.textContent?.trim() === label,
       );
       const icon = link?.querySelector(".anticon");
       return Array.from(icon?.classList ?? []).find((name) =>
         name.startsWith("anticon-"),
       );
     };
+    expect(iconClassOf("首页")).toBe("anticon-home");
     expect(iconClassOf("对话")).toBe("anticon-message");
-    expect(iconClassOf("Heya")).toBe("anticon-robot");
-    expect(iconClassOf("应用门户")).toBe("anticon-appstore");
-    expect(iconClassOf("软件库")).toBe("anticon-cloud-download");
-    expect(iconClassOf("对话")).not.toBe(iconClassOf("Heya"));
-    expect(iconClassOf("应用门户")).not.toBe(iconClassOf("软件库"));
+    expect(iconClassOf("网络")).toBe("anticon-wifi");
+    expect(iconClassOf("VPN")).toBe("anticon-global");
+    expect(iconClassOf("代理")).toBe("anticon-api");
+    expect(iconClassOf("安全")).toBe("anticon-safety-certificate");
+    expect(iconClassOf("软件")).toBe("anticon-cloud-download");
+    expect(iconClassOf("设置")).toBe("anticon-setting");
 
     await act(async () => useAppStore.getState().setLocale("en_US"));
     await waitForUI(() => {
       const enLabels = Array.from(
-        container.querySelectorAll("nav .nav-item > span:last-child"),
+        container.querySelectorAll("nav .nav-item .nav-item-label"),
       ).map((item) => item.textContent?.trim());
+      expect(enLabels).toContain("Home");
       expect(enLabels).toContain("Chat");
-      expect(enLabels).toContain("Heya");
+      expect(enLabels).toContain("Network");
+      expect(enLabels).toContain("VPN");
+      expect(enLabels).toContain("Proxy");
+      expect(enLabels).toContain("Security");
+      expect(enLabels).toContain("Apps");
+      expect(enLabels).toContain("Settings");
     });
   });
 
@@ -2589,9 +2669,22 @@ describe("desktop app", () => {
       user: principal,
       currentUser: principal,
       permissionSnapshot: {
-        permissionKeys: ["identity.portal.view"],
+        permissionKeys: ["identity.portal.view", "observe.ai.chat"],
       },
       branding: {},
+    });
+    vi.mocked(getPortalBootstrap).mockResolvedValue({
+      principal: { ...principal, permissionKeys: [] },
+      categories: [],
+      applications: [],
+      favorites: [],
+      recent: [],
+      security: {
+        principal: { ...principal, permissionKeys: [] },
+        mfaEnabled: false,
+        linkedSources: [],
+        activeSession: 1,
+      },
     });
     vi.mocked(listPortalInboxItems).mockResolvedValue({
       items: [actionableItem],
@@ -2616,13 +2709,25 @@ describe("desktop app", () => {
 
     await renderAppToHome();
 
+    expect(container.querySelectorAll("nav .nav-item").length).toBe(10);
+
     await waitForUI(() => {
       expect(container.querySelector(".nav-inbox-badge")?.textContent).toContain("3");
     });
 
-    const spaceButton = findButton(container, "空间工作台");
-    expect(spaceButton).not.toBeNull();
-    await act(async () => spaceButton?.click());
+    const spaceLink = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>("nav a.nav-item"),
+    ).find(
+      (candidate) =>
+        candidate.querySelector(".nav-item-label")?.textContent?.trim() ===
+        "办公区",
+    );
+    expect(spaceLink).toBeDefined();
+    await act(async () => spaceLink?.click());
+    await waitForUI(() =>
+      expect(findButton(container, "在浏览器打开 3D / 编辑楼层")).not.toBeNull(),
+    );
+    await act(async () => findButton(container, "在浏览器打开 3D / 编辑楼层")?.click());
     expect(openBrowserURL).toHaveBeenCalledWith(
       "https://soha.example.com/space/office",
     );
@@ -2631,8 +2736,8 @@ describe("desktop app", () => {
       container.querySelectorAll<HTMLAnchorElement>("nav a.nav-item"),
     ).find(
       (candidate) =>
-        candidate.querySelector(":scope > span:last-child")?.textContent?.trim() ===
-        "待办收件箱",
+        candidate.querySelector(".nav-item-label")?.textContent?.trim() ===
+        "收件箱",
     );
     expect(inboxLink).toBeDefined();
     await act(async () => inboxLink?.click());
@@ -2693,8 +2798,8 @@ describe("desktop app", () => {
       container.querySelectorAll<HTMLAnchorElement>("nav a.nav-item"),
     ).find(
       (candidate) =>
-        candidate.querySelector(":scope > span:last-child")?.textContent?.trim() ===
-        "待办收件箱",
+        candidate.querySelector(".nav-item-label")?.textContent?.trim() ===
+        "收件箱",
     );
     expect(inboxLink).toBeDefined();
     await act(async () => inboxLink?.click());
@@ -2764,14 +2869,32 @@ async function waitForLoginQueries(queryClient: QueryClient) {
 }
 
 async function clickNavigation(label: string) {
+  const aliases =
+    label === "网络"
+      ? [label, "网络与安全"]
+      : label === "软件库"
+        ? [label, "软件"]
+        : [label];
   const link = Array.from(
     container.querySelectorAll<HTMLAnchorElement>("a"),
-  ).find((candidate) => candidate.textContent?.trim() === label);
+  ).find((candidate) => {
+    const text = candidate.textContent?.trim() ?? "";
+    const aria = candidate.getAttribute("aria-label")?.trim() ?? "";
+    return aliases.includes(text) || aliases.includes(aria);
+  });
   expect(link).toBeDefined();
   await act(async () => link?.click());
 }
 
 async function clickNetworkTab(label: string) {
+  if (label === "VPN") {
+    await clickNavigation("VPN");
+    return;
+  }
+  if (label === "上网代理" || label === "代理") {
+    await clickNavigation("代理");
+    return;
+  }
   await clickNavigation("网络");
   await clickSegmentedOption(label);
 }

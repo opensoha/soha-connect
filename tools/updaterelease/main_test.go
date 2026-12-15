@@ -184,9 +184,9 @@ func writeTestAppZIP(t *testing.T, destination string) {
 	}
 	archive := zip.NewWriter(file)
 	for _, item := range []struct{ name, payload string }{
-		{"soha-app.app/Contents/Info.plist", "plist"},
-		{"soha-app.app/Contents/MacOS/soha-app", "binary"},
-		{"soha-app.app/Contents/Resources/icon.icns", "icon"},
+		{"Soha.app/Contents/Info.plist", "plist"},
+		{"Soha.app/Contents/MacOS/soha-app", "binary"},
+		{"Soha.app/Contents/Resources/icon.icns", "icon"},
 	} {
 		entry, createErr := archive.Create(item.name)
 		if createErr != nil {

@@ -20,3 +20,19 @@ if (!window.matchMedia) {
     })),
   })
 }
+
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe = vi.fn()
+    unobserve = vi.fn()
+    disconnect = vi.fn()
+  } as unknown as typeof ResizeObserver
+}
+
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = vi.fn()
+}
+
+if (typeof globalThis.PointerEvent === 'undefined') {
+  globalThis.PointerEvent = MouseEvent as unknown as typeof PointerEvent
+}

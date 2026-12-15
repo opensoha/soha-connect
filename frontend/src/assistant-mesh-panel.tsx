@@ -18,6 +18,7 @@ import {
 } from "antd";
 import { ApiError } from "@/api";
 import { AssistantMeshDelegations } from "@/assistant-mesh-delegations";
+import { LocatePersonButton } from "@/space/locate-person-button";
 import {
   meshApi,
   type MeshAsset,
@@ -91,6 +92,7 @@ export function AssistantMeshPanel({
   projects,
   sessionId,
   open,
+  embedded = false,
   onClose,
   onPendingCount,
   onRunStarted,
@@ -102,6 +104,7 @@ export function AssistantMeshPanel({
   projects: string[];
   sessionId?: string;
   open: boolean;
+  embedded?: boolean;
   onClose: () => void;
   onPendingCount?: (count: number) => void;
   onRunStarted?: (runId: string) => void;
@@ -519,7 +522,24 @@ export function AssistantMeshPanel({
         <List
           dataSource={assistants}
           renderItem={(assistant) => (
-            <List.Item>
+            <List.Item
+              actions={
+                assistant.ownerId
+                  ? [
+                      <LocatePersonButton
+                        displayName={assistant.name}
+                        fromPath="/assistant?mesh=find"
+                        key="locate"
+                        kind="colleague"
+                        returnLabel="Heya"
+                        size="small"
+                        type="link"
+                        userId={assistant.ownerId}
+                      />,
+                    ]
+                  : undefined
+              }
+            >
               <Button
                 type="text"
                 block
@@ -571,7 +591,20 @@ export function AssistantMeshPanel({
       {inbox.map((inquiry) => (
         <div key={inquiry.id} role="group" aria-label={`待办问询 ${inquiry.id}`}>
           <Space orientation="vertical" size={8} style={{ width: "100%" }}>
-            <Space wrap><Tag color="gold">{INQUIRY_STATUS[inquiry.status]}</Tag><Typography.Text strong>{inquiry.callerName}</Typography.Text><Typography.Text type="secondary">{observedAt(inquiry.createdAt)}</Typography.Text></Space>
+            <Space wrap>
+              <Tag color="gold">{INQUIRY_STATUS[inquiry.status]}</Tag>
+              <Typography.Text strong>{inquiry.callerName}</Typography.Text>
+              <Typography.Text type="secondary">{observedAt(inquiry.createdAt)}</Typography.Text>
+              <LocatePersonButton
+                displayName={inquiry.callerName}
+                fromPath="/assistant?mesh=inbox"
+                kind="colleague"
+                returnLabel="Heya"
+                size="small"
+                type="link"
+                userId={inquiry.callerId}
+              />
+            </Space>
             <Typography.Paragraph style={{ margin: 0, whiteSpace: "pre-wrap" }}>{inquiry.question}</Typography.Paragraph>
             {replyFor === inquiry.id ? (
               <Space orientation="vertical" size={8} style={{ width: "100%" }}>
@@ -622,7 +655,20 @@ export function AssistantMeshPanel({
       {sent.map((inquiry) => (
         <div key={inquiry.id}>
           <Space orientation="vertical" size={6} style={{ width: "100%" }}>
-            <Space wrap><Tag color={inquiry.status === "pending" ? "gold" : "blue"}>{INQUIRY_STATUS[inquiry.status]}</Tag><Typography.Text strong>{inquiry.ownerName}</Typography.Text><Typography.Text type="secondary">{observedAt(inquiry.createdAt)}</Typography.Text></Space>
+            <Space wrap>
+              <Tag color={inquiry.status === "pending" ? "gold" : "blue"}>{INQUIRY_STATUS[inquiry.status]}</Tag>
+              <Typography.Text strong>{inquiry.ownerName}</Typography.Text>
+              <Typography.Text type="secondary">{observedAt(inquiry.createdAt)}</Typography.Text>
+              <LocatePersonButton
+                displayName={inquiry.ownerName}
+                fromPath="/assistant?mesh=sent"
+                kind="colleague"
+                returnLabel="Heya"
+                size="small"
+                type="link"
+                userId={inquiry.ownerId}
+              />
+            </Space>
             <Typography.Paragraph style={{ margin: 0, whiteSpace: "pre-wrap" }}>{inquiry.question}</Typography.Paragraph>
             <InquiryResult inquiry={inquiry} />
           </Space>
@@ -692,24 +738,50 @@ export function AssistantMeshPanel({
     </Space>
   );
 
+  const body = profileQuery.isPending ? (
+    <Spin />
+  ) : profileQuery.isError ? (
+    <Alert
+      type={denied(profileQuery.error) ? "warning" : "error"}
+      showIcon
+      title={denied(profileQuery.error) ? "没有访问助手互联的权限" : "助手互联暂不可用"}
+      description={
+        denied(profileQuery.error)
+          ? "缓存内容已隐藏；权限恢复后重新打开。"
+          : errorText(profileQuery.error)
+      }
+      action={<Button onClick={() => void profileQuery.refetch()}>重试读取</Button>}
+    />
+  ) : (
+    <Tabs
+      activeKey={tab}
+      onChange={(key) => setTab(key as MeshTab)}
+      items={[
+        { key: "find", label: "查找", children: findPane },
+        { key: "profile", label: "我的名片", children: profilePane },
+        { key: "sent", label: "已发出", children: sentPane },
+        { key: "inbox", label: "收件箱", children: inboxPane },
+        { key: "assets", label: "协作资产", children: assetPane },
+        {
+          key: "delegations",
+          label: "本机委托",
+          children:
+            tab === "delegations" ? (
+              <AssistantMeshDelegations key={owner} owner={owner} userId={userId} />
+            ) : null,
+        },
+      ]}
+    />
+  );
+
+  if (embedded) {
+    if (!open) return null;
+    return <div className="app-assistant-mesh-embedded">{body}</div>;
+  }
+
   return (
     <Drawer title="助手互联与待办" size="min(760px, 100vw)" open={open} onClose={onClose} destroyOnHidden>
-      {profileQuery.isPending ? <Spin /> : profileQuery.isError ? (
-        <Alert type={denied(profileQuery.error) ? "warning" : "error"} showIcon title={denied(profileQuery.error) ? "没有访问助手互联的权限" : "助手互联暂不可用"} description={denied(profileQuery.error) ? "缓存内容已隐藏；权限恢复后重新打开。" : errorText(profileQuery.error)} action={<Button onClick={() => void profileQuery.refetch()}>重试读取</Button>} />
-      ) : (
-        <Tabs
-          activeKey={tab}
-          onChange={(key) => setTab(key as MeshTab)}
-          items={[
-            { key: "find", label: "查找", children: findPane },
-            { key: "profile", label: "我的名片", children: profilePane },
-            { key: "sent", label: "已发出", children: sentPane },
-            { key: "inbox", label: "收件箱", children: inboxPane },
-            { key: "assets", label: "协作资产", children: assetPane },
-            { key: "delegations", label: "本机委托", children: tab === "delegations" ? <AssistantMeshDelegations key={owner} owner={owner} userId={userId} /> : null },
-          ]}
-        />
-      )}
+      {body}
     </Drawer>
   );
 }

@@ -4,18 +4,18 @@ import {
   ArrowLeftOutlined,
   LinkOutlined,
   LoadingOutlined,
+  RobotOutlined,
   SearchOutlined,
   StarFilled,
   StarOutlined,
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import { Alert, App, Avatar, Button, Descriptions, Empty, Input, Pagination, Segmented, Skeleton, Tag, Typography } from 'antd'
+import { Alert, App, Avatar, Button, Descriptions, Empty, Pagination, Segmented, Skeleton, Tag, Tooltip, Typography } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ApiError,
-  buildWebMyAppsURL,
   getPortalApplication,
   getPortalBootstrap,
   getPortalColleagueApps,
@@ -23,10 +23,14 @@ import {
   setPortalFavorite,
   validateExternalHostedAppURL,
 } from '@/api'
+import { openGlobalSearch } from '@/components/command-palette'
 import { type Text, useText } from '@/i18n'
 import { openBrowserURL } from '@/native/host'
 import { Page } from '@/pages'
+import { MyHostedAppsSection } from '@/portal/my-apps-section'
+import { LocatePersonButton } from '@/space/locate-person-button'
 import { useAppStore } from '@/store'
+import { useHeyaAccess } from '@/use-heya-access'
 import type {
   HostedAppKind,
   IdentityApplication,
@@ -37,19 +41,81 @@ import type {
 } from '@/types'
 import './portal-network.css'
 
-type PortalView = 'all' | 'favorites' | 'colleague_works'
+type PortalView = 'all' | 'favorites' | 'colleague_works' | 'my_apps'
 
 const colleaguePageSize = 24
 
 export function PortalPage() {
-  const { message } = App.useApp()
   const text = useText()
-  const [search, setSearch] = useState('')
+  return (
+    <Page hideHeader title={text.portal}>
+      <PortalWorkbench basePath="/portal" returnLabel={text.navPortal} />
+    </Page>
+  )
+}
+
+export function PortalWorkbench({
+  basePath = '/home',
+  returnLabel,
+}: {
+  basePath?: '/home' | '/portal'
+  returnLabel?: string
+} = {}) {
+  const text = useText()
+  const navigate = useNavigate()
+  const { heyaEnabled } = useHeyaAccess()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialTab = searchParams.get('tab')
+  const initialKind = searchParams.get('kind')
+  const [search, setSearch] = useState(() => searchParams.get('q') || '')
   const [category, setCategory] = useState('')
-  const [view, setView] = useState<PortalView>('all')
-  const [colleagueKind, setColleagueKind] = useState<'' | HostedAppKind>('')
-  const [selectedAuthorId, setSelectedAuthorId] = useState('')
+  const [view, setView] = useState<PortalView>(() =>
+    initialTab === 'favorites'
+      ? 'favorites'
+      : initialTab === 'colleague_works'
+        ? 'colleague_works'
+        : initialTab === 'my_apps'
+          ? 'my_apps'
+          : 'all',
+  )
+  const [colleagueKind, setColleagueKind] = useState<'' | HostedAppKind>(() =>
+    initialKind === 'static' || initialKind === 'dynamic' ? initialKind : '',
+  )
+  const [selectedAuthorId, setSelectedAuthorId] = useState(() => searchParams.get('author') || '')
   const [colleaguePage, setColleaguePage] = useState(1)
+  useEffect(() => {
+    const tabParam = searchParams.get('tab')
+    const authorParam = searchParams.get('author')
+    const qParam = searchParams.get('q')
+    const kindParam = searchParams.get('kind')
+    if (
+      tabParam === 'colleague_works' ||
+      tabParam === 'favorites' ||
+      tabParam === 'my_apps' ||
+      tabParam === 'all'
+    ) {
+      setView(tabParam)
+    }
+    if (authorParam !== null) {
+      setSelectedAuthorId(authorParam)
+    }
+    if (qParam !== null) {
+      setSearch(qParam)
+      setColleaguePage(1)
+    }
+    if (kindParam === 'static' || kindParam === 'dynamic' || kindParam === '') {
+      setColleagueKind(kindParam)
+    }
+  }, [searchParams])
+  const currentPortalPath = useMemo(() => {
+    const params = new URLSearchParams()
+    if (view !== 'all') params.set('tab', view)
+    if (selectedAuthorId) params.set('author', selectedAuthorId)
+    if (search.trim()) params.set('q', search.trim())
+    if (colleagueKind) params.set('kind', colleagueKind)
+    const suffix = params.toString()
+    return suffix ? `${basePath}?${suffix}` : basePath
+  }, [basePath, colleagueKind, search, selectedAuthorId, view])
   const debouncedColleagueQuery = useDebouncedSearch(view === 'colleague_works' ? search : '')
   const compactCards = useAppStore((state) => state.portalCardSize === 'compact')
   const serverURL = useAppStore((state) => state.host?.serverUrl)
@@ -104,6 +170,10 @@ export function PortalPage() {
         .some((value) => value?.toLocaleLowerCase().includes(needle))
     })
   }, [category, portal.data?.applications, portal.data?.favorites, search, view])
+  const pinnedFavorites = useMemo(
+    () => (view === 'all' && !search.trim() && !category ? (portal.data?.favorites || []) : []),
+    [category, portal.data?.favorites, search, view],
+  )
   const myAppsCount = colleagueCatalog.data?.myAppsCount ?? colleagueSummary.data?.myAppsCount ?? 0
   const hasAppHostingPermission = useMemo(() => {
     const keys = new Set([
@@ -112,56 +182,37 @@ export function PortalPage() {
     ])
     return keys.has('apphosting.apps.view') || keys.has('apphosting.apps.publish')
   }, [bootstrapPermissions, portal.data?.principal.permissionKeys])
+  const canPublishHostedApps = useMemo(() => {
+    const keys = new Set([
+      ...(bootstrapPermissions || []),
+      ...(portal.data?.principal.permissionKeys || []),
+    ])
+    return keys.has('apphosting.apps.publish')
+  }, [bootstrapPermissions, portal.data?.principal.permissionKeys])
   const showMyAppsButton = hasAppHostingPermission || myAppsCount > 0
 
-  const openMyAppsInBrowser = () => {
-    if (!serverURL) {
-      message.error(text.portalLaunchFailed)
-      return
-    }
-    try {
-      const myAppsURL = buildWebMyAppsURL(serverURL)
-      void openBrowserURL(myAppsURL).catch(() => message.error(text.portalLaunchFailed))
-    } catch {
-      message.error(text.portalLaunchFailed)
-    }
-  }
-
   if (portal.isLoading) {
-    return <Page title={text.portal}><Skeleton active paragraph={{ rows: 8 }} /></Page>
+    return <Skeleton active paragraph={{ rows: 8 }} />
   }
   if (portal.isError || !portal.data) {
     const failure = portalFailure(portal.error, text)
     return (
-      <Page title={text.portal}>
-        <Alert
-          action={<Button onClick={() => void portal.refetch()} size="small">{text.retry}</Button>}
-          description={failure.description}
-          showIcon
-          title={failure.title}
-          type="error"
-        />
-      </Page>
+      <Alert
+        action={<Button onClick={() => void portal.refetch()} size="small">{text.retry}</Button>}
+        description={failure.description}
+        showIcon
+        title={failure.title}
+        type="error"
+      />
     )
   }
 
   const searchLabel = view === 'colleague_works' ? text.portalColleagueSearch : text.portalSearch
 
   return (
-    <Page title={text.portal}>
+    <div className="portal-workbench">
       <div className="portal-toolbar portal-catalog-toolbar">
         <div className="portal-toolbar-main">
-          <Input
-            allowClear
-            aria-label={searchLabel}
-            onChange={(event) => {
-              setSearch(event.target.value)
-              setColleaguePage(1)
-            }}
-            placeholder={searchLabel}
-            prefix={<SearchOutlined />}
-            value={search}
-          />
           <div className="portal-toolbar-controls">
             <Segmented
               aria-label={text.portal}
@@ -185,16 +236,45 @@ export function PortalPage() {
             {showMyAppsButton ? (
               <Button
                 aria-label={text.portalMyApps}
+                aria-pressed={view === 'my_apps'}
                 className="portal-my-apps-btn"
-                icon={<LinkOutlined />}
-                onClick={openMyAppsInBrowser}
+                icon={<AppstoreOutlined />}
+                onClick={() => setView('my_apps')}
+                shape="round"
+                type={view === 'my_apps' ? 'primary' : 'default'}
               >
                 {myAppsCount > 0 ? `${text.portalMyApps} (${myAppsCount})` : text.portalMyApps}
               </Button>
             ) : null}
           </div>
+
+          <div className="portal-toolbar-actions">
+            {search.trim() ? (
+              <Tag
+                className="portal-filter-chip"
+                closable
+                onClose={() => {
+                  setSearch('')
+                  const next = new URLSearchParams(searchParams)
+                  next.delete('q')
+                  setSearchParams(next, { replace: true })
+                }}
+              >
+                {text.searchFilterActive}: {search}
+              </Tag>
+            ) : null}
+            <Tooltip title={`${searchLabel} (⌘F)`}>
+              <Button
+                aria-label={searchLabel}
+                icon={<SearchOutlined />}
+                onClick={() => openGlobalSearch({ scope: 'apps' })}
+                shape="round"
+                size="small"
+              />
+            </Tooltip>
+          </div>
         </div>
-        {view === 'colleague_works' ? (
+        {view === 'my_apps' ? null : view === 'colleague_works' ? (
           <div className="portal-categories" role="group" aria-label={text.portalColleagueType}>
             <Button aria-pressed={!colleagueKind} onClick={() => changeColleagueKind('')} size="small" type="default">{text.portalAll}</Button>
             <Button aria-pressed={colleagueKind === 'static'} onClick={() => changeColleagueKind('static')} size="small" type="default">{text.portalHostedKindStatic}</Button>
@@ -211,15 +291,25 @@ export function PortalPage() {
       </div>
 
       <section aria-live="polite" className="portal-section">
-        {view === 'colleague_works' ? (
+        {view === 'my_apps' ? (
+          <MyHostedAppsSection
+            canPublish={canPublishHostedApps}
+            canView={showMyAppsButton}
+          />
+        ) : view === 'colleague_works' ? (
           <ColleagueWorksSection
             catalog={colleagueCatalog.data}
             compact={compactCards}
             error={colleagueCatalog.error}
+            fromPath={currentPortalPath}
             hasFilter={Boolean(debouncedColleagueQuery || colleagueKind)}
+            heyaEnabled={heyaEnabled}
             isError={colleagueCatalog.isError}
             isLoading={colleagueCatalog.isLoading}
             currentPage={colleaguePage}
+            onAskAuthor={(author) =>
+              navigate(`/assistant?mesh=find&query=${encodeURIComponent(author.displayName)}`)
+            }
             onClearAuthor={() => {
               setSelectedAuthorId('')
               setColleaguePage(1)
@@ -231,18 +321,38 @@ export function PortalPage() {
               setColleaguePage(1)
               setSearch('')
             }}
+            returnLabel={returnLabel || text.navPortal}
             selectedAuthorId={selectedAuthorId}
             serverURL={serverURL}
           />
-        ) : applications.length ? (
-          <PortalGrid
-            applications={applications}
-            actions={actions}
-            compact={compactCards}
-          />
-        ) : <Empty description={search || category ? text.portalNoMatches : view === 'favorites' ? text.portalNoFavorites : text.portalEmpty} image={Empty.PRESENTED_IMAGE_SIMPLE} />}
+        ) : (
+          <div className="portal-catalog-sections">
+            {pinnedFavorites.length ? (
+              <section aria-label={text.portalPinnedFavorites} className="portal-pinned-section">
+                <h2 className="portal-subsection-title">
+                  <StarFilled style={{ marginRight: 6 }} />
+                  {text.portalPinnedFavorites}
+                </h2>
+                <PortalGrid
+                  actions={actions}
+                  applications={pinnedFavorites}
+                  compact
+                />
+              </section>
+            ) : null}
+            {applications.length ? (
+              <PortalGrid
+                actions={actions}
+                applications={applications}
+                compact={compactCards}
+              />
+            ) : (
+              <Empty description={search || category ? text.portalNoMatches : view === 'favorites' ? text.portalNoFavorites : text.portalEmpty} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            )}
+          </div>
+        )}
       </section>
-    </Page>
+    </div>
   )
 }
 
@@ -279,7 +389,7 @@ export function PortalApplicationPage() {
   const item = application.data
   return (
     <Page description={item.description || text.portalDescription} title={item.name}>
-      <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/portal')} type="link">{text.portalBack}</Button>
+      <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/home')} type="link">{text.portalBack}</Button>
       <div className="portal-detail">
         <Avatar
           alt={item.name}
@@ -478,13 +588,17 @@ function ColleagueWorksSection({
   compact,
   currentPage,
   error,
+  fromPath,
   hasFilter,
+  heyaEnabled,
   isError,
   isLoading,
+  onAskAuthor,
   onClearAuthor,
   onChangePage,
   onRetry,
   onSelectAuthor,
+  returnLabel,
   selectedAuthorId,
   serverURL,
 }: {
@@ -492,13 +606,17 @@ function ColleagueWorksSection({
   compact: boolean
   currentPage: number
   error: unknown
+  fromPath: string
   hasFilter: boolean
+  heyaEnabled: boolean
   isError: boolean
   isLoading: boolean
+  onAskAuthor: (author: PortalHostedAppItem['author']) => void
   onClearAuthor: () => void
   onChangePage: (page: number) => void
   onRetry: () => void
   onSelectAuthor: (author: PortalHostedAppAuthorSummary) => void
+  returnLabel: string
   selectedAuthorId: string
   serverURL: string | undefined
 }) {
@@ -558,6 +676,25 @@ function ColleagueWorksSection({
                   {activeAuthor.teamNames.map((team) => (
                     <Tag key={team}>{team}</Tag>
                   ))}
+                  <LocatePersonButton
+                    displayName={activeAuthor.displayName}
+                    fromPath={fromPath}
+                    kind="author"
+                    returnLabel={returnLabel}
+                    size="small"
+                    type="link"
+                    userId={activeAuthor.userId}
+                  />
+                  {heyaEnabled ? (
+                    <Button
+                      icon={<RobotOutlined />}
+                      onClick={() => onAskAuthor(activeAuthor)}
+                      size="small"
+                      type="link"
+                    >
+                      {text.portalAskAuthorAssistant}
+                    </Button>
+                  ) : null}
                 </div>
                 <span className="portal-author-count">
                   {activeAuthor.visibleAppCount} {text.portalVisibleWorksSuffix}
@@ -611,7 +748,15 @@ function ColleagueWorksSection({
             return (
               <article className="portal-card portal-hosted-card" key={item.id}>
                 <div className="portal-hosted-header">
-                  <strong>{item.name}</strong>
+                  <div className="portal-hosted-title-row">
+                    <Avatar
+                      className="portal-hosted-badge-icon"
+                      icon={<AppstoreOutlined />}
+                      shape="square"
+                      size={28}
+                    />
+                    <strong>{item.name}</strong>
+                  </div>
                   <Tag color={item.kind === 'dynamic' ? 'geekblue' : 'blue'}>
                     {item.kind === 'dynamic' ? text.portalHostedKindDynamic : text.portalHostedKindStatic}
                   </Tag>
@@ -620,13 +765,39 @@ function ColleagueWorksSection({
                   {item.description || text.portalColleagueNoDescription}
                 </p>
                 <div className="portal-hosted-author">
-                  <Avatar
-                    alt={item.author.displayName}
-                    icon={<UserOutlined />}
-                    size={22}
-                    src={applicationImageURL(item.author.avatarUrl, serverURL)}
-                  />
-                  <span>{item.author.displayName}</span>
+                  {item.author.userId ? (
+                    <button
+                      className="portal-hosted-author-btn"
+                      onClick={() =>
+                        onSelectAuthor({
+                          userId: item.author.userId,
+                          displayName: item.author.displayName,
+                          teamNames: item.author.teamNames,
+                          avatarUrl: item.author.avatarUrl,
+                          visibleAppCount: 1,
+                        })
+                      }
+                      type="button"
+                    >
+                      <Avatar
+                        alt={item.author.displayName}
+                        icon={<UserOutlined />}
+                        size={22}
+                        src={applicationImageURL(item.author.avatarUrl, serverURL)}
+                      />
+                      <span>{item.author.displayName}</span>
+                    </button>
+                  ) : (
+                    <>
+                      <Avatar
+                        alt={item.author.displayName}
+                        icon={<UserOutlined />}
+                        size={22}
+                        src={applicationImageURL(item.author.avatarUrl, serverURL)}
+                      />
+                      <span>{item.author.displayName}</span>
+                    </>
+                  )}
                   {item.author.teamNames.map((team) => (
                     <Tag key={team}>{team}</Tag>
                   ))}
@@ -635,16 +806,36 @@ function ColleagueWorksSection({
                   <span className="portal-hosted-updated">
                     {text.portalColleagueUpdatedAt} {formatPortalTimestamp(item.updatedAt)}
                   </span>
-                  <Button
-                    aria-label={`${text.portalOpen} ${item.name}`}
-                    icon={<LinkOutlined />}
-                    loading={opening}
-                    onClick={() => openHosted.mutate(item)}
-                    size="small"
-                    type="primary"
-                  >
-                    {text.portalOpen}
-                  </Button>
+                  <div className="portal-hosted-actions">
+                    <LocatePersonButton
+                      displayName={item.author.displayName}
+                      fromPath={fromPath}
+                      kind="author"
+                      returnLabel={returnLabel}
+                      size="small"
+                      type="default"
+                      userId={item.author.userId}
+                    />
+                    {heyaEnabled && item.author.userId ? (
+                      <Button
+                        icon={<RobotOutlined />}
+                        onClick={() => onAskAuthor(item.author)}
+                        size="small"
+                      >
+                        {text.portalAskAuthorAssistant}
+                      </Button>
+                    ) : null}
+                    <Button
+                      aria-label={`${text.portalOpen} ${item.name}`}
+                      icon={<LinkOutlined />}
+                      loading={opening}
+                      onClick={() => openHosted.mutate(item)}
+                      size="small"
+                      type="primary"
+                    >
+                      {text.portalOpen}
+                    </Button>
+                  </div>
                 </div>
               </article>
             )

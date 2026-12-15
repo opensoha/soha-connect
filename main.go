@@ -201,16 +201,44 @@ func main() {
 		Height:                     760,
 		MinWidth:                   960,
 		MinHeight:                  640,
+		Frameless:                  customWindowControlsForPlatform(runtime.GOOS),
 		DefaultContextMenuDisabled: true,
 		DevToolsEnabled:            false,
 		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 50,
+			InvisibleTitleBarHeight: 38,
 			Backdrop:                application.MacBackdropTranslucent,
 			TitleBar:                application.MacTitleBarHiddenInset,
 		},
 		BackgroundColour: application.NewRGB(247, 248, 250),
 		URL:              "/",
 	})
+	host.windowControls = newMainWindowControls(window)
+	lastMaximized := false
+	notifyWindowState := func(_ *application.WindowEvent) {
+		application.InvokeAsync(func() {
+			maximized := window.IsMaximised()
+			if maximized != lastMaximized {
+				lastMaximized = maximized
+				window.ExecJS(windowStateEventScript(maximized))
+			}
+		})
+	}
+	window.OnWindowEvent(events.Common.WindowMaximise, notifyWindowState)
+	window.OnWindowEvent(events.Common.WindowUnMaximise, notifyWindowState)
+	window.OnWindowEvent(events.Common.WindowRestore, notifyWindowState)
+	host.focusMain = func(targetPath, scopeTag string) {
+		application.InvokeAsync(func() {
+			if app.Context().Err() != nil || scopeTag != notificationScopeTag(host.nativeUIScopeSnapshot()) {
+				return
+			}
+			activateMainWindow(window)
+			if targetPath != "" {
+				window.ExecJS(appNavigateTargetScript(targetPath))
+			}
+		})
+	}
+	host.notifications = newNativeNotificationController(host)
+	app.RegisterService(application.NewService(host.notifications))
 	host.meshOpenInbox = func() {
 		activateMainWindow(window)
 		window.ExecJS("window.dispatchEvent(new Event('soha-mesh-open-inbox'))")
@@ -227,7 +255,17 @@ func main() {
 	}
 	positions := &windowPositionStore{path: instance.companionPath}
 	companionWindow := newCompanionWindow(app, positions)
-	configureSystemTray(app, window, companionWindow, trayIcon)
+	showCompanion := func() {
+		application.InvokeAsync(func() {
+			companionWindow.Reload()
+			companionWindow.Show().Focus()
+		})
+	}
+	hideCompanion := func() {
+		application.InvokeAsync(func() { companionWindow.Hide() })
+	}
+	tray := configureSystemTray(app, window, trayIcon, showCompanion, hideCompanion)
+	host.setTrayAndCompanionActions(tray.Update, showCompanion, hideCompanion)
 	if !instance.networkDisabled {
 		app.OnShutdown(func() { endpointservice.ReleaseAdmissionUIScope(host.nativeUIScopeSnapshot()) })
 		go endpointservice.RunNativeUIPresenceWithScope(app.Context(), host.nativeUIScopeSnapshot)

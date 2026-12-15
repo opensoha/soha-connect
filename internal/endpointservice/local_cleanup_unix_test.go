@@ -125,7 +125,7 @@ func TestUnixCleanupRecognizesCredentialScratch(t *testing.T) {
 func TestLocalDisableIPCRequiresTrustedPeerAndAnEmptyRequest(t *testing.T) {
 	uid := uint32(501)
 	service := &OnboardingService{verifyPeer: func(net.Conn) (onboardingPeer, error) {
-		return onboardingPeer{uid: uid, executable: "/Applications/soha-app.app/Contents/MacOS/soha-app"}, nil
+		return onboardingPeer{uid: uid, executable: "/Applications/Soha.app/Contents/MacOS/soha-app"}, nil
 	}}
 	cleanup := NewUnixEndpointDisable(service, 502)
 	attempts := 0

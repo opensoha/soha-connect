@@ -47,7 +47,7 @@ import (
 	"github.com/opensoha/soha-app/internal/endpointservice"
 )
 
-const managedDarwinApp = "/Applications/soha-app.app"
+const managedDarwinApp = "/Applications/Soha.app"
 
 func manageMacNetworkService(ctx context.Context, action string) (string, error) {
 	if _, err := os.Lstat("/Library/LaunchDaemons/com.opensoha.network-service.plist"); err == nil {

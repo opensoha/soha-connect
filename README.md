@@ -217,7 +217,7 @@ After provisioning, run the executable registered for `SohaNetworkService` with 
 
 ## macOS Endpoint Network Service
 
-On macOS 13 or later, install the Developer ID-signed bundle as `/Applications/soha-app.app`.
+On macOS 13 or later, install the Developer ID-signed bundle as `/Applications/Soha.app`.
 Choose **Enable network service** in Soha and approve the background item in System Settings.
 The service binds the initial console desktop and stays assigned to that UID. Sign in to enroll.
 Use **Disable network service** in Soha before removing the bundle. The signed App asks the running

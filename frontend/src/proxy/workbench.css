@@ -1,15 +1,21 @@
 .proxy-workbench {
-  display: grid;
-  gap: 16px;
-  padding-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-card-gap, 16px);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.proxy-workbench > .ant-alert {
+  flex-shrink: 0;
 }
 
 .proxy-panel,
-.proxy-disclosure,
-.proxy-workbench + details {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+.proxy-disclosure {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
 }
 
 .proxy-runtime {
@@ -22,9 +28,9 @@
 
 .proxy-runtime-mark {
   align-items: center;
-  background: var(--primary-muted);
+  background: var(--action-primary-muted);
   border-radius: 10px;
-  color: var(--primary);
+  color: var(--action-primary-bg);
   display: flex;
   flex: none;
   font-size: 20px;
@@ -40,35 +46,71 @@
 .proxy-nodes > p {color: var(--text-secondary); font-size: 13px; margin: 0}
 .proxy-runtime .ant-tag {margin: 0 5px 0 0}
 .proxy-traffic {
-  background: var(--surface-muted);
-  border-radius: 0 0 12px 12px;
-  border-top: 1px solid var(--border);
+  background: var(--surface-canvas);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  border-top: 1px solid var(--border-subtle);
   display: grid;
   grid-template-columns: repeat(3,minmax(0,1fr));
 }
 .proxy-traffic-metric {display: grid; gap: 4px; padding: 13px 18px}
-.proxy-traffic-metric + .proxy-traffic-metric {border-left: 1px solid var(--border)}
+.proxy-traffic-metric + .proxy-traffic-metric {border-left: 1px solid var(--border-subtle)}
 .proxy-traffic-metric span,
 .proxy-traffic-metric small {color: var(--text-secondary); font-size: 12px}
-.proxy-traffic-metric .anticon {color: var(--primary)}
+.proxy-traffic-metric .anticon {color: var(--text-primary)}
 .proxy-traffic-metric strong {font-size: 21px; font-variant-numeric: tabular-nums; line-height: 1.4}
 .proxy-nodes {padding: 15px 18px 17px}
 .proxy-node-group {display: grid; gap: 8px; margin-top: 13px}
 .proxy-node-group > strong {font-size: 13px}
-.proxy-node-options {display: flex; flex-wrap: wrap; gap: 7px}
+.proxy-node-options {display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px}
 .proxy-node-options .ant-radio-wrapper {
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
   margin: 0;
-  padding: 7px 12px;
+  padding: 9px 12px;
+  font-weight: 500;
+  transition: border-color 140ms ease, background 140ms ease;
 }
-.proxy-node-options .ant-radio-wrapper-checked {background: var(--primary-muted); border-color: var(--primary)}
-.proxy-disclosure {padding: 0 16px 2px}
-.proxy-disclosure > summary,
-.proxy-workbench + details > summary {cursor: pointer; font-weight: 600; padding: 13px 0}
-.proxy-workbench + details {margin: 0 auto 28px; padding: 0 16px; width: min(1000px, calc(100% - 56px))}
-.proxy-disclosure[open] > summary {border-bottom: 1px solid var(--border); margin-bottom: 14px}
+.proxy-node-options .ant-radio-wrapper:hover {
+  border-color: var(--border-strong);
+}
+.proxy-node-options .ant-radio-wrapper-checked {
+  background: var(--action-primary-muted);
+  border-color: var(--action-primary-bg);
+  font-weight: 600;
+}
+.proxy-disclosure {padding: 0 18px}
+.proxy-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 600;
+  padding: 14px 0;
+  color: var(--text-primary);
+}
+.proxy-disclosure > summary::-webkit-details-marker {display: none}
+.proxy-disclosure > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.75px solid var(--text-muted);
+  border-bottom: 1.75px solid var(--text-muted);
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+  margin-right: 4px;
+}
+.proxy-disclosure[open] > summary::after {transform: rotate(45deg)}
+.proxy-disclosure[open] > summary {border-bottom: 1px solid var(--border-subtle); margin-bottom: 14px}
+.proxy-disclosure[open] {padding-bottom: 16px}
+.proxy-interception-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-stack-gap, 12px);
+}
+.proxy-interception-panel > h3 {font-size: 15px; margin: 0}
+.proxy-interception-panel > p {color: var(--text-secondary); font-size: 13px; margin: 0}
 @media (max-width: 780px) {
   .proxy-traffic-metric {padding-inline: 10px}
   .proxy-traffic-metric strong {font-size: 18px}

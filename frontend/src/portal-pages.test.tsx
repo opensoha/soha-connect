@@ -3,9 +3,10 @@
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { type NavigateFunction, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { App as AntApp } from 'antd'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GLOBAL_SEARCH_EVENT } from '@/components/command-palette'
 import { PortalApplicationPage, PortalPage } from '@/portal-pages'
 import {
   ApiError,
@@ -95,6 +96,12 @@ const bootstrap = {
 }
 
 const roots: Root[] = []
+let testNavigate: NavigateFunction | null = null
+
+function RouteCapture() {
+  testNavigate = useNavigate()
+  return null
+}
 
 async function renderPortal(path = '/portal') {
   const container = document.createElement('div')
@@ -107,6 +114,7 @@ async function renderPortal(path = '/portal') {
       <AntApp>
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={[path]}>
+            <RouteCapture />
             <Routes>
               <Route path="/portal" element={<PortalPage />} />
               <Route
@@ -184,28 +192,27 @@ describe('desktop provider portal', () => {
     await waitForText(container, 'Soha Console')
     expect(container.querySelector('.page-heading')).toBeNull()
     expect(container.querySelector('h1.visually-hidden')?.textContent).toBe('应用门户')
+    expect(container.querySelector('input[placeholder="搜索应用"]')).toBeNull()
 
-    const search = container.querySelector<HTMLInputElement>('input[placeholder="搜索应用"]')
-    await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'workspace-slug')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    const searchEvents: Array<{ scope?: string }> = []
+    const onGlobalSearch = (event: Event) => {
+      searchEvents.push((event as CustomEvent<{ scope?: string }>).detail)
+    }
+    window.addEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
+    const searchBtn = container.querySelector<HTMLButtonElement>('button[aria-label="搜索应用"]')
+    expect(searchBtn).not.toBeNull()
+    await act(async () => searchBtn?.click())
+    window.removeEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
+    expect(searchEvents).toEqual([{ scope: 'apps' }])
+
+    await act(async () => testNavigate?.('/portal?q=workspace-slug'))
+    expect(container.textContent).toContain('Soha Console')
+    expect(container.textContent).toContain('筛选: workspace-slug')
+
+    await act(async () => testNavigate?.('/portal?q=proxy'))
     expect(container.textContent).toContain('Soha Console')
 
-    await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'proxy')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    expect(container.textContent).toContain('Soha Console')
-
-    await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'missing')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-
+    await act(async () => testNavigate?.('/portal?q=missing'))
     await waitForText(container, '没有匹配的应用')
     expect(container.textContent).not.toContain('Operations console')
   })
@@ -356,7 +363,7 @@ describe('desktop provider portal', () => {
     expect(container.textContent).toContain('default')
   })
 
-  it('shows Web my-apps shortcut when permitted or myAppsCount > 0 and opens safe Web URL', async () => {
+  it('opens native my-apps management when permitted or myAppsCount > 0 and keeps safe Web create fallback', async () => {
     vi.mocked(getPortalColleagueApps).mockResolvedValue({
       items: [],
       authors: [],
@@ -370,6 +377,13 @@ describe('desktop provider portal', () => {
     const myAppsButton = container.querySelector<HTMLButtonElement>('button[aria-label="我的作品"]')
     expect(myAppsButton).not.toBeNull()
     await act(async () => myAppsButton?.click())
+
+    await waitForText(container, '在浏览器新建作品')
+    const createButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('在浏览器新建作品'),
+    )
+    expect(createButton).toBeTruthy()
+    await act(async () => createButton?.click())
 
     await vi.waitFor(() =>
       expect(openBrowserURL).toHaveBeenCalledWith('https://soha.example.com/portal/my-apps'),
@@ -474,15 +488,8 @@ describe('desktop provider portal', () => {
     await waitForText(container, '第二页作品')
     expect(getPortalColleagueApps).toHaveBeenCalledWith(expect.objectContaining({ limit: 24, offset: 24 }))
 
-    // Search author name to display disambiguated author cards
-    const search = container.querySelector<HTMLInputElement>(
-      'input[aria-label="搜索作品名称或发布者姓名"]',
-    )
-    await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, '张伟')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    // Filter author name via ?q= route parameter (from Unified Global Search) to display disambiguated author cards
+    await act(async () => testNavigate?.('/portal?tab=colleague_works&q=%E5%BC%A0%E4%BC%9F'))
     await waitForText(container, '财务部')
     expect(getPortalColleagueApps).toHaveBeenCalledWith(expect.objectContaining({ query: '张伟', offset: 0 }))
     expect(container.textContent).toContain('2 个可见作品')
@@ -509,11 +516,7 @@ describe('desktop provider portal', () => {
     )
 
     authorRevoked = true
-    await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, '已撤回')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    await act(async () => testNavigate?.('/portal?tab=colleague_works&q=%E5%B7%B2%E6%92%A4%E5%9B%9E'))
     await waitForText(container, '没有匹配的同事作品')
     expect(container.querySelector('.portal-author-banner-profile')).toBeNull()
     expect(container.textContent).not.toContain('市场排班看板')

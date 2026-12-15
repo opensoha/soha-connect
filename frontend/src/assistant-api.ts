@@ -365,6 +365,11 @@ export const assistantApi = {
     );
   },
   chatSide: (title: string) => assistantRequest<AssistantSession>("/copilot/sessions", { method: "POST", body: JSON.stringify({title, mode: "general", agentProviderId: "dsh"}) }),
+  archiveSession: async (id: string) => {
+    await requestResponse(`/copilot/sessions/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
   sessions: () =>
     assistantList<AssistantSession>("/copilot/assistant/sessions"),
   messages: (id: string) =>

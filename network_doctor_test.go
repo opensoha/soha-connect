@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/opensoha/soha-app/internal/endpointservice"
 	"github.com/opensoha/soha-app/internal/networkdoctor"
 )
 
@@ -46,6 +48,68 @@ func newDoctorTestRuntime(runner networkDoctorRunner) *appRuntime {
 		networkDoctorFactory: func() networkDoctorRunner {
 			return runner
 		},
+	}
+}
+
+func TestNetworkDoctorResetInterception(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	// Exercise Heal without running its real DNS flush command.
+	cancel()
+	const generation = 42
+	for _, disabled := range []bool{false, true} {
+		name := "injected IPC"
+		if disabled {
+			name = "network disabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			resets, calls := 0, 0
+			runtimeAPI := &appRuntime{
+				networkDisabled: disabled,
+				networkCall: func(context.Context, string, *endpointservice.ConnectInput) (endpointservice.Status, error) {
+					return endpointservice.Status{}, endpointservice.ErrIPCUnsupported
+				},
+				networkMihomoCall: func(context.Context, string, *endpointservice.MihomoAppInput) (endpointservice.MihomoAppStatus, error) {
+					return endpointservice.MihomoAppStatus{}, endpointservice.ErrIPCUnsupported
+				},
+				networkAdmissionCall: func(context.Context, string, *endpointservice.AdmissionInput) (endpointservice.AdmissionStatus, error) {
+					return endpointservice.AdmissionStatus{}, endpointservice.ErrIPCUnsupported
+				},
+				networkInterceptionCall: func(_ context.Context, intent *endpointservice.InterceptionIntent) (endpointservice.InterceptionStatus, error) {
+					calls++
+					if intent == nil {
+						return endpointservice.InterceptionStatus{State: "cleanup_pending", Generation: generation}, nil
+					}
+					resets++
+					if _, err := uuid.Parse(intent.RequestID); err != nil || intent.ExpectedGeneration != generation || intent.SystemProxy || intent.TUN {
+						t.Fatalf("invalid reset intent: %+v", intent)
+					}
+					return endpointservice.InterceptionStatus{State: "inactive", Generation: generation + 1}, nil
+				},
+			}
+			host := &appHost{}
+			step := newNetworkDoctor(runtimeAPI, host).Heal(ctx).Steps[0]
+			if disabled {
+				_, err := networkDoctorOptions(runtimeAPI, host).ResetInterception(ctx, generation)
+				if err == nil || err.Error() != "network control disabled" || step.Status != "skipped" || calls != 0 {
+					t.Fatalf("disabled reset = %v, heal = %+v, IPC calls = %d", err, step, calls)
+				}
+			} else if step.Status != "completed" || resets != 1 {
+				t.Fatalf("reset step = %+v, reset calls = %d", step, resets)
+			}
+		})
+	}
+}
+
+func TestNetworkDoctorResetInterceptionDefaultIPC(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	// The default transport must fail without sending anything to an installed service.
+	cancel()
+	runtimeAPI := &appRuntime{}
+	options := networkDoctorOptions(runtimeAPI, &appHost{})
+	_, statusErr := options.InterceptionStatus(ctx)
+	_, resetErr := options.ResetInterception(ctx, 42)
+	if statusErr == nil || resetErr == nil || resetErr.Error() != statusErr.Error() {
+		t.Fatalf("reset should reach the same default IPC transport as status: reset = %v, status = %v", resetErr, statusErr)
 	}
 }
 

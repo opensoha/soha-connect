@@ -3,6 +3,7 @@ import { Alert, App, Button, Checkbox, Empty, Input, Select, Space, Tag } from "
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useText } from "@/i18n";
+import { useNetworkText } from "@/i18n/network-i18n";
 import {
   pruneNetworkChoicePreferences,
   readNetworkChoicePreferences,
@@ -66,8 +67,8 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
   enabled: boolean;
 }) {
   const text = useText();
-  const chinese = useAppStore((state) => state.locale) === "zh_CN";
-  const demoConnectNote = chinese ? "模拟连接已发起，等待 NAS 观测。" : "Simulated connection requested. Waiting for NAS observation.";
+  const net = useNetworkText();
+  const locale = useAppStore((state) => state.locale);
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const passwordRef = useRef("");
@@ -108,7 +109,7 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
     unknown: text.networkNasUnknown,
   }[nasSession.state] : text.networkNasUnavailable;
   const nasReceivedAt = nasSession?.lastReceivedAt;
-  const nasReceivedLabel = nasReceivedAt ? new Date(nasReceivedAt).toLocaleString(chinese ? "zh-CN" : "en-US") : undefined;
+  const nasReceivedLabel = nasReceivedAt ? new Date(nasReceivedAt).toLocaleString(locale === "zh_CN" ? "zh-CN" : "en-US") : undefined;
   const methodSupported = methodSupportedFor(selected);
   const passwordBytes = new TextEncoder().encode(password).length;
   const validPassword = passwordBytes > 0 && passwordBytes <= 72;
@@ -230,7 +231,7 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
       if (variables.action === "connect") {
         void queryClient.invalidateQueries({ queryKey: ["network-connection-options", scope] });
         const profile = status.profiles.find((item) => item.id === variables.input?.profileId);
-        if (status.demo) void message.success(demoConnectNote);
+        if (status.demo) void message.success(net.admissionDemoConnectNote);
         else if (profile?.credentialInteraction === "system-prompt") void message.info(text.networkAdmissionSystemPasswordHelp);
         else void message.success(text.networkAdmissionAssociationRequested);
       }
@@ -320,33 +321,53 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
 
   return (
     <>
-      <header className="network-connect-control admission-connect-header">
-        <span aria-hidden="true" className="network-card-icon">{medium === "wifi" ? <WifiOutlined /> : <ApiOutlined />}</span>
-        <h2>{medium === "wifi" ? text.networkWifi : text.networkWired}</h2>
-        <p aria-live="polite">
-          {text.networkLocalLink} · <span className={link ? "network-state-connected" : undefined}>{linkState}</span>
-        </p>
-        {profileField}
-        {selectedChoice ? <Checkbox
-          checked={preferences.autoConnect.includes(selectedChoice.key)}
-          disabled={!optionsReady || selectedChoice.option.autoConnect !== true || mutation.isPending}
-          onChange={(event) => toggleAutoConnect(selectedChoice.key, event.target.checked)}
-        >{text.networkAutoConnectChoice}</Checkbox> : null}
-        {selectedChoice && selectedChoice.option.autoConnect !== true ? <span className="admission-trust-note">{text.networkAutoConnectPolicyOff}</span> : null}
-        {medium === "wifi" || needsPassword || wiredConnectSupported ? <Button
-          type="primary"
-          shape="round"
-          disabled={unsupported || !optionsReady || query.isError || !canConnect || mutation.isPending}
-          loading={pendingAction === "connect" && mutation.variables?.input?.profileId === selected?.id}
-          onClick={() => run("connect")}
-        >{medium === "wifi" ? text.networkAdmissionConnect : text.networkAdmissionConnectWired}</Button> : null}
-        {medium === "wired" && !link && !query.data?.demo ? <p>{text.networkWiredPlugIn}</p> : null}
-      </header>
-      <dl aria-label={text.networkLinkDetails} className="network-status-values">
-        <div><dt>{text.networkIPAddress}</dt><dd>{link?.ipAddress || "—"}</dd></div>
-        <div><dt>{text.networkGatewayAddress}</dt><dd>{link?.gateway || "—"}</dd></div>
-        <div><dt>{text.networkDNSServers}</dt><dd>{link?.dnsServers.join(", ") || "—"}</dd></div>
-      </dl>
+      <section className="endpoint-hero-card">
+        <div className="endpoint-hero-head">
+          <div className="endpoint-hero-identity">
+            <span aria-hidden="true" className={`endpoint-hero-badge${link ? ' is-connected' : ''}`}>
+              {medium === "wifi" ? <WifiOutlined /> : <ApiOutlined />}
+              <span className="endpoint-hero-dot" />
+            </span>
+            <div className="endpoint-hero-copy">
+              <div className="endpoint-hero-title-row">
+                <h2>{medium === "wifi" ? text.networkWifi : text.networkWired}</h2>
+                <span aria-live="polite" className={`endpoint-state-pill${link ? ' is-connected' : ''}`}>
+                  {linkState}
+                </span>
+              </div>
+              <p className="endpoint-hero-caption">{text.networkLocalLink}</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="admission-hero-controls">
+          {profileField}
+          <div className="admission-hero-auto">
+            {selectedChoice ? <Checkbox
+              checked={preferences.autoConnect.includes(selectedChoice.key)}
+              disabled={!optionsReady || selectedChoice.option.autoConnect !== true || mutation.isPending}
+              onChange={(event) => toggleAutoConnect(selectedChoice.key, event.target.checked)}
+            >{text.networkAutoConnectChoice}</Checkbox> : null}
+            {selectedChoice && selectedChoice.option.autoConnect !== true ? <span className="admission-trust-note">{text.networkAutoConnectPolicyOff}</span> : null}
+            {medium === "wired" && !link && !query.data?.demo ? <span className="admission-trust-note">{text.networkWiredPlugIn}</span> : null}
+            {medium === "wifi" || needsPassword || wiredConnectSupported ? <Button
+              className="network-connect-button"
+              type="primary"
+              shape="round"
+              size="large"
+              disabled={unsupported || !optionsReady || query.isError || !canConnect || mutation.isPending}
+              loading={pendingAction === "connect" && mutation.variables?.input?.profileId === selected?.id}
+              onClick={() => run("connect")}
+            >{medium === "wifi" ? text.networkAdmissionConnect : text.networkAdmissionConnectWired}</Button> : null}
+          </div>
+        </div>
+
+        <dl aria-label={text.networkLinkDetails} className="network-status-values endpoint-hero-metrics">
+          <div><dt>{text.networkIPAddress}</dt><dd>{link?.ipAddress || "—"}</dd></div>
+          <div><dt>{text.networkGatewayAddress}</dt><dd>{link?.gateway || "—"}</dd></div>
+          <div><dt>{text.networkDNSServers}</dt><dd>{link?.dnsServers.join(", ") || "—"}</dd></div>
+        </dl>
+      </section>
       {selectedChoice?.option.accessNetworkId && optionsReady ? <dl aria-label={text.networkNasSessionTitle} className="network-status-values">
         <div><dt>{text.networkNasSessionTitle}</dt><dd aria-live="polite">{nasSessionStatus}</dd></div>
         {nasReceivedAt ? <div><dt>{text.networkNasLastReceived}</dt><dd><time dateTime={nasReceivedAt}>{nasReceivedLabel}</time></dd></div> : null}
@@ -413,7 +434,7 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
           <ul>{orderedOptions.map((option) => <li key={choiceKey(option)}>{option.networkName || option.ssid || option.siteName}</li>)}</ul>
         </>} /> : null}
         {selected && !methodSupported ? <Alert showIcon type="info" description={text.networkAdmissionMethodUnsupported} /> : null}
-        {systemPasswordPrompt && methodSupported ? <Alert showIcon type="info" description={query.data?.demo ? (chinese ? "演示环境会模拟密码认证。" : "Password authentication is simulated in this demo.") : text.networkAdmissionSystemPasswordHelp} /> : null}
+        {systemPasswordPrompt && methodSupported ? <Alert showIcon type="info" description={query.data?.demo ? net.admissionDemoPasswordSimulated : text.networkAdmissionSystemPasswordHelp} /> : null}
         {selected?.state === "installation_required" ? <Alert showIcon type="info" description={text.networkAdmissionInstallHelp} /> : null}
         {selected && selected.state !== "installed" && selected.state !== "action_required" ? <Alert showIcon type="warning" description={text.networkAdmissionTrustHelp} /> : null}
         {medium === "wired" && selected && !needsPassword ? <Alert showIcon type="info" description={text.networkAdmissionWiredHelp} /> : null}

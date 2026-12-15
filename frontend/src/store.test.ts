@@ -12,11 +12,6 @@ describe("app preferences persistence", () => {
       themeMode: "system",
       locale: "zh_CN",
       portalCardSize: "standard",
-      networkConnection: {
-        selectedWifiKey: "",
-        wifiAutoConnect: false,
-        wiredAutoConnect: false,
-      },
     });
   });
 
@@ -36,18 +31,12 @@ describe("app preferences persistence", () => {
     useAppStore.getState().setThemeMode("dark");
     useAppStore.getState().setLocale("en_US");
     useAppStore.getState().setPortalCardSize("compact");
-    useAppStore
-      .getState()
-      .setNetworkConnection({
-        selectedWifiKey: '["site-1","Soha-Staff"]',
-        wifiAutoConnect: true,
-      });
 
     const persisted = localStorage.getItem("soha-app-preferences") || "";
     expect(persisted).toContain("dark");
     expect(persisted).toContain("en_US");
     expect(persisted).toContain("compact");
-    expect(persisted).toContain("Soha-Staff");
+    expect(persisted).not.toContain("networkConnection");
     expect(persisted).not.toContain("secret-access-token");
     expect(persisted).not.toContain("admin@soha.local");
   });
@@ -158,14 +147,9 @@ describe("app preferences persistence", () => {
     expect(useAppStore.getState().themeMode).toBe("system");
     expect(useAppStore.getState().locale).toBe("zh_CN");
     expect(useAppStore.getState().portalCardSize).toBe("standard");
-    expect(useAppStore.getState().networkConnection).toEqual({
-      selectedWifiKey: "",
-      wifiAutoConnect: false,
-      wiredAutoConnect: false,
-    });
   });
 
-  it("restores supported preferences from the persisted state envelope", async () => {
+  it("restores supported preferences and ignores removed legacy networkConnection fields", async () => {
     localStorage.setItem(
       "soha-app-preferences",
       JSON.stringify({
@@ -188,10 +172,6 @@ describe("app preferences persistence", () => {
     expect(useAppStore.getState().themeMode).toBe("dark");
     expect(useAppStore.getState().locale).toBe("en_US");
     expect(useAppStore.getState().portalCardSize).toBe("compact");
-    expect(useAppStore.getState().networkConnection).toEqual({
-      selectedWifiKey: '["site-1","Soha-Staff"]',
-      wifiAutoConnect: true,
-      wiredAutoConnect: true,
-    });
+    expect("networkConnection" in useAppStore.getState()).toBe(false);
   });
 });

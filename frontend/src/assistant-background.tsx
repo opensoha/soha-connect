@@ -1,8 +1,4 @@
-import {
-  DownOutlined,
-  BookOutlined,
-  FolderOpenOutlined,
-} from "@ant-design/icons";
+import { BookOutlined, FolderOpenOutlined } from "@ant-design/icons";
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -12,10 +8,7 @@ import {
   Input,
   Modal,
   Popconfirm,
-  Popover,
-  Progress,
   Select,
-  Segmented,
   Space,
   Switch,
   Typography,
@@ -24,12 +17,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   AIMemoryRecord,
   AIMemoryPolicy,
-  WorkbenchMessage,
   WorkbenchSession,
   WorkbenchModelPreferences,
 } from "@opensoha/contracts/gen/ts/sohaapi";
 import { assistantApi } from "@/assistant-api";
-import { selectAssistantOwner, useAppStore } from "@/store";
+import { useAppStore } from "@/store";
+
+export { ModelPickerPopover as AssistantModel } from "@/assistant/model-picker-popover";
+export {
+  ContextUsagePopover as AssistantContextUsage,
+  MessageBackground,
+  TaskUsage,
+} from "@/assistant/context-usage-popover";
 
 const memoryReadEnabled = (policy?: AIMemoryPolicy) => Boolean(policy?.enabled && (policy.readEnabled ?? policy.enabled));
 const memoryWriteEnabled = (policy?: AIMemoryPolicy) => Boolean(policy?.enabled && (policy.writeEnabled ?? policy.enabled));
@@ -72,56 +71,43 @@ export function sessionBackground(
   };
 }
 
-export function AssistantBackground({
+export function AssistantBackgroundModals({
   selection,
   onChange,
   mode = "heya",
+  knowledgeOpen,
+  onKnowledgeOpenChange,
+  memoryOpen,
+  onMemoryOpenChange,
 }: {
   mode?: "chat" | "heya";
   selection: AssistantBackgroundSelection;
   onChange: (value: AssistantBackgroundSelection) => void;
+  knowledgeOpen: boolean;
+  onKnowledgeOpenChange: (open: boolean) => void;
+  memoryOpen: boolean;
+  onMemoryOpenChange: (open: boolean) => void;
 }) {
   const bootstrap = useAppStore((state) => state.bootstrap);
   const owner = bootstrap?.currentUser.userId;
   const permissions = bootstrap?.permissionSnapshot.permissionKeys ?? [];
-  const [open, setOpen] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
   const knowledge = useQuery({
     queryKey: ["assistant-knowledge", owner],
     queryFn: assistantApi.knowledgeBases,
-    enabled: open && permissions.includes("ai.knowledge.view"),
+    enabled: knowledgeOpen && permissions.includes("ai.knowledge.view"),
   });
   const patch = (values: Partial<AssistantBackgroundSelection>) =>
     onChange({ ...selection, ...values });
   return (
     <>
-      <Button
-        type="text"
-        icon={<FolderOpenOutlined />}
-        onClick={() => setOpen(true)}
-      >
-        添加背景
-      </Button>
-      {permissions.includes("ai.memory.view") ? (
-        <Button
-          type="text"
-          icon={<BookOutlined />}
-          onClick={() => setMemoryOpen(true)}
-        >
-          个人记忆
-          {selection.memoryIds?.length
-            ? ` · ${selection.memoryIds.length}`
-            : ""}
-        </Button>
-      ) : null}
       <Modal
-        open={open}
-        title="添加背景"
-        onCancel={() => setOpen(false)}
-        footer={<Button onClick={() => setOpen(false)}>完成</Button>}
+        open={knowledgeOpen}
+        title="知识库"
+        onCancel={() => onKnowledgeOpenChange(false)}
+        footer={<Button onClick={() => onKnowledgeOpenChange(false)}>完成</Button>}
       >
         <Typography.Paragraph type="secondary">
-          选择用于当前话题。实际使用的资料以服务端保存的回复来源为准。
+          选择本次对话参考的知识库，仅影响当前会话；实际使用范围以回复来源为准。
         </Typography.Paragraph>
         <Space orientation="vertical" style={{ width: "100%" }}>
           <Typography.Text strong>知识库</Typography.Text>
@@ -149,144 +135,57 @@ export function AssistantBackground({
           mode={mode}
           selection={selection.memoryIds ?? []}
           onChange={(memoryIds) => patch({ memoryIds })}
-          onClose={() => setMemoryOpen(false)}
+          onClose={() => onMemoryOpenChange(false)}
         />
       ) : null}
     </>
   );
 }
 
-export function AssistantModel({
+export function AssistantBackground({
   selection,
-  profilePreferences,
   onChange,
-  disabled,
+  mode = "heya",
 }: {
+  mode?: "chat" | "heya";
   selection: AssistantBackgroundSelection;
-  profilePreferences?: WorkbenchModelPreferences;
   onChange: (value: AssistantBackgroundSelection) => void;
-  disabled: boolean;
 }) {
   const bootstrap = useAppStore((state) => state.bootstrap);
-  const owner = useAppStore(selectAssistantOwner);
+  const permissions = bootstrap?.permissionSnapshot.permissionKeys ?? [];
   const [open, setOpen] = useState(false);
-  const catalog = useQuery({
-    queryKey: ["assistant-catalog", owner],
-    queryFn: assistantApi.catalog,
-    enabled:
-      bootstrap?.permissionSnapshot.permissionKeys.includes(
-        "observe.ai.chat",
-      ) ?? false,
-  });
-  const fallbackModel = profilePreferences?.publicModel || catalog.data?.defaultPublicModel;
-  const model = selection.modelPreferences?.publicModel || fallbackModel;
-  const modelOption = catalog.data?.modelOptions?.find((item) => item.publicModel === model);
-  const configuredEffort = selection.modelPreferences?.reasoningEffort;
-  const profileEffort = profilePreferences?.reasoningEffort;
-  const effort = configuredEffort || profileEffort || "auto";
-  const efforts = modelOption?.reasoningEfforts ?? [];
-  const unsupportedEffort = effort !== "auto" && !efforts.includes(effort);
-  const labels = { auto: "自动", low: "轻度", medium: "标准", high: "深度" };
-  const capacity = usageCount(usageRecord(modelOption).contextWindowTokens);
-  const label = model || "默认模型";
+  const [memoryOpen, setMemoryOpen] = useState(false);
   return (
-    <Popover
-      fresh
-      trigger="click"
-      placement="topRight"
-      arrow={false}
-      open={open && !disabled}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next && catalog.isError) void catalog.refetch();
-      }}
-      content={
-        <div
-          className="app-assistant-model-menu"
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setOpen(false);
-          }}
-        >
-          <Typography.Text type="secondary">模型</Typography.Text>
-          <Select
-            aria-label="模型"
-            showSearch={{ optionFilterProp: "label" }}
-            disabled={disabled || catalog.isPending || catalog.isError}
-            style={{ width: "100%" }}
-            value={selection.modelPreferences?.publicModel || ""}
-            options={[
-              {
-                value: "",
-                label: fallbackModel
-                  ? `${profilePreferences?.publicModel ? "配置" : "默认"} · ${fallbackModel}`
-                  : "默认模型",
-              },
-              ...(catalog.data?.modelOptions ?? []).map((item) => ({
-                value: item.publicModel,
-                label: item.publicModel,
-              })),
-            ]}
-            onChange={(publicModel: string) =>
-              onChange({
-                ...selection,
-                modelPreferences: publicModel
-                  ? { publicModel, reasoningEffort: "auto" }
-                  : undefined,
-              })
-            }
-          />
-          <Typography.Text type="secondary">思考强度</Typography.Text>
-          <Segmented
-            block
-            aria-label="思考强度"
-            disabled={disabled || (!efforts.length && !unsupportedEffort && !profileEffort)}
-            value={profileEffort && !configuredEffort ? "inherit" : effort}
-            options={[
-              ...["auto" as const, ...efforts].map((value) => ({ value, label: labels[value] })),
-              ...(profileEffort ? [{ value: "inherit", label: `配置 · ${labels[profileEffort]}` }] : []),
-              ...(unsupportedEffort && configuredEffort ? [{ value: effort, label: labels[effort], disabled: true }] : []),
-            ]}
-            onChange={(reasoningEffort) =>
-              onChange({
-                ...selection,
-                modelPreferences: {
-                  ...selection.modelPreferences,
-                  reasoningEffort:
-                    reasoningEffort === "inherit" ? undefined : reasoningEffort as WorkbenchModelPreferences["reasoningEffort"],
-                },
-              })
-            }
-          />
-          {unsupportedEffort ? (
-            <Typography.Text type="warning">当前模型未确认支持此思考强度，请调整模型或强度。</Typography.Text>
-          ) : !efforts.length && (
-            <Typography.Text type="secondary">
-              当前模型自动管理思考强度
-            </Typography.Text>
-          )}
-          <Typography.Text type="secondary">
-            配置窗口：{capacity ? tokenLabel(capacity) + " tokens" : "未配置"}
-          </Typography.Text>
-          {catalog.isError && (
-            <Alert type="error" title="模型读取失败，请重新打开重试。" />
-          )}
-        </div>
-      }
-    >
+    <>
       <Button
         type="text"
-        className="app-assistant-model-trigger"
-        aria-label="模型与思考强度"
-        aria-expanded={open}
-        disabled={disabled}
+        icon={<FolderOpenOutlined />}
+        onClick={() => setOpen(true)}
       >
-        <span className="app-assistant-model-name" title={label}>
-          {label}
-        </span>
-        <span className="app-assistant-model-effort">{labels[effort]}</span>
-        <DownOutlined />
+        知识库
       </Button>
-    </Popover>
+      {permissions.includes("ai.memory.view") ? (
+        <Button
+          type="text"
+          icon={<BookOutlined />}
+          onClick={() => setMemoryOpen(true)}
+        >
+          个人记忆
+          {selection.memoryIds?.length
+            ? ` · ${selection.memoryIds.length}`
+            : ""}
+        </Button>
+      ) : null}
+      <AssistantBackgroundModals
+        knowledgeOpen={open}
+        memoryOpen={memoryOpen}
+        mode={mode}
+        onChange={onChange}
+        onKnowledgeOpenChange={setOpen}
+        onMemoryOpenChange={setMemoryOpen}
+        selection={selection}
+      />
+    </>
   );
 }
 
@@ -297,80 +196,6 @@ export function hasMemoryDegradation(value: unknown): boolean {
     item.memoryStatus === "degraded" || [item, record(item.contextSnapshot), record(item.contextEnvelope)].some(snapshot =>
       Array.isArray(snapshot.truncations) && snapshot.truncations.includes("memory_unavailable"),
     ),
-  );
-}
-
-export function MessageBackground({ item }: { item: WorkbenchMessage }) {
-  const value =
-    item.metadata?.contextSnapshot ?? item.metadata?.contextEnvelope;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const snapshot = value as Record<string, unknown>;
-  const citations = Array.isArray(snapshot.citations)
-    ? snapshot.citations
-        .slice(0, 20)
-        .filter(
-          (citation): citation is Record<string, unknown> =>
-            Boolean(citation) &&
-            typeof citation === "object" &&
-            !Array.isArray(citation),
-        )
-    : [];
-  const usage = snapshot.budgetUsage;
-  const tokens =
-    usage && typeof usage === "object" && "evidenceTokens" in usage
-      ? usage.evidenceTokens
-      : undefined;
-  const truncations = Array.isArray(snapshot.truncations)
-    ? snapshot.truncations
-        .filter((value): value is string => typeof value === "string")
-        .slice(0, 5)
-    : [];
-  const text = (value: unknown) =>
-    typeof value === "string" ? value.slice(0, 512) : "";
-  return (
-    <Popover
-      trigger="click"
-      title="实际背景与来源"
-      content={
-        <div style={{ maxWidth: "min(320px, 80vw)", overflowWrap: "anywhere" }}>
-          {citations.length ? (
-            citations.map((citation, index) => (
-              <Typography.Paragraph key={text(citation.id) || index}>
-                {text(citation.documentTitle) || "已授权资料"}
-                {text(citation.documentVersionId)
-                  ? ` · 版本 ${text(citation.documentVersionId)}`
-                  : ""}
-                <br />
-                <Typography.Text copyable>
-                  {text(citation.uri) || text(citation.id)}
-                </Typography.Text>
-              </Typography.Paragraph>
-            ))
-          ) : (
-            <Typography.Paragraph>
-              本条消息没有已保存的引用来源。
-            </Typography.Paragraph>
-          )}
-          {typeof tokens === "number" &&
-          Number.isFinite(tokens) &&
-          tokens >= 0 ? (
-            <Typography.Paragraph type="secondary">
-              证据用量估算 {tokens} tokens，仅含背景资料。
-            </Typography.Paragraph>
-          ) : null}
-          {truncations.length ? (
-            <Typography.Paragraph type="secondary">
-              资料裁剪：
-              {truncations.map((value) => value === "memory_unavailable" ? "长期记忆暂不可用，本次对话不使用无法读取的记忆" : value.slice(0, 512)).join("；")}
-            </Typography.Paragraph>
-          ) : null}
-        </div>
-      }
-    >
-      <Button size="small" type="text">
-        实际背景与来源
-      </Button>
-    </Popover>
   );
 }
 
@@ -616,150 +441,5 @@ export function MemoryEditor({
         />
       ) : null}
     </Modal>
-  );
-}
-
-function usageRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-function usageCount(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-    ? value
-    : undefined;
-}
-function tokenLabel(value: number) {
-  return value >= 1000
-    ? `${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(value / 1000)}K`
-    : value.toLocaleString("zh-CN");
-}
-export function AssistantContextUsage({ item }: { item?: WorkbenchMessage }) {
-  const [open, setOpen] = useState(false);
-  const usage = usageRecord(item?.metadata?.contextUsage);
-  const measured =
-    usage.measurement === "reported" || usage.measurement === "estimated";
-  const input = measured ? usageCount(usage.inputTokens) : undefined;
-  const output = measured ? usageCount(usage.outputTokens) : undefined;
-  const capacity = usageCount(usage.contextWindowTokens) || undefined;
-  const estimated = usage.measurement === "estimated";
-  const count = (value: number | undefined) =>
-    value === undefined
-      ? "未知"
-      : `${estimated ? "估算 " : ""}${tokenLabel(value)} tokens`;
-  const label = `上下文 ${input === undefined ? "未知" : (estimated ? "约 " : "") + tokenLabel(input)}${capacity ? " / " + tokenLabel(capacity) : ""}`;
-  const percent =
-    input !== undefined && capacity ? (input / capacity) * 100 : undefined;
-  return (
-    <Popover
-      fresh
-      trigger="click"
-      placement="top"
-      arrow={false}
-      title="上下文用量"
-      open={open}
-      onOpenChange={setOpen}
-      content={
-        <div
-          className="app-assistant-context-usage"
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setOpen(false);
-          }}
-        >
-          <strong>{label}</strong>
-          {input !== undefined && capacity && (
-            <progress
-              value={Math.min(input, capacity)}
-              max={capacity}
-              aria-label={`${estimated ? "估算" : ""}输入占模型窗口`}
-            />
-          )}
-          <dl>
-            <div>
-              <dt>本次模型</dt>
-              <dd>
-                {typeof usage.model === "string" ? usage.model : "未记录"}
-              </dd>
-            </div>
-            <div>
-              <dt>输入用量</dt>
-              <dd>{count(input)}</dd>
-            </div>
-            <div>
-              <dt>输出用量</dt>
-              <dd>{count(output)}</dd>
-            </div>
-            <div>
-              <dt>模型窗口</dt>
-              <dd>
-                {capacity
-                  ? tokenLabel(capacity) + " tokens · 路由配置"
-                  : "容量未配置"}
-              </dd>
-            </div>
-            <div>
-              <dt>计量来源</dt>
-              <dd>
-                {estimated
-                  ? "按输入与输出估算"
-                  : measured
-                    ? "模型上游回报"
-                    : "尚无用量回报"}
-              </dd>
-            </div>
-          </dl>
-          <p>
-            最近一次模型调用，包含系统提示、历史、背景与工具定义，不是当前草稿的预测用量。
-          </p>
-          {item && <MessageBackground item={item} />}
-        </div>
-      }
-    >
-      <Button
-        type="text"
-        shape="circle"
-        className={
-          "app-assistant-context-trigger" +
-          (percent === undefined ? " is-unknown" : "")
-        }
-        title={label}
-        aria-label="上下文用量与背景来源"
-        aria-expanded={open}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") setOpen(false);
-        }}
-      >
-        <Progress
-          aria-hidden="true"
-          type="circle"
-          size={14}
-          strokeWidth={12}
-          status="normal"
-          showInfo={false}
-          percent={Math.min(100, percent ?? 0)}
-          steps={percent === undefined ? { count: 8, gap: 8 } : undefined}
-          strokeColor="currentColor"
-          railColor={percent === undefined ? "currentColor" : "var(--border)"}
-        />
-      </Button>
-    </Popover>
-  );
-}
-
-export function TaskUsage({ value }: { value: unknown }) {
-  const usage = usageRecord(value);
-  const total = usageCount(usage.totalTokens);
-  if (total === undefined) return null;
-  const limit = usageCount(usage.taskTokenLimit);
-  return (
-    <details className="app-assistant-task-usage">
-      <summary>任务用量</summary>
-      <p>
-        累计消耗：{usage.estimatedTokens ? "估算 " : ""}
-        {tokenLabel(total)} tokens
-      </p>
-      {limit ? <p>任务预算：{tokenLabel(limit)} tokens</p> : null}
-      <p>多次模型调用的累计输入与输出，不代表上下文窗口占用。</p>
-    </details>
   );
 }

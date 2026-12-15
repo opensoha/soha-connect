@@ -1,0 +1,378 @@
+/* B4b Personal Closure: My Hosted Apps, Home Onboarding Checklist, Account Security MFA */
+
+/* Onboarding Checklist Card on Home */
+.onboarding-card {
+  border-radius: 16px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-surface);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.onboarding-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboarding-card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--soha-text-primary);
+}
+
+.onboarding-card-subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--soha-text-secondary);
+}
+
+.onboarding-step-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onboarding-step-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-canvas);
+}
+
+.onboarding-step-item.is-completed {
+  opacity: 0.78;
+}
+
+.onboarding-step-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.onboarding-step-icon {
+  margin-top: 2px;
+  font-size: 16px;
+  color: var(--soha-text-tertiary);
+}
+
+.onboarding-step-item.is-completed .onboarding-step-icon {
+  color: #16a34a;
+}
+
+.onboarding-step-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.onboarding-step-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--soha-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.onboarding-step-desc {
+  font-size: 12px;
+  color: var(--soha-text-secondary);
+}
+
+.onboarding-step-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.onboarding-collapsed-pill {
+  width: fit-content;
+}
+
+/* My Hosted Apps */
+.my-apps-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.my-apps-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.my-apps-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-surface);
+  color: var(--soha-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.my-apps-summary-pill:hover {
+  border-color: var(--soha-border-default);
+  color: var(--soha-text-primary);
+}
+
+.my-apps-summary-pill.is-active {
+  border-color: var(--action-primary-bg);
+  background: var(--action-primary-bg);
+  color: var(--action-primary-text);
+  font-weight: 600;
+}
+
+.my-apps-summary-pill strong {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.my-apps-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.my-apps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.my-app-card {
+  border-radius: 14px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-surface);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 140ms ease;
+}
+
+.my-app-card:hover {
+  border-color: var(--soha-border-default);
+}
+
+.my-app-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.my-app-card-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.my-app-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--text-muted);
+}
+
+.my-app-status-dot.status-online {
+  background: var(--status-success);
+}
+
+.my-app-status-dot.status-draft {
+  background: var(--status-warning);
+}
+
+.my-app-status-dot.status-suspended_by_admin {
+  background: var(--status-error);
+}
+
+.my-app-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--soha-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-app-url-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-canvas);
+}
+
+.my-app-url-bar .my-app-url-text {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--soha-text-secondary);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.my-app-url-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.my-app-card-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--soha-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.my-app-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--soha-text-secondary);
+}
+
+.my-app-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--soha-border-subtle);
+}
+
+.my-app-url-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-canvas);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.my-app-url-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-app-log-box {
+  border-radius: 10px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-canvas);
+  padding: 10px 12px;
+  max-height: 240px;
+  overflow-y: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.my-app-log-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.45;
+}
+
+.my-app-log-time {
+  color: var(--soha-text-tertiary);
+  white-space: nowrap;
+}
+
+/* Account Security / MFA */
+.mfa-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mfa-credential-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mfa-credential-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-canvas);
+}
+
+.mfa-secret-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--soha-border-default);
+  background: var(--soha-bg-canvas);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.mfa-recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mfa-recovery-code {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-canvas);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  text-align: center;
+  letter-spacing: 0.06em;
+}

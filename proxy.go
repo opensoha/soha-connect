@@ -98,6 +98,12 @@ type appHost struct {
 	desktopAuthTimeout    time.Duration
 	rendererReady         sync.Once
 	nativeMu              sync.RWMutex
+	trayStateUpdate       func(trayStateInput)
+	showCompanion         func()
+	hideCompanion         func()
+	windowControls        mainWindowControls
+	notifications         *notificationController
+	focusMain             func(targetPath, scopeTag string)
 	openLogDirectory      func() error
 	openBrowserURL        func(string) error
 	personalArchiveDialog func() (string, error)
@@ -198,6 +204,24 @@ func (h *appHost) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		h.handleSessionClear(writer, request)
 	case request.URL.Path == hostPrefix+"/logs/open":
 		h.handleOpenLogDirectory(writer, request)
+	case request.URL.Path == hostPrefix+"/host/tray-state":
+		h.handleTrayState(writer, request)
+	case request.URL.Path == hostPrefix+"/host/companion/show":
+		h.handleCompanionVisibility(writer, request, true)
+	case request.URL.Path == hostPrefix+"/host/companion/hide":
+		h.handleCompanionVisibility(writer, request, false)
+	case request.URL.Path == windowControlsPrefix+"/state":
+		h.handleWindowState(writer, request)
+	case request.URL.Path == windowControlsPrefix+"/minimize",
+		request.URL.Path == windowControlsPrefix+"/toggle-maximize",
+		request.URL.Path == windowControlsPrefix+"/close":
+		h.handleWindowAction(writer, request)
+	case request.URL.Path == hostPrefix+"/host/notifications/capability":
+		h.handleNotificationCapability(writer, request)
+	case request.URL.Path == hostPrefix+"/host/notifications/send":
+		h.handleNotificationSend(writer, request)
+	case request.URL.Path == hostPrefix+"/host/focus-main":
+		h.handleFocusMain(writer, request)
 	case request.URL.Path == hostPrefix+"/browser/open":
 		h.handleOpenBrowser(writer, request)
 	case request.URL.Path == hostPrefix+"/personal-data/export":
@@ -263,6 +287,14 @@ func (h *appHost) setOpenLogDirectory(open func() error) {
 func (h *appHost) setOpenBrowserURL(open func(string) error) {
 	h.nativeMu.Lock()
 	h.openBrowserURL = open
+	h.nativeMu.Unlock()
+}
+
+func (h *appHost) setTrayAndCompanionActions(update func(trayStateInput), show, hide func()) {
+	h.nativeMu.Lock()
+	h.trayStateUpdate = update
+	h.showCompanion = show
+	h.hideCompanion = hide
 	h.nativeMu.Unlock()
 }
 
@@ -489,6 +521,47 @@ func (h *appHost) handleSessionClear(writer http.ResponseWriter, request *http.R
 	h.blockSession(h.target.Load(), "")
 	clearAuthCookies(writer, targetRequiresSecureCookies(h.target.Load()))
 	writeData(writer, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *appHost) handleTrayState(writer http.ResponseWriter, request *http.Request) {
+	if !validateHostMutation(writer, request) {
+		return
+	}
+	var input *trayStateInput
+	if err := decodeRequestJSON(request, &input); err != nil || input == nil {
+		writeError(writer, http.StatusBadRequest, "invalid_request", "Request body must be a tray state JSON object")
+		return
+	}
+	h.nativeMu.RLock()
+	update := h.trayStateUpdate
+	h.nativeMu.RUnlock()
+	if update != nil {
+		update(*input)
+	}
+	writeData(writer, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (h *appHost) handleCompanionVisibility(writer http.ResponseWriter, request *http.Request, show bool) {
+	if !validateHostMutation(writer, request) {
+		return
+	}
+	var input *struct{}
+	if err := decodeRequestJSON(request, &input); err != nil || input == nil {
+		writeError(writer, http.StatusBadRequest, "invalid_request", "Request body must be an empty JSON object")
+		return
+	}
+	h.nativeMu.RLock()
+	action, status := h.hideCompanion, "hidden"
+	if show {
+		action, status = h.showCompanion, "shown"
+	}
+	h.nativeMu.RUnlock()
+	if action == nil {
+		writeError(writer, http.StatusServiceUnavailable, "companion_window_unavailable", "Companion window is unavailable")
+		return
+	}
+	action()
+	writeData(writer, http.StatusOK, map[string]string{"status": status})
 }
 
 func (h *appHost) handleOpenLogDirectory(writer http.ResponseWriter, request *http.Request) {

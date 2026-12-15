@@ -7,23 +7,19 @@ export type ThemeMode = 'system' | 'light' | 'dark'
 export type LocaleCode = 'zh_CN' | 'en_US'
 export type PortalCardSize = 'standard' | 'compact'
 
-export interface NetworkConnectionPreferences {
-  selectedWifiKey: string
-  wifiAutoConnect: boolean
-  wiredAutoConnect: boolean
+export interface VPNRecoveryPlan {
+  profileId: string
+  selection: string
+  max: number
+  cooldown: number
+  failures: number
+  attempts: number
+  nextAt: number
 }
-
-const defaultNetworkConnectionPreferences: NetworkConnectionPreferences = {
-  selectedWifiKey: '',
-  wifiAutoConnect: false,
-  wiredAutoConnect: false,
-}
-
-export interface VPNRecoveryPlan { profileId: string; selection: string; max: number; cooldown: number; failures: number; attempts: number; nextAt: number }
 
 interface AppState {
- vpnRecovery: VPNRecoveryPlan | null
- setVPNRecovery: (plan: VPNRecoveryPlan | null) => void
+  vpnRecovery: VPNRecoveryPlan | null
+  setVPNRecovery: (plan: VPNRecoveryPlan | null) => void
   host: HostState | null
   connection: ConnectionCheck | null
   session: Session | null
@@ -31,7 +27,6 @@ interface AppState {
   themeMode: ThemeMode
   locale: LocaleCode
   portalCardSize: PortalCardSize
-  networkConnection: NetworkConnectionPreferences
   setHost: (host: HostState) => void
   setConnection: (connection: ConnectionCheck) => void
   commitSession: (session: Session, bootstrap?: Bootstrap | null) => void
@@ -41,7 +36,6 @@ interface AppState {
   setThemeMode: (themeMode: ThemeMode) => void
   setLocale: (locale: LocaleCode) => void
   setPortalCardSize: (portalCardSize: PortalCardSize) => void
-  setNetworkConnection: (preferences: Partial<NetworkConnectionPreferences>) => void
 }
 
 export const useAppStore = create<AppState>()(
@@ -54,9 +48,8 @@ export const useAppStore = create<AppState>()(
       themeMode: 'system',
       locale: 'zh_CN',
       portalCardSize: 'standard',
-      networkConnection: defaultNetworkConnectionPreferences,
- vpnRecovery: null,
- setVPNRecovery: (vpnRecovery) => set({vpnRecovery}),
+      vpnRecovery: null,
+      setVPNRecovery: (vpnRecovery) => set({ vpnRecovery }),
       setHost: (host) => {
         const current = get().host
         if (current && current.serverUrl !== host.serverUrl) {
@@ -89,13 +82,11 @@ export const useAppStore = create<AppState>()(
         }),
       clearSession: () => {
         setAccessToken(null)
-        set({ session: null, bootstrap: null, vpnRecovery: null, networkConnection: defaultNetworkConnectionPreferences })
+        set({ session: null, bootstrap: null, vpnRecovery: null })
       },
       setThemeMode: (themeMode) => set({ themeMode }),
       setLocale: (locale) => set({ locale }),
       setPortalCardSize: (portalCardSize) => set({ portalCardSize }),
-      setNetworkConnection: (preferences) =>
-        set((state) => ({ networkConnection: { ...state.networkConnection, ...preferences } })),
     }),
     {
       name: 'soha-app-preferences',
@@ -104,7 +95,6 @@ export const useAppStore = create<AppState>()(
         themeMode: state.themeMode,
         locale: state.locale,
         portalCardSize: state.portalCardSize,
-        networkConnection: state.networkConnection,
       }),
       merge: (persisted, current) => {
         const preferences =
@@ -117,7 +107,6 @@ export const useAppStore = create<AppState>()(
               : 'system',
           locale: preferences.locale === 'en_US' ? 'en_US' : 'zh_CN',
           portalCardSize: preferences.portalCardSize === 'compact' ? 'compact' : 'standard',
-          networkConnection: normalizeNetworkConnectionPreferences(preferences.networkConnection),
         }
       },
     },
@@ -129,18 +118,6 @@ export const useAppStore = create<AppState>()(
 export function selectAssistantOwner(state: AppState): string | undefined {
   const userId = state.bootstrap?.currentUser.userId
   return userId ? JSON.stringify([state.host?.serverUrl || '', userId]) : undefined
-}
-
-function normalizeNetworkConnectionPreferences(value: unknown): NetworkConnectionPreferences {
-  if (typeof value !== 'object' || value === null) return defaultNetworkConnectionPreferences
-  const preferences = value as Partial<NetworkConnectionPreferences>
-  return {
-    selectedWifiKey: typeof preferences.selectedWifiKey === 'string' && preferences.selectedWifiKey.length <= 512
-      ? preferences.selectedWifiKey
-      : '',
-    wifiAutoConnect: preferences.wifiAutoConnect === true,
-    wiredAutoConnect: preferences.wiredAutoConnect === true,
-  }
 }
 
 function patchPrincipal(user: Principal, profile: UserProfile): Principal {

@@ -328,15 +328,15 @@ jobs:
             security import "${RUNNER_TEMP}/soha-release.p12" -k "${keychain}" -P "${MACOS_P12_PASSWORD}" -T /usr/bin/codesign
             security list-keychains -d user -s "${keychain}" login.keychain-db
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k temporary "${keychain}"
-            codesign --force --deep --options runtime --timestamp --sign "${MACOS_IDENTITY}" bin/soha-app.app
+            codesign --force --deep --options runtime --timestamp --sign "${MACOS_IDENTITY}" bin/Soha.app
           fi
 
-          ditto -c -k --keepParent bin/soha-app.app "${zip_path}"
+          ditto -c -k --keepParent bin/Soha.app "${zip_path}"
           if [[ "${MODE}" == 'production' ]]; then
             xcrun notarytool submit "${zip_path}" --key "${RUNNER_TEMP}/AuthKey.p8" --key-id "${MACOS_NOTARY_KEY_ID}" --issuer "${MACOS_NOTARY_ISSUER}" --wait
-            xcrun stapler staple bin/soha-app.app
+            xcrun stapler staple bin/Soha.app
             rm "${zip_path}"
-            ditto -c -k --keepParent bin/soha-app.app "${zip_path}"
+            ditto -c -k --keepParent bin/Soha.app "${zip_path}"
           fi
 
           wails3 task darwin:create:dmg
@@ -347,17 +347,17 @@ jobs:
           if [[ "${MODE}" == 'production' ]]; then
             xcrun notarytool submit "${dmg_path}" --key "${RUNNER_TEMP}/AuthKey.p8" --key-id "${MACOS_NOTARY_KEY_ID}" --issuer "${MACOS_NOTARY_ISSUER}" --wait
             xcrun stapler staple "${dmg_path}"
-            xcrun stapler validate bin/soha-app.app
+            xcrun stapler validate bin/Soha.app
             xcrun stapler validate "${dmg_path}"
-            spctl --assess --type execute --verbose=4 bin/soha-app.app
+            spctl --assess --type execute --verbose=4 bin/Soha.app
           fi
-          codesign --verify --deep --strict bin/soha-app.app
+          codesign --verify --deep --strict bin/Soha.app
           hdiutil verify "${dmg_path}"
           rm -rf "${RUNNER_TEMP}/zip-check"
           mkdir -p "${RUNNER_TEMP}/zip-check"
           ditto -x -k "${zip_path}" "${RUNNER_TEMP}/zip-check"
-          test -x "${RUNNER_TEMP}/zip-check/soha-app.app/Contents/MacOS/soha-app"
-          codesign --verify --deep --strict "${RUNNER_TEMP}/zip-check/soha-app.app"
+          test -x "${RUNNER_TEMP}/zip-check/Soha.app/Contents/MacOS/soha-app"
+          codesign --verify --deep --strict "${RUNNER_TEMP}/zip-check/Soha.app"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-macos
@@ -614,9 +614,9 @@ jobs:
           mkdir -p downloaded extracted
           gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir downloaded --pattern "soha-app-v${VERSION}-darwin-arm64.*"
           ditto -x -k "downloaded/soha-app-v${VERSION}-darwin-arm64.zip" extracted
-          codesign --verify --deep --strict extracted/soha-app.app
-          spctl --assess --type execute --verbose=4 extracted/soha-app.app
-          xcrun stapler validate extracted/soha-app.app
+          codesign --verify --deep --strict extracted/Soha.app
+          spctl --assess --type execute --verbose=4 extracted/Soha.app
+          xcrun stapler validate extracted/Soha.app
           hdiutil verify "downloaded/soha-app-v${VERSION}-darwin-arm64.dmg"
           xcrun stapler validate "downloaded/soha-app-v${VERSION}-darwin-arm64.dmg"
 

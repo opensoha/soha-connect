@@ -1,9 +1,21 @@
 .portal-catalog-toolbar .portal-toolbar-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: 10px;
 }
 
-.portal-catalog-toolbar .portal-toolbar-main > .ant-input-affix-wrapper {
-  flex: 1 1 220px;
+.portal-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.portal-filter-chip.ant-tag {
+  margin-inline-end: 0;
+  border-radius: 999px;
 }
 
 .portal-catalog-toolbar .portal-categories {
@@ -264,6 +276,56 @@
   font-size: 12px;
 }
 
+.portal-workbench,
+.portal-catalog-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-card-gap, 16px);
+}
+
+.portal-workbench > .portal-section {
+  margin-top: 0;
+}
+
+.portal-pinned-section {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+}
+
+.portal-hosted-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.portal-hosted-badge-icon.ant-avatar {
+  flex: none;
+  border-radius: 8px;
+  background: var(--primary-muted);
+  color: var(--primary);
+}
+
+.portal-hosted-author-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.portal-hosted-author-btn:hover {
+  background: var(--surface-subtle);
+}
+
 .portal-hosted-footer {
   display: flex;
   align-items: center;
@@ -272,6 +334,13 @@
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
+}
+
+.portal-hosted-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .portal-hosted-updated {
@@ -323,19 +392,26 @@
   }
 }
 
-.workspace-scroll:has(> .page > .network-hub) {
-  background: var(--surface);
+.network-hub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-card-gap, 16px);
+  min-width: 0;
+}
+
+.network-hub > .ant-alert {
+  flex-shrink: 0;
 }
 
 .network-hub-header {
-  margin-bottom: 12px;
+  margin-bottom: 0;
 }
 
 .network-hub-header .network-mode-segmented {
   width: min(480px, 100%);
   margin-inline: auto;
   padding: 3px;
-  background: color-mix(in srgb, var(--surface-muted) 72%, var(--border));
+  background: color-mix(in srgb, var(--surface-subtle) 72%, var(--border-subtle));
 }
 
 .network-hub-header .ant-segmented-item-label {
@@ -345,8 +421,8 @@
 
 .network-hub-header .ant-segmented-item-selected,
 .network-hub-header .ant-segmented-thumb {
-  background: #0958d9;
-  color: #fff;
+  background: var(--action-primary-bg);
+  color: var(--action-primary-text);
 }
 
 .network-hub .page {
@@ -354,14 +430,13 @@
   padding: 0;
 }
 
-.network-hub .proxy-workbench + details {
-  width: 100%;
-  margin-top: 16px;
-}
-
 .network-connection-panel.network-connection-workspace {
+  width: 100%;
   max-width: 760px;
-  gap: 18px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-card-gap, 16px);
 }
 
 .network-status-values,
@@ -485,10 +560,49 @@
   overflow-wrap: anywhere;
 }
 
-.admission-settings summary {
-  padding: 12px 14px;
+.admission-settings {
+  padding: 0 16px;
+}
+
+.admission-settings > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  padding: 14px 0;
   cursor: pointer;
   font-weight: 600;
+  color: var(--text-primary);
+}
+
+.admission-settings > summary::-webkit-details-marker {
+  display: none;
+}
+
+.admission-settings > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.75px solid var(--text-muted);
+  border-bottom: 1.75px solid var(--text-muted);
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+  margin-right: 4px;
+}
+
+.admission-settings[open] > summary::after {
+  transform: rotate(45deg);
+}
+
+.admission-settings[open] > summary {
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+}
+
+.admission-connect-settings {
+  display: grid;
+  gap: 14px;
+  padding: 0 0 16px;
 }
 
 .admission-trust-note {
