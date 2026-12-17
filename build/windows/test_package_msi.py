@@ -1,11 +1,14 @@
 """Contract tests for Windows package metadata, MSI authoring, and staging inputs."""
 
 import json
+from pathlib import Path
+import tempfile
 import unittest
 import uuid
+from unittest.mock import patch
 import xml.etree.ElementTree as xml
 
-from package_nsis import BUILD, PAYLOAD_PATHS, msi_identity
+from package_nsis import BUILD, PAYLOAD_PATHS, msi_identity, package
 
 
 class TestMSIPackage(unittest.TestCase):
@@ -78,6 +81,35 @@ class TestMSIPackage(unittest.TestCase):
         self.assertEqual(sequence["SohaApply"].get("After"), "SohaRollback")
         self.assertIn("NOT UPGRADINGPRODUCTCODE", sequence["SohaRemove"].get("Condition"))
         self.assertEqual(package.find('.//{*}Shortcut').get("Arguments"), "launch")
+
+
+class TestNSISPackage(unittest.TestCase):
+    def setUp(self):
+        fixture = tempfile.TemporaryDirectory()
+        self.addCleanup(fixture.cleanup)
+        self.binary_dir = Path(fixture.name)
+        self.installer = self.binary_dir / "soha-app-arm64-installer.exe"
+        self.installer.write_bytes(b"old installer")
+
+    @patch("package_nsis.stage_payload")
+    @patch("package_nsis.subprocess.run")
+    def test_build_without_a_new_artifact_rejects_stale_installer(self, _run, _stage_payload):
+        with self.assertRaisesRegex(ValueError, "expected nonempty output"):
+            package(self.binary_dir / "components", "arm64", self.binary_dir, None)
+        self.assertEqual(self.installer.read_bytes(), b"old installer")
+
+    @patch("package_nsis.stage_payload")
+    @patch("package_nsis.subprocess.run")
+    def test_success_publishes_architecture_specific_artifact(self, run, _stage_payload):
+        def makensis(args, **_):
+            if args[0] == "makensis":
+                destination = next(arg.split("=", 1)[1] for arg in args if arg.startswith("-DARG_SOHA_BINARY_DIR="))
+                (Path(destination) / self.installer.name).write_bytes(b"new installer")
+
+        run.side_effect = makensis
+        package(self.binary_dir / "components", "arm64", self.binary_dir, None)
+        self.assertEqual(self.installer.read_bytes(), b"new installer")
+        self.assertEqual(list(self.binary_dir.iterdir()), [self.installer])
 
 
 if __name__ == "__main__":

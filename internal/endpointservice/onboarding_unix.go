@@ -139,14 +139,14 @@ func UnixManagedDesktopUID(directory string, candidate uint32) (uint32, error) {
 }
 
 func newUnixOnboardingService(directory, executable, identity, version, allocator string, uid uint32,
-	verify func(net.Conn, uint32, string) (onboardingPeer, error)) (*OnboardingService, error) {
+	store onboardingStore, verify func(net.Conn, uint32, string) (onboardingPeer, error)) (*OnboardingService, error) {
 	if !validOnboardingPeerID("", uid) || !filepath.IsAbs(executable) || identity == "" {
 		return nil, errors.New("managed endpoint requires an installed App and explicit desktop UID")
 	}
 	if err := UnixManagedState(directory); err != nil {
 		return nil, err
 	}
-	service, err := newOnboardingService(unixOnboardingStore{filepath.Join(directory, unixOnboardingFilename)}, directory, identity, version,
+	service, err := newOnboardingService(store, directory, identity, version,
 		func(conn net.Conn) (onboardingPeer, error) { return verify(conn, uid, executable) })
 	if err != nil {
 		return nil, err

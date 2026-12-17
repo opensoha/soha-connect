@@ -65,7 +65,7 @@ func manageMacNetworkService(ctx context.Context, action string) (string, error)
 	}
 	if action != "status" {
 		if err := exec.Command("/usr/bin/codesign", "--verify", "--strict", "--deep", "-R",
-			`anchor apple generic and identifier "com.opensoha.app"`, bundle).Run(); err != nil {
+			`=anchor apple generic and identifier "com.opensoha.app" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate 1[field.1.2.840.113635.100.6.2.6] exists`, bundle).Run(); err != nil {
 			return "unavailable", nil
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
@@ -34,41 +35,35 @@ func runDarwin(args []string) error {
 	if len(args) == 1 && args[0] == "version" {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"name": "soha-app-service", "version": resolvedVersion()})
 	}
-	if len(args) > 1 || (len(args) == 1 && args[0] != "run" && args[0] != "run-managed") {
-		return errors.New("usage: soha-app-service [run|run-managed|version]")
+	action := "run"
+	if len(args) == 1 {
+		action = args[0]
+	}
+	if len(args) > 1 || action != "run" && action != "run-managed" && action != "verify-config" && action != "wait-ready" {
+		return errors.New("usage: soha-app-service [run|run-managed|verify-config|wait-ready|version]")
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("run the macOS network service using its installed launch daemon")
 	}
 	path := filepath.Join(endpointservice.DarwinStateDirectory, "service.json")
-	if len(args) == 1 && args[0] == "run-managed" {
+	if action == "run-managed" {
 		return runDarwinManaged(path)
 	}
-	if err := validateDarwinPath(path); err != nil {
-		return err
-	}
-	config, err := endpointservice.LoadConfig(path)
+	config, err := loadDarwinLegacyConfig(path)
 	if err != nil {
 		return err
 	}
-	if config.AllowedUserUID == nil || config.AllowedUserSID != "" || config.StateDirectory != endpointservice.DarwinStateDirectory {
-		return errors.New("macOS service requires an explicit user UID and the fixed protected state directory")
-	}
-	for _, path := range []string{config.ControlCAFile, config.ControlCertFile, config.ControlKeyFile, config.IngestCAFile, config.IngestCertFile, config.IngestKeyFile, config.MihomoControllerSecretFile} {
-		if path != "" {
-			if err := validateDarwinPath(path); err != nil {
-				return err
-			}
-		}
-	}
-	if config.EnrollmentTokenFile != "" {
-		if _, err := os.Lstat(config.EnrollmentTokenFile); err == nil {
-			if err := validateDarwinPath(config.EnrollmentTokenFile); err != nil {
-				return err
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+	switch action {
+	case "verify-config":
+		if _, _, err := config.ControlHTTPClient(); err != nil {
 			return err
 		}
+		_, err := config.IngestHTTPClient()
+		return err
+	case "wait-ready":
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		return waitForDarwinService(ctx, config)
 	}
 	runtime, err := newEndpointRuntime(path, resolvedVersion(), slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if err != nil {
@@ -77,6 +72,54 @@ func runDarwin(args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	return runtime.Run(ctx)
+}
+
+func loadDarwinLegacyConfig(path string) (endpointservice.Config, error) {
+	if err := validateDarwinPath(path); err != nil {
+		return endpointservice.Config{}, err
+	}
+	config, err := endpointservice.LoadConfig(path)
+	if err != nil {
+		return endpointservice.Config{}, err
+	}
+	if config.AllowedUserUID == nil || config.AllowedUserSID != "" || config.StateDirectory != endpointservice.DarwinStateDirectory {
+		return endpointservice.Config{}, errors.New("macOS service requires an explicit user UID and the fixed protected state directory")
+	}
+	for _, path := range []string{config.ControlCAFile, config.ControlCertFile, config.ControlKeyFile, config.IngestCAFile, config.IngestCertFile, config.IngestKeyFile, config.MihomoControllerSecretFile} {
+		if path != "" {
+			if err := validateDarwinPath(path); err != nil {
+				return endpointservice.Config{}, err
+			}
+		}
+	}
+	if config.EnrollmentTokenFile != "" {
+		if _, err := os.Lstat(config.EnrollmentTokenFile); err == nil {
+			if err := validateDarwinPath(config.EnrollmentTokenFile); err != nil {
+				return endpointservice.Config{}, err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return endpointservice.Config{}, err
+		}
+	}
+	return config, nil
+}
+
+func waitForDarwinService(ctx context.Context, config endpointservice.Config) error {
+	retry := time.NewTicker(time.Second)
+	defer retry.Stop()
+	for {
+		probeCtx, stop := context.WithTimeout(ctx, time.Second)
+		status, err := endpointservice.CallIPC(probeCtx, "status", nil)
+		stop()
+		if err == nil && status.RuntimeID == config.RuntimeID && status.DeviceID == config.DeviceID {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("network service did not become ready: %w", ctx.Err())
+		case <-retry.C:
+		}
+	}
 }
 
 func runDarwinManaged(legacyConfig string) error {

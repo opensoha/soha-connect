@@ -81,6 +81,10 @@ PR diff on Linux, Windows and macOS. Build the frontend before running Go lint l
 
 The CI workflow is configured to build a Linux `.deb`, a Windows machine-wide NSIS installer, and a macOS `.app`/`.dmg`. The Windows package includes the privileged `SohaNetworkService`; an unconfigured service is registered as manual and stopped. Each uploaded artifact includes a platform `SHA256SUMS-*.txt` manifest generated and verified before upload. These short-lived artifacts are unsigned (macOS uses ad-hoc signing) and are engineering evidence only. Distribution still requires platform signing, notarization where applicable, and real-device installation smoke tests.
 
+Android debug builds use a separate `com.opensoha.app.debug` ID. Set `DEVICE_ID` when multiple matching devices are online. Android release builds require `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Set these in the build environment.
+
+`wails3 task common:update:build-assets` generates candidates in `.tmp/wails-build-assets.*`. Review them before copying any changes to the maintained packaging files.
+
 ## Updates
 
 On AppArmor-enabled Linux systems, the package loads `/etc/apparmor.d/soha-app` for `/usr/local/bin/soha-app`, allowing WebKitGTK to create its sandbox user namespaces. The profile is unloaded when the package is removed.
@@ -92,6 +96,8 @@ Ordinary development builds use update mode `disabled`. Signed release builds in
 - Linux amd64 only opens the fixed GitHub Release page and never replaces the installed package.
 
 The signed manifest is always named `update-manifest-v1.json`, with its base64 Ed25519 signature in `update-manifest-v1.json.sig`. Production builds only use `opensoha/soha-connect` GitHub Release assets. Test builds may override `SOHA_APP_UPDATE_MANIFEST_URL`, but only with HTTPS or loopback HTTP.
+
+Only a push of a stable version tag can publish. Configure the `soha-connect-stable` GitHub environment with protected release tags and production secrets. Keep test credentials in `soha-connect-test`. Remove repository-wide copies of signing credentials after migration. Manual dispatch always uses the test environment, even on a tag. The final publish stage serializes releases and rechecks the latest stable version before publishing.
 
 The release workflow creates a draft, signs platform binaries and the Windows service, signs the manifest, uploads all fixed-name assets, downloads them again, and publishes only after checksum, Authenticode, code-signing, and notarization checks pass. A stable tag must match the version in the Wails, package, and frontend metadata. Production publishing requires these GitHub Actions secrets:
 
@@ -222,13 +228,17 @@ After provisioning, run the executable registered for `SohaNetworkService` with 
 On macOS 13 or later, install the Developer ID-signed bundle as `/Applications/Soha Connect.app`.
 In-place updates of existing `/Applications/Soha.app` installations keep their original path.
 The managed service accepts these two exact locations and verifies the UI in its own bundle.
-Keep one installation and use its actual path in the commands below.
+To switch paths on an enrolled Mac, disable the old background service and quit the old App.
+This removes managed network profiles and local admission credentials. Keep the signed original
+at `/Applications/Soha.app` until the new service starts successfully for the same desktop user.
+On first migration the service verifies both bundles against the same Developer ID team and
+records the team for this enrollment. Retain the original if you need to roll back.
+Use the current installation path in the commands below.
 Choose **Enable network service** in Soha Connect and approve the background item in System Settings.
 The service binds the initial console desktop and stays assigned to that UID. Sign in to enroll.
 Use **Disable network service** in Soha Connect before removing the bundle. The signed App asks the running
 helper to clean up its owned admission profiles locally before macOS unregisters the service.
-The helper remains registered if cleanup needs recovery. Keep the app at the same path when upgrading
-so the daemon can continue using the protected machine state.
+The helper remains registered if cleanup needs recovery. Prefer an in-place update to avoid reconfiguring network access.
 
 The bundle includes `Contents/Library/Helpers/soha-app-service`. It uses the existing WireGuard Go
 runtime with a native utun interface, IPv4 split routes, and temporary SystemConfiguration DNS
@@ -236,13 +246,16 @@ settings. Existing administrator-provisioned launchd installations use the provi
 
 Build with `wails3 task darwin:package` on macOS. Provision `service.json` and its TLS files under `/var/db/opensoha/network-service`, using `allowedUserUid` instead of the Windows SID and leaving `wireGuardExecutable` empty. Config and credential files must be root-owned, with no writable or symlink parents. The service uses separate control/ingest mTLS identities as described above. Private keys remain in the root-only state directory; they are not Keychain-encrypted.
 
-The bundled installer accepts an optional administrator-issued provisioning directory containing `service.json`, `control-ca.pem`, `control-cert.pem`, `control-key.pem`, optional corresponding `ingest-*` files, and `enrollment-token`. For a new installation, run the following commands.
+The bundled installer accepts an optional administrator-issued provisioning directory containing `service.json`, `control-ca.pem`, `control-cert.pem`, `control-key.pem`, optional corresponding `ingest-*` files, and `enrollment-token`. Use the Team ID from your trusted release instructions for initial installation or when migrating a local ad-hoc installation to a Developer ID release.
 
 ```sh
-sudo /bin/sh "/Applications/Soha Connect.app/Contents/Resources/install-network-service.sh" /absolute/path/to/provisioning
-# Later helper updates preserve the installed identity:
+sudo /bin/sh "/Applications/Soha Connect.app/Contents/Resources/install-network-service.sh" \
+  --team-id YOUR_TEAM_ID /absolute/path/to/provisioning
+# An existing Developer ID installation supplies the trusted team for upgrades.
 sudo /bin/sh "/Applications/Soha Connect.app/Contents/Resources/install-network-service.sh"
 ```
+
+The installer checks the App signature, the Helper signature, and the protected configuration before stopping the current daemon. If startup fails, it restores the previous Helper and launch daemon and restarts the service if it was running before the upgrade. After a failed first launch, retry without the provisioning directory so the service can reuse any enrollment state it already saved. For a locally built laboratory package, pass `--development-adhoc` before the optional provisioning directory. The development option only accepts ad-hoc packages and cannot replace a Developer ID installation.
 
 The root daemon authenticates Unix-socket peers by their OS UID; only the configured desktop user or root can issue requests. The App authenticates the server as root. A managed VPN intent contains the user's short-lived server authorization; local IPC cannot choose arbitrary routes or resources. Connection success requires a fresh WireGuard handshake and system readback. Closing the owned utun descriptor removes its routes; temporary DNS keys belong to the service's SystemConfiguration session. Route conflicts or incomplete cleanup block reconnection.
 

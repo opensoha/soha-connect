@@ -43,11 +43,32 @@ func NewDarwinOnboardingService(directory, version, allocator string, uid uint32
 	}
 	identity := "team:" + team + "/com.opensoha.app"
 	requirement, err := parseDarwinCodeRequirement(identity)
-	if err != nil || verifyDarwinUICode(0, bundle, requirement) != nil {
+	if err != nil {
+		return nil, errors.New("managed service requires a Developer ID signed helper")
+	}
+	const developerID = ` and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate 1[field.1.2.840.113635.100.6.2.6] exists`
+	helperRequirement := `anchor apple generic and identifier "com.opensoha.network-service" and certificate leaf[subject.OU] = "` + team + `"` + developerID
+	requirement += developerID
+	if verifyDarwinUICode(0, helper, helperRequirement) != nil || verifyDarwinUICode(0, bundle, requirement) != nil {
 		return nil, errors.New("managed service requires a matching Developer ID signed App")
 	}
 	executable := bundle + appidentity.MacUI
-	return newUnixOnboardingService(directory, executable, identity, version, allocator, uid,
+	store := &darwinOnboardingStore{
+		onboardingStore: unixOnboardingStore{filepath.Join(directory, unixOnboardingFilename)},
+		publisherPath:   filepath.Join(directory, "desktop-publisher.json"),
+		executable:      executable,
+		publisher:       identity,
+		uid:             uid,
+		verifyLegacy: func() error {
+			legacy := appidentity.MacLegacyInstalledBundle + appidentity.MacUI
+			actual, err := filepath.EvalSymlinks(legacy)
+			if err != nil || actual != legacy {
+				return errors.New("the original Soha.app must be available at its enrolled path")
+			}
+			return verifyDarwinUICode(0, appidentity.MacLegacyInstalledBundle, requirement)
+		},
+	}
+	service, err := newUnixOnboardingService(directory, executable, identity, version, allocator, uid, store,
 		func(connection net.Conn, uid uint32, executable string) (onboardingPeer, error) {
 			token, err := darwinNativePeer(connection)
 			if err != nil || token[0] != uid || token[1] != uid || token[3] != uid || token[5] == 0 || token[6] == 0 || token[7] == 0 ||
@@ -60,6 +81,13 @@ func NewDarwinOnboardingService(directory, version, allocator string, uid uint32
 			}
 			return onboardingPeer{uid: uid, executable: executable}, nil
 		})
+	if err != nil {
+		return nil, err
+	}
+	if err := store.pinPublisher(service.state); err != nil {
+		return nil, err
+	}
+	return service, nil
 }
 
 func verifyDarwinOnboardingCode(token [8]uint32, requirement, bundlePath string) bool {

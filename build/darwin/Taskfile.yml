@@ -202,7 +202,8 @@ tasks:
     summary: Ad-hoc signs the app bundle (macOS only)
     internal: true
     cmds:
-      - codesign --force --deep --sign - "{{.BIN_DIR}}/{{.BUNDLE_NAME}}.app"
+      - codesign --force --identifier com.opensoha.network-service --sign - "{{.BIN_DIR}}/{{.BUNDLE_NAME}}.app/Contents/Library/Helpers/soha-app-service"
+      - codesign --force --sign - "{{.BIN_DIR}}/{{.BUNDLE_NAME}}.app"
 
   codesign:skip:
     summary: Skips codesigning when cross-compiling
@@ -227,23 +228,45 @@ tasks:
   sign:
     summary: Signs the application bundle with Developer ID
     desc: |
-      Signs the .app bundle for distribution.
-      Uses signing identity from `wails3 setup` (stored in ~/.config/wails/defaults.yaml).
-      Override with: task darwin:sign -- --identity "Developer ID Application: ..."
+      Signs the Helper and then the application with the selected Developer ID Application identity.
+      Run wails3 task darwin:sign SIGNING_IDENTITY="Developer ID Application: ..."
+    platforms: [darwin]
     deps:
       - task: package
+    preconditions:
+      - sh: 'test -n "$SOHA_SIGNING_IDENTITY"'
+        msg: "Set SIGNING_IDENTITY to a Developer ID Application signing identity."
     cmds:
-      - wails3 tool sign --input "{{.BIN_DIR}}/{{.BUNDLE_NAME}}.app" {{.CLI_ARGS}}
+      - |
+        set -eu
+        app="{{.BIN_DIR}}/{{.BUNDLE_NAME}}.app"
+        helper="$app/Contents/Library/Helpers/soha-app-service"
+        codesign --force --identifier com.opensoha.network-service --options runtime --timestamp --sign "$SOHA_SIGNING_IDENTITY" "$helper"
+        codesign --force --options runtime --timestamp --sign "$SOHA_SIGNING_IDENTITY" "$app"
+        MODE=production bash .github/scripts/verify-macos.sh "$app"
+    env:
+      SOHA_SIGNING_IDENTITY: '{{.SIGNING_IDENTITY | default ""}}'
 
   sign:notarize:
     summary: Signs and notarizes the application bundle
     desc: |
       Signs the .app bundle and submits it for notarization.
-      Uses signing identity and keychain profile from `wails3 setup`.
-
-      First-time setup:
-        wails3 setup
+      Run wails3 task darwin:sign:notarize SIGNING_IDENTITY="Developer ID Application: ..." NOTARY_PROFILE="profile-name"
+    platforms: [darwin]
     deps:
-      - task: package
+      - task: sign
+    preconditions:
+      - sh: 'test -n "$SOHA_NOTARY_PROFILE"'
+        msg: "Set NOTARY_PROFILE to a notarytool keychain profile."
     cmds:
-      - wails3 tool sign --input "{{.BIN_DIR}}/{{.BUNDLE_NAME}}.app" --notarize {{.CLI_ARGS}}
+      - |
+        set -eu
+        app="{{.BIN_DIR}}/{{.BUNDLE_NAME}}.app"
+        archive_dir=$(mktemp -d -t soha-notarize)
+        trap 'rm -f "$archive_dir/Soha-Connect.zip"; rmdir "$archive_dir"' EXIT
+        ditto -c -k --keepParent "$app" "$archive_dir/Soha-Connect.zip"
+        xcrun notarytool submit "$archive_dir/Soha-Connect.zip" --keychain-profile "$SOHA_NOTARY_PROFILE" --wait
+        xcrun stapler staple "$app"
+        xcrun stapler validate "$app"
+    env:
+      SOHA_NOTARY_PROFILE: '{{.NOTARY_PROFILE | default ""}}'

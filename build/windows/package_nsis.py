@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 import uuid
 import zipfile
@@ -208,9 +209,14 @@ def package(stage, arch, binary_dir, signing_status):
     stage_payload(stage, arch, binary_dir, signing_status)
     subprocess.run(["wails3", "generate", "webview2bootstrapper", "-dir", str(BUILD / "nsis")],
                    cwd=ROOT, check=True)
-    subprocess.run(["makensis", f"-DARG_WAILS_{arch.upper()}_BINARY={stage / 'soha-app.exe'}",
-                    f"-DARG_SOHA_PAYLOAD={stage}", f"-DARG_SOHA_BINARY_DIR={binary_dir}", "project.nsi"],
-                   cwd=BUILD / "nsis", check=True)
+    with tempfile.TemporaryDirectory(prefix=".nsis-", dir=binary_dir) as staging_dir:
+        subprocess.run(["makensis", f"-DARG_WAILS_{arch.upper()}_BINARY={stage / 'soha-app.exe'}",
+                        f"-DARG_SOHA_PAYLOAD={stage}", f"-DARG_SOHA_BINARY_DIR={staging_dir}", "project.nsi"],
+                       cwd=BUILD / "nsis", check=True)
+        installer = Path(staging_dir) / f"soha-app-{arch}-installer.exe"
+        if not installer.is_file() or not installer.stat().st_size:
+            raise ValueError(f"{installer.name}: expected nonempty output from makensis")
+        installer.replace(binary_dir / installer.name)
 
 
 def msi_identity(version, arch):

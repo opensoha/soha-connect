@@ -225,10 +225,19 @@ tasks:
       - bun run dev --port {{.VITE_PORT}} --strictPort
 
   update:build-assets:
-    summary: Updates the build assets
+    summary: Generates Wails build asset candidates for review
     dir: build
     cmds:
-      - wails3 update build-assets -name "{{.APP_NAME}}" -binaryname "{{.APP_NAME}}" -config config.yml -dir .
+      - |
+        set -eu
+        mkdir -p ../.tmp
+        candidate=$(mktemp -d ../.tmp/wails-build-assets.XXXXXXXX)
+        mkdir -p "$candidate/darwin" "$candidate/ios"
+        cp darwin/Info.plist darwin/Info.dev.plist "$candidate/darwin/"
+        cp ios/Info.plist ios/Info.dev.plist "$candidate/ios/"
+        if [ -f darwin/Assets.car ]; then cp darwin/Assets.car "$candidate/darwin/"; fi
+        wails3 update build-assets -name "{{.APP_NAME}}" -binaryname "{{.APP_NAME}}" -config config.yml -dir "$candidate"
+        printf 'Review proposed build asset updates under %s before copying them.\n' "$(cd "$candidate" && pwd -P)"
 
   build:server:
     summary: Builds the application in server mode (no GUI, HTTP server only)
@@ -351,42 +360,15 @@ tasks:
         msg: "xcodebuild not found. Please install Xcode."
       - sh: xcrun -f devicectl
         msg: "devicectl not found. Please update to Xcode 15+ (which includes devicectl)."
-      - sh: test -n '{{.PROJECT}}'
-        msg: "Set PROJECT to your .xcodeproj path (e.g., PROJECT=build/ios/xcode/App.xcodeproj)."
-      - sh: test -n '{{.SCHEME}}'
-        msg: "Set SCHEME to your app scheme (e.g., SCHEME=ios.dev)."
-      - sh: test -n '{{.UDID}}'
-        msg: "Set UDID to your device UDID (see: task ios:device:list)."
-      - sh: test -n '{{.BUNDLE_ID}}'
-        msg: "Set BUNDLE_ID to your app's bundle identifier (e.g., com.yourco.wails.ios.dev)."
+    env:
+      SOHA_IOS_PROJECT: '{{.PROJECT}}'
+      SOHA_IOS_SCHEME: '{{.SCHEME}}'
+      SOHA_IOS_CONFIG: '{{.CONFIG}}'
+      SOHA_IOS_DERIVED: '{{.DERIVED}}'
+      SOHA_IOS_UDID: '{{.UDID}}'
+      SOHA_IOS_BUNDLE_ID: '{{.BUNDLE_ID}}'
+      SOHA_IOS_TEAM_ID: '{{.TEAM_ID}}'
     cmds:
-      - |
-        set -euo pipefail
-        echo "Building for device: UDID={{.UDID}} SCHEME={{.SCHEME}} PROJECT={{.PROJECT}}"
-        XCB_ARGS=(
-          -project "{{.PROJECT}}"
-          -scheme "{{.SCHEME}}"
-          -configuration "{{.CONFIG}}"
-          -destination "id={{.UDID}}"
-          -derivedDataPath "{{.DERIVED}}"
-          -allowProvisioningUpdates
-          -allowProvisioningDeviceRegistration
-        )
-        # Optionally inject signing identifiers if provided
-        if [ -n '{{.TEAM_ID}}' ]; then XCB_ARGS+=(DEVELOPMENT_TEAM={{.TEAM_ID}}); fi
-        if [ -n '{{.BUNDLE_ID}}' ]; then XCB_ARGS+=(PRODUCT_BUNDLE_IDENTIFIER={{.BUNDLE_ID}}); fi
-        xcodebuild "${XCB_ARGS[@]}" build | xcpretty || true
-        # If xcpretty isn't installed, run without it
-        if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-          xcodebuild "${XCB_ARGS[@]}" build
-        fi
-        # Find built .app
-        APP_PATH=$(find "{{.DERIVED}}/Build/Products" -type d -name "*.app" -maxdepth 3 | head -n 1)
-        if [ -z "$APP_PATH" ]; then
-          echo "Could not locate built .app under {{.DERIVED}}/Build/Products" >&2
-          exit 1
-        fi
-        echo "Installing: $APP_PATH"
-        xcrun devicectl device install app --device "{{.UDID}}" "$APP_PATH"
-        echo "Launching: {{.BUNDLE_ID}}"
-        xcrun devicectl device process launch --device "{{.UDID}}" --stderr console --stdout console "{{.BUNDLE_ID}}"
+      - >-
+        python3 -B build/ios/run_device.py "$SOHA_IOS_PROJECT" "$SOHA_IOS_SCHEME" "$SOHA_IOS_CONFIG"
+        "$SOHA_IOS_DERIVED" "$SOHA_IOS_UDID" "$SOHA_IOS_BUNDLE_ID" "$SOHA_IOS_TEAM_ID"

@@ -177,21 +177,23 @@ tasks:
         msg: "Java not found. Install a JDK (e.g. brew install openjdk@21) and/or set JAVA_HOME"
     cmds:
       - |
+        set -eu
         cd build/android
         # The exec bit is lost when gradlew is extracted from the embedded
         # build assets, so restore it before invoking the wrapper.
         chmod +x ./gradlew
         {{.LOCAL_VERIFY}} ./gradlew assembleDebug
-        cp app/build/outputs/apk/debug/app-debug.apk "../../{{.BIN_DIR}}/{{.APP_NAME}}.apk"
-        echo "APK created: {{.BIN_DIR}}/{{.APP_NAME}}.apk"
+        cp app/build/outputs/apk/debug/app-debug.apk "../../{{.BIN_DIR}}/{{.APP_NAME}}-debug.apk"
+        echo "APK created: {{.BIN_DIR}}/{{.APP_NAME}}-debug.apk"
 
   assemble:apk:release:
-    summary: Assembles a release APK using Gradle (signed with the debug keystore unless ANDROID_KEYSTORE_FILE is set)
+    summary: Assembles a release APK using Gradle (requires a configured release keystore)
     preconditions:
       - sh: 'command -v java >/dev/null || [ -n "$JAVA_HOME" ]'
         msg: "Java not found. Install a JDK (e.g. brew install openjdk@21) and/or set JAVA_HOME"
     cmds:
       - |
+        set -eu
         cd build/android
         # The exec bit is lost when gradlew is extracted from the embedded
         # build assets, so restore it before invoking the wrapper.
@@ -207,30 +209,26 @@ tasks:
         msg: "Java not found. Install a JDK (e.g. brew install openjdk@21) and/or set JAVA_HOME"
     cmds:
       - |
+        set -eu
         cd build/android
         # The exec bit is lost when gradlew is extracted from the embedded
         # build assets, so restore it before invoking the wrapper.
         chmod +x ./gradlew
         {{.LOCAL_VERIFY}} ./gradlew bundleDebug
-        cp app/build/outputs/bundle/debug/app-debug.aab "../../{{.BIN_DIR}}/{{.APP_NAME}}.aab"
-        echo "AAB created: {{.BIN_DIR}}/{{.APP_NAME}}.aab"
+        cp app/build/outputs/bundle/debug/app-debug.aab "../../{{.BIN_DIR}}/{{.APP_NAME}}-debug.aab"
+        echo "AAB created: {{.BIN_DIR}}/{{.APP_NAME}}-debug.aab"
 
   assemble:aab:release:
-    summary: Assembles a release AAB for Play Store upload (signed with the debug keystore unless ANDROID_KEYSTORE_FILE is set)
+    summary: Assembles a release AAB for Play Store upload (requires a configured release keystore)
     preconditions:
       - sh: 'command -v java >/dev/null || [ -n "$JAVA_HOME" ]'
         msg: "Java not found. Install a JDK (e.g. brew install openjdk@21) and/or set JAVA_HOME"
     cmds:
       - |
+        set -eu
         # With Play App Signing, the keystore configured here is your UPLOAD
         # key: Google verifies the upload with it, then re-signs the app with
         # the app signing key it manages for distribution.
-        if [ -z "$ANDROID_KEYSTORE_FILE" ]; then
-          echo "WARNING: ANDROID_KEYSTORE_FILE is not set, so this AAB will be"
-          echo "signed with the debug keystore. Google Play rejects debug-signed"
-          echo "bundles. Set ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD,"
-          echo "ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD before uploading."
-        fi
         cd build/android
         # The exec bit is lost when gradlew is extracted from the embedded
         # build assets, so restore it before invoking the wrapper.
@@ -274,7 +272,7 @@ tasks:
     cmds:
       - |
         # Check if an emulator is already running
-        if "{{.ADB}}" devices | grep -q "emulator"; then
+        if "{{.ADB}}" devices | awk '$1 ~ /^emulator-/ && $2 == "device" { found = 1 } END { exit !found }'; then
           echo "Emulator already running"
           exit 0
         fi
@@ -317,10 +315,10 @@ tasks:
 
         # Wait for emulator to boot (max 120 seconds)
         echo "Waiting for emulator to boot..."
-        "{{.ADB}}" wait-for-device
+        "{{.ADB}}" -e wait-for-device
 
         for i in $(seq 1 120); do
-          BOOT_COMPLETED=$("{{.ADB}}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+          BOOT_COMPLETED=$("{{.ADB}}" -e shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
           if [ "$BOOT_COMPLETED" = "1" ]; then
             echo "Emulator booted successfully"
             exit 0
@@ -341,9 +339,9 @@ tasks:
     deps: [package]
     cmds:
       - task: ensure-emulator
-      - '"{{.ADB}}" uninstall {{.APP_ID}} 2>/dev/null || true'
-      - '"{{.ADB}}" install "{{.BIN_DIR}}/{{.APP_NAME}}.apk"'
-      - '"{{.ADB}}" shell am start -n {{.APP_ID}}/com.wails.app.MainActivity'
+      - task: deploy:apk
+        vars:
+          DEVICE_KIND: emulator
 
   run:
     summary: Build, install and launch a debug build in the Android Emulator
@@ -352,9 +350,11 @@ tasks:
       - task: build
     cmds:
       - task: assemble:apk
-      - '"{{.ADB}}" uninstall {{.APP_ID}} 2>/dev/null || true'
-      - '"{{.ADB}}" install "{{.BIN_DIR}}/{{.APP_NAME}}.apk"'
-      - '"{{.ADB}}" shell am start -n {{.APP_ID}}/com.wails.app.MainActivity'
+      - task: deploy:apk
+        vars:
+          DEVICE_KIND: emulator
+          DEBUG_SUFFIX: "-debug"
+          ID_SUFFIX: ".debug"
 
   device:list:
     summary: Lists connected Android devices and emulators (serials)
@@ -369,28 +369,11 @@ tasks:
           ARCH: arm64
     cmds:
       - task: assemble:apk
-      - |
-        DEVICE='{{.DEVICE_ID | default ""}}'
-        if [ -z "$DEVICE" ]; then
-          DEVICE="${DEVICE_ID:-}"
-        fi
-        if [ -z "$DEVICE" ]; then
-          DEVICE=$("{{.ADB}}" devices | awk 'NR > 1 && $2 == "device" && $1 !~ /^emulator-/ { print $1; exit }')
-        fi
-        if [ -z "$DEVICE" ]; then
-          echo "Error: no connected physical Android device found."
-          echo "Pass DEVICE_ID=<serial> to target a device explicitly."
-          echo "Find connected device serials with: {{.ADB}} devices"
-          exit 1
-        fi
-
-        echo "Deploying {{.BIN_DIR}}/{{.APP_NAME}}.apk to device $DEVICE..."
-        "{{.ADB}}" -s "$DEVICE" uninstall {{.APP_ID}} 2>/dev/null || true
-        "{{.ADB}}" -s "$DEVICE" install "{{.BIN_DIR}}/{{.APP_NAME}}.apk"
-        "{{.ADB}}" -s "$DEVICE" shell am start -n {{.APP_ID}}/com.wails.app.MainActivity
-    preconditions:
-      - sh: '[ -x "{{.ADB}}" ] || command -v adb'
-        msg: "adb not found. Install the Android SDK platform-tools (or set ANDROID_HOME)"
+      - task: deploy:apk
+        vars:
+          DEVICE_KIND: physical
+          DEBUG_SUFFIX: "-debug"
+          ID_SUFFIX: ".debug"
 
   deploy-device:
     summary: Deploy the packaged release APK to a connected physical Android device
@@ -399,28 +382,19 @@ tasks:
         vars:
           ARCH: arm64
     cmds:
-      - |
-        DEVICE='{{.DEVICE_ID | default ""}}'
-        if [ -z "$DEVICE" ]; then
-          DEVICE="${DEVICE_ID:-}"
-        fi
-        if [ -z "$DEVICE" ]; then
-          DEVICE=$("{{.ADB}}" devices | awk 'NR > 1 && $2 == "device" && $1 !~ /^emulator-/ { print $1; exit }')
-        fi
-        if [ -z "$DEVICE" ]; then
-          echo "Error: no connected physical Android device found."
-          echo "Pass DEVICE_ID=<serial> to target a device explicitly."
-          echo "Find connected device serials with: {{.ADB}} devices"
-          exit 1
-        fi
+      - task: deploy:apk
+        vars:
+          DEVICE_KIND: physical
 
-        echo "Deploying {{.BIN_DIR}}/{{.APP_NAME}}.apk to device $DEVICE..."
-        "{{.ADB}}" -s "$DEVICE" uninstall {{.APP_ID}} 2>/dev/null || true
-        "{{.ADB}}" -s "$DEVICE" install "{{.BIN_DIR}}/{{.APP_NAME}}.apk"
-        "{{.ADB}}" -s "$DEVICE" shell am start -n {{.APP_ID}}/com.wails.app.MainActivity
+  deploy:apk:
+    internal: true
+    env:
+      SOHA_ANDROID_DEVICE_ID: '{{.DEVICE_ID | default ""}}'
     preconditions:
       - sh: '[ -x "{{.ADB}}" ] || command -v adb'
         msg: "adb not found. Install the Android SDK platform-tools (or set ANDROID_HOME)"
+    cmds:
+      - 'sh build/android/deploy-apk.sh "{{.ADB}}" "{{.DEVICE_KIND}}" "{{.BIN_DIR}}/{{.APP_NAME}}{{.DEBUG_SUFFIX}}.apk" "{{.APP_ID}}{{.ID_SUFFIX}}"'
 
   studio:
     summary: Open the generated Android project in Android Studio
