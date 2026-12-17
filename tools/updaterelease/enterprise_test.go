@@ -35,6 +35,7 @@ func TestEnterpriseBuildAndVerifyCoverage(t *testing.T) {
 	if err := os.WriteFile(notesPath, []byte("Enterprise release"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	previous := writeTestPreviousManifest(t, t.TempDir(), "0.1.99", "stable", fixture.publishedAt.Add(-time.Hour), fixture.privateKey)
 	if err := runBuild([]string{
 		"--dir", fixture.directory,
 		"--version", fixture.version,
@@ -42,6 +43,9 @@ func TestEnterpriseBuildAndVerifyCoverage(t *testing.T) {
 		"--notes-file", notesPath,
 		"--published-at", fixture.publishedAt.Format(time.RFC3339),
 		"--private-key", privateKeyPath,
+		"--previous-manifest", previous.ManifestPath,
+		"--previous-signature", previous.SignaturePath,
+		"--previous-public-key", publicKeyPath,
 		"--windows-enterprise",
 	}); err != nil {
 		t.Fatal(err)

@@ -72,12 +72,6 @@ type previousRelease struct {
 	PublicKey      ed25519.PublicKey
 }
 
-type previousWindows struct {
-	Version string
-	Channel string
-	SHA256  string
-}
-
 func main() {
 	if len(os.Args) < 2 {
 		fatal(errors.New("expected check-version, build, or verify subcommand"))
@@ -107,10 +101,31 @@ func runCheckVersion(arguments []string) error {
 	flags := flag.NewFlagSet("check-version", flag.ContinueOnError)
 	root := flags.String("root", ".", "repository root")
 	version := flags.String("version", "", "release version without v prefix")
+	var previousTag string
+	flags.Func("previous-tag", "tag of the currently published stable release", func(value string) error {
+		if !semver.IsValid(value) || semver.Canonical(value) != value || semver.Prerelease(value) != "" {
+			return errors.New("previous tag must be stable SemVer with a v prefix")
+		}
+		previousTag = value
+		return nil
+	})
 	if err := flags.Parse(arguments); err != nil {
 		return err
 	}
-	return checkVersionFiles(*root, *version)
+	if err := checkVersionFiles(*root, *version); err != nil {
+		return err
+	}
+	if previousTag != "" {
+		return requireNewerRelease("v"+*version, previousTag)
+	}
+	return nil
+}
+
+func requireNewerRelease(candidate, previous string) error {
+	if semver.Compare(candidate, previous) <= 0 {
+		return fmt.Errorf("candidate release %s must be newer than %s", candidate, previous)
+	}
+	return nil
 }
 
 func runBuild(arguments []string) error {
@@ -123,7 +138,7 @@ func runBuild(arguments []string) error {
 	privateKeyPath := flags.String("private-key", "", "raw Ed25519 seed or private key file")
 	previousManifest := flags.String("previous-manifest", "", "previous signed manifest")
 	previousSignature := flags.String("previous-signature", "", "previous manifest signature")
-	previousEXE := flags.String("previous-exe", "", "previous signed Windows executable")
+	previousEXE := flags.String("previous-exe", "", "previous signed Windows executable when building a delta")
 	previousPublicKey := flags.String("previous-public-key", "", "raw previous Ed25519 public key")
 	windowsEnterprise := flags.Bool("windows-enterprise", false, "build the signed Windows installer manifest")
 	if err := flags.Parse(arguments); err != nil {
@@ -144,17 +159,10 @@ func runBuild(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	previousValues := []string{*previousManifest, *previousSignature, *previousEXE, *previousPublicKey}
-	provided := 0
-	for _, value := range previousValues {
-		if value != "" {
-			provided++
-		}
-	}
 	var previous *previousRelease
-	if provided != 0 {
-		if provided != len(previousValues) {
-			return errors.New("all previous release inputs must be provided together")
+	if *previousManifest != "" || *previousSignature != "" || *previousEXE != "" || *previousPublicKey != "" {
+		if *previousManifest == "" || *previousSignature == "" || *previousPublicKey == "" {
+			return errors.New("previous-manifest, previous-signature, and previous-public-key must be provided together")
 		}
 		publicKey, readErr := readPublicKey(*previousPublicKey)
 		if readErr != nil {
@@ -203,6 +211,20 @@ func buildReleaseWithOptions(directory, version, channel, notes string, publishe
 	if len(privateKey) != ed25519.PrivateKeySize {
 		return errors.New("Ed25519 private key has invalid length")
 	}
+	var prior manifest
+	if previous != nil {
+		var err error
+		prior, err = verifyPreviousManifest(*previous)
+		if err != nil {
+			return err
+		}
+		if prior.Channel != channel {
+			return errors.New("previous release channel does not match")
+		}
+		if err := requireNewerRelease("v"+version, "v"+prior.Version); err != nil {
+			return err
+		}
+	}
 	for _, name := range []string{manifestName, signatureName, checksumsName} {
 		if err := os.Remove(filepath.Join(directory, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -243,17 +265,11 @@ func buildReleaseWithOptions(directory, version, channel, notes string, publishe
 
 	previousExecutable := ""
 	if previous != nil && targets["windows-amd64"].InstallMode == "self" {
-		verified, err := verifyPreviousWindowsRelease(*previous)
+		previousDigest, err := verifyPreviousWindowsExecutable(previous.ExecutablePath, prior)
 		if err != nil {
 			return err
 		}
-		if verified.Channel != channel {
-			return errors.New("previous release channel does not match")
-		}
-		if semver.Compare("v"+verified.Version, "v"+version) >= 0 {
-			return errors.New("previous release must be older than the target")
-		}
-		patchName := fmt.Sprintf("soha-app-v%s-to-v%s-windows-amd64.bsdiff", verified.Version, version)
+		patchName := fmt.Sprintf("soha-app-v%s-to-v%s-windows-amd64.bsdiff", prior.Version, version)
 		created, err := createWindowsDelta(
 			previous.ExecutablePath,
 			filepath.Join(directory, fmt.Sprintf("soha-app-v%s-windows-amd64.exe", version)),
@@ -269,8 +285,8 @@ func buildReleaseWithOptions(directory, version, channel, notes string, publishe
 			}
 			windows := targets["windows-amd64"]
 			windows.Deltas = []deltaArtifact{{
-				FromVersion: verified.Version,
-				FromSHA256:  verified.SHA256,
+				FromVersion: prior.Version,
+				FromSHA256:  previousDigest,
 				Name:        patch.Name,
 				Size:        patch.Size,
 				SHA256:      patch.SHA256,
@@ -474,40 +490,44 @@ func validateVersionChannel(version, channel string) error {
 	return nil
 }
 
-func verifyPreviousWindowsRelease(previous previousRelease) (previousWindows, error) {
+func verifyPreviousManifest(previous previousRelease) (manifest, error) {
 	payload, err := readLimited(previous.ManifestPath, maxManifestSize)
 	if err != nil {
-		return previousWindows{}, err
+		return manifest{}, err
 	}
 	if err := verifyManifestSignature(payload, previous.SignaturePath, previous.PublicKey); err != nil {
-		return previousWindows{}, fmt.Errorf("verify previous manifest: %w", err)
+		return manifest{}, fmt.Errorf("verify previous manifest: %w", err)
 	}
 	release, err := decodeManifest(payload)
 	if err != nil {
-		return previousWindows{}, err
+		return manifest{}, err
 	}
 	if release.SchemaVersion != 1 || release.PublishedAt.IsZero() {
-		return previousWindows{}, errors.New("previous manifest metadata is invalid")
+		return manifest{}, errors.New("previous manifest metadata is invalid")
 	}
 	if err := validateVersionChannel(release.Version, release.Channel); err != nil {
-		return previousWindows{}, err
+		return manifest{}, err
 	}
+	return release, nil
+}
+
+func verifyPreviousWindowsExecutable(executablePath string, release manifest) (string, error) {
 	windows, ok := release.Targets["windows-amd64"]
 	if !ok || windows.InstallMode != "self" {
-		return previousWindows{}, errors.New("previous manifest has no self-updating Windows target")
+		return "", errors.New("previous manifest has no self-updating Windows target")
 	}
 	expected := fmt.Sprintf("soha-app-v%s-windows-amd64.exe", release.Version)
 	if windows.Full.Name != expected {
-		return previousWindows{}, errors.New("previous Windows asset name is invalid")
+		return "", errors.New("previous Windows asset name is invalid")
 	}
-	actual, err := artifactForFile(previous.ExecutablePath)
+	actual, err := artifactForFile(executablePath)
 	if err != nil {
-		return previousWindows{}, err
+		return "", err
 	}
-	if filepath.Base(previous.ExecutablePath) != expected || actual.Size != windows.Full.Size || actual.SHA256 != windows.Full.SHA256 {
-		return previousWindows{}, errors.New("previous Windows executable does not match its signed manifest")
+	if actual.Name != expected || actual.Size != windows.Full.Size || actual.SHA256 != windows.Full.SHA256 {
+		return "", errors.New("previous Windows executable does not match its signed manifest")
 	}
-	return previousWindows{Version: release.Version, Channel: release.Channel, SHA256: actual.SHA256}, nil
+	return actual.SHA256, nil
 }
 
 func createWindowsDelta(oldPath, newPath, outputPath string) (bool, error) {

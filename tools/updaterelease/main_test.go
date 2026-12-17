@@ -19,6 +19,32 @@ func TestRepositoryVersionMetadata(t *testing.T) {
 	}
 }
 
+func TestCheckVersionRequiresNewerStableVersion(t *testing.T) {
+	for _, test := range []struct {
+		tag     string
+		wantErr string
+	}{
+		{tag: "v0.1.99"},
+		{tag: "v0.2.0", wantErr: "must be newer"},
+		{tag: "v0.10.0", wantErr: "must be newer"},
+		{tag: "", wantErr: "previous tag must be stable SemVer"},
+		{tag: "0.1.99", wantErr: "previous tag must be stable SemVer"},
+		{tag: "v0.1", wantErr: "previous tag must be stable SemVer"},
+		{tag: "v0.1.99-test.1", wantErr: "previous tag must be stable SemVer"},
+	} {
+		t.Run(test.tag, func(t *testing.T) {
+			err := runCheckVersion([]string{"--root", filepath.Join("..", ".."), "--version", "0.2.0", "--previous-tag", test.tag})
+			if test.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("got %v, want error containing %q", err, test.wantErr)
+			}
+		})
+	}
+}
+
 func TestRepositoryVersionMetadataAcceptsCRLF(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{
@@ -166,6 +192,65 @@ func TestBuildReleaseKeepsMachineInstalledWindowsExternal(t *testing.T) {
 	}
 	if built.Targets["windows-amd64"].InstallMode != "external" || len(built.Targets["windows-amd64"].Deltas) != 0 {
 		t.Fatalf("machine-installed Windows target must use the installer: %#v", built.Targets["windows-amd64"])
+	}
+}
+
+func TestStableExternalReleaseRejectsInvalidPreviousRelease(t *testing.T) {
+	for _, test := range []struct {
+		name, version, channel, wantErr string
+		tamper                          bool
+	}{
+		{name: "equal", version: "0.2.0", channel: "stable", wantErr: "must be newer"},
+		{name: "newer", version: "0.10.0", channel: "stable", wantErr: "must be newer"},
+		{name: "different channel", version: "0.1.99-test.1", channel: "test", wantErr: "channel does not match"},
+		{name: "bad signature", version: "0.1.99", channel: "stable", wantErr: "manifest signature is invalid", tamper: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, privateKey, err := ed25519.GenerateKey(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			publishedAt := time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC)
+			previousDirectory := t.TempDir()
+			previous := writeTestPreviousManifest(t, previousDirectory, test.version, test.channel, publishedAt, privateKey)
+			if test.tamper {
+				writeTestArtifact(t, previousDirectory, signatureName, []byte("invalid"))
+			}
+			directory := t.TempDir()
+			writeLegacyReleaseAssets(t, directory, "0.2.0")
+			existing := []byte("existing release manifest")
+			writeTestArtifact(t, directory, manifestName, existing)
+
+			err = buildRelease(directory, "0.2.0", "stable", "Target", publishedAt, privateKey, previous)
+			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("got %v, want error containing %q", err, test.wantErr)
+			}
+			if actual := readFile(t, filepath.Join(directory, manifestName)); !bytes.Equal(actual, existing) {
+				t.Fatal("rejected release changed the existing manifest")
+			}
+		})
+	}
+}
+
+func writeTestPreviousManifest(t *testing.T, directory, version, channel string, publishedAt time.Time, privateKey ed25519.PrivateKey) *previousRelease {
+	t.Helper()
+	payload, err := marshalManifest(manifest{
+		SchemaVersion: 1,
+		Channel:       channel,
+		Version:       version,
+		PublishedAt:   publishedAt,
+		Targets:       map[string]target{"windows-amd64": {InstallMode: "external"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := base64.StdEncoding.EncodeToString(ed25519.Sign(privateKey, payload))
+	writeTestArtifact(t, directory, manifestName, payload)
+	writeTestArtifact(t, directory, signatureName, []byte(signature))
+	return &previousRelease{
+		ManifestPath:  filepath.Join(directory, manifestName),
+		SignaturePath: filepath.Join(directory, signatureName),
+		PublicKey:     privateKey.Public().(ed25519.PublicKey),
 	}
 }
 
