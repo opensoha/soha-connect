@@ -88,13 +88,21 @@ func TestPack03SplitDNSWildcardRouteLifecycleAndResolverIsolation(t *testing.T) 
 	answer := dnsmessage.Message{Answers: []dnsmessage.Resource{
 		{Header: dnsmessage.ResourceHeader{TTL: 2}, Body: &dnsmessage.AResource{A: [4]byte{10, 22, 4, 8}}},
 		{Header: dnsmessage.ResourceHeader{TTL: 3}, Body: &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("fd00::5").As16()}},
-		{Header: dnsmessage.ResourceHeader{TTL: 5}, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 5}}},
-		{Header: dnsmessage.ResourceHeader{TTL: 5}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}},
 	}}
 	if err := d.rewrite(t.Context(), rule, &answer); err != nil || writes != 1 || len(applied) != 2 ||
 		applied[0].Prefix != netip.MustParsePrefix("10.22.4.8/32") || applied[0].SessionID != "session-a" ||
 		applied[1].Prefix != netip.MustParsePrefix("fd00::5/128") {
 		t.Fatalf("unexpected dynamic routes: %v (%v)", applied, err)
+	}
+	for _, address := range [][4]byte{{192, 0, 2, 5}, {127, 0, 0, 9}, {198, 18, 0, 9}} {
+		conflicting := dnsmessage.Message{Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{TTL: 5}, Body: &dnsmessage.AResource{A: address}}}}
+		if err := d.rewrite(t.Context(), rule, &conflicting); err == nil || writes != 1 {
+			t.Fatalf("protected VPN DNS answer accepted: %v (%v)", address, err)
+		}
+	}
+	exact := d.match("exact.corp.internal")
+	if err := d.rewrite(t.Context(), exact, &answer); err == nil || writes != 1 {
+		t.Fatal("exact VPN DNS rule answered with a destination outside authorized routes")
 	}
 	clock = clock.Add(2300 * time.Millisecond)
 	if err := d.expire(t.Context(), false); err != nil || len(applied) != 1 || applied[0].Prefix.Bits() != 128 {

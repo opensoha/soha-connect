@@ -16,14 +16,14 @@ import (
 	"path/filepath"
 	"strings"
 	"unsafe"
+
+	"github.com/opensoha/soha-connect/internal/appidentity"
 )
 
-const darwinManagedBundle = "/Applications/Soha.app"
-
 func NewDarwinOnboardingService(directory, version, allocator string, uid uint32) (*OnboardingService, error) {
-	helper := filepath.Join(darwinManagedBundle, "Contents", "Library", "Helpers", "soha-app-service")
-	running, err := os.Executable()
-	if err != nil || running != helper {
+	helper, err := os.Executable()
+	bundle := appidentity.InstalledMacBundle(helper, appidentity.MacHelper)
+	if err != nil || bundle == "" {
 		return nil, errors.New("managed service requires the installed macOS bundle")
 	}
 	resolved, err := filepath.EvalSymlinks(helper)
@@ -43,15 +43,15 @@ func NewDarwinOnboardingService(directory, version, allocator string, uid uint32
 	}
 	identity := "team:" + team + "/com.opensoha.app"
 	requirement, err := parseDarwinCodeRequirement(identity)
-	if err != nil || verifyDarwinUICode(0, darwinManagedBundle, requirement) != nil {
+	if err != nil || verifyDarwinUICode(0, bundle, requirement) != nil {
 		return nil, errors.New("managed service requires a matching Developer ID signed App")
 	}
-	executable := filepath.Join(darwinManagedBundle, "Contents", "MacOS", "soha-app")
+	executable := bundle + appidentity.MacUI
 	return newUnixOnboardingService(directory, executable, identity, version, allocator, uid,
 		func(connection net.Conn, uid uint32, executable string) (onboardingPeer, error) {
 			token, err := darwinNativePeer(connection)
 			if err != nil || token[0] != uid || token[1] != uid || token[3] != uid || token[5] == 0 || token[6] == 0 || token[7] == 0 ||
-				darwinNativeConsole(uid, token[6]) != nil || !verifyDarwinOnboardingCode(token, requirement) {
+				darwinNativeConsole(uid, token[6]) != nil || !verifyDarwinOnboardingCode(token, requirement, bundle) {
 				return onboardingPeer{}, errors.New("endpoint onboarding requires the signed App in the selected console session")
 			}
 			after, err := darwinNativePeer(connection)
@@ -62,8 +62,8 @@ func NewDarwinOnboardingService(directory, version, allocator string, uid uint32
 		})
 }
 
-func verifyDarwinOnboardingCode(token [8]uint32, requirement string) bool {
-	signingRequirement, bundle := C.CString(requirement), C.CString(darwinManagedBundle)
+func verifyDarwinOnboardingCode(token [8]uint32, requirement, bundlePath string) bool {
+	signingRequirement, bundle := C.CString(requirement), C.CString(bundlePath)
 	defer C.free(unsafe.Pointer(signingRequirement))
 	defer C.free(unsafe.Pointer(bundle))
 	return C.ni_code((*C.uint)(unsafe.Pointer(&token[0])), signingRequirement, bundle) == 0

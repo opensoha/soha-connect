@@ -6,10 +6,10 @@
 		"0000": {
 			"ProductVersion": "0.2.0",
 			"CompanyName": "OpenSoha",
-			"FileDescription": "Soha cross-platform client",
+			"FileDescription": "Soha Connect",
 			"LegalCopyright": "Copyright 2026 OpenSoha",
-			"ProductName": "Soha",
-			"Comments": "Soha desktop client"
+			"ProductName": "Soha Connect",
+			"Comments": "Soha Connect desktop client"
 		}
 	}
 }

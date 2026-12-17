@@ -218,7 +218,7 @@ func TestNativeInterceptionExternalChangeIsPreserved(t *testing.T) {
 func TestNativeInterceptionPoolConflictAndGeneration(t *testing.T) {
 	e, p, peer := nativeTestExecutor(t)
 	p.snap.Interfaces[0].Addresses = append(p.snap.Interfaces[0].Addresses, netip.MustParsePrefix("198.18.0.1/15"))
-	if _, err := chooseNativePool(p.snap, TunnelReadback{}); err == nil {
+	if _, err := chooseNativePool(p.snap, TunnelReadback{}, nil); err == nil {
 		t.Fatal("overlapping fake-IP pool accepted")
 	}
 	if _, err := e.SetInterception(context.Background(), peer, InterceptionIntent{RequestID: "wrong-generation", ExpectedGeneration: 7, SystemProxy: true}); err == nil {
@@ -416,5 +416,38 @@ func TestNativeInterceptionUnavailableCapabilityPreservesOrdinaryUIPresence(t *t
 	}
 	if err := presence.Observe(nil, time.Now()); err != nil || calls != 1 {
 		t.Fatal("ordinary presence regressed", err, calls)
+	}
+}
+
+func TestNativeInterceptionMonitorUsesCurrentPresenceAfterDelayedTick(t *testing.T) {
+	e, platform, peer := nativeTestExecutor(t)
+	status, err := e.SetInterception(t.Context(), peer, InterceptionIntent{RequestID: "monitor-heartbeat", SystemProxy: true})
+	if err != nil || status.State != interceptionActive {
+		t.Fatal("fixture failed to enable interception", status, err)
+	}
+
+	observed := time.Now()
+	e.native.presence = &UIProcessPresence{lastObserved: observed}
+	e.monitorNativeInterception(t.Context(), observed.Add(-time.Second))
+	if e.native.status.State != interceptionActive || platform.restores != 0 {
+		t.Fatal("heartbeat received after monitor tick interrupted an active takeover", e.native.status)
+	}
+}
+
+func TestNativeInterceptionFakeIPAvoidsProtectedCIDRs(t *testing.T) {
+	protection := &MihomoProtection{CIDRs: []string{"198.18.0.0/20"}}
+	got, err := chooseNativePool(nativeSnapshot{}, TunnelReadback{}, protection)
+	if err != nil || got != netip.MustParsePrefix("198.19.0.0/16") {
+		t.Fatalf("fake IP pool overlaps protected routes: %v %v", got, err)
+	}
+}
+
+func TestNativeInterceptionDisableClearsRecoverableInactiveFailure(t *testing.T) {
+	e, _, peer := nativeTestExecutor(t)
+	e.native.status.State = interceptionFailed
+	e.native.status.ReasonCode = "native_apply_failed"
+	status, err := e.SetInterception(t.Context(), peer, InterceptionIntent{RequestID: "reset-preflight"})
+	if err != nil || status.State != interceptionInactive || status.ReasonCode != "" || status.CleanupPending {
+		t.Fatal("off request left the controls in recovery", status, err)
 	}
 }

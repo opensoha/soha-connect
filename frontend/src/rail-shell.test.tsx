@@ -5,10 +5,8 @@ import { App as AntdApp } from 'antd'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api'
 import { DesktopApp } from '@/app'
-import { assistantApi } from '@/assistant-api'
 import * as host from '@/native/host'
 import { mfaApi } from '@/portal/mfa-api'
-import { onboardingApi } from '@/portal/onboarding-api'
 import { useAppStore } from '@/store'
 import type { Bootstrap, HostState, Session } from '@/types'
 
@@ -20,8 +18,6 @@ vi.mock('@/api', async () => {
     restoreSession: vi.fn(),
     getAnnouncementInbox: vi.fn(),
     getPortalBootstrap: vi.fn(),
-    getPortalColleagueApps: vi.fn(),
-    listPortalInboxItems: vi.fn(),
     registerEndpointDevice: vi.fn(),
     getNetworkAdmissionChoices: vi.fn(),
     getProfile: vi.fn(),
@@ -47,7 +43,6 @@ vi.mock('@/native/host', async () => {
     getNetworkStatus: vi.fn().mockResolvedValue({ available: true, platform: 'darwin', managed: true, enrolled: true, connected: false, profiles: [] }),
     getNetworkLinkStatus: vi.fn().mockResolvedValue({ available: true, wifi: { connected: false }, wired: { connected: false } }),
     getMihomoAppStatus: vi.fn().mockResolvedValue({ available: false, running: false }),
-    getEndpointChannelsStatus: vi.fn().mockResolvedValue({ available: true, channels: [] }),
   }
 })
 
@@ -57,7 +52,7 @@ function makeHost(platform: 'darwin' | 'windows' | 'linux'): HostState {
     configurationSource: 'saved',
     managedByEnvironment: false,
     app: {
-      name: 'Soha App',
+      name: 'Soha Connect',
       version: '0.2.0',
       platform,
       arch: 'arm64',
@@ -169,37 +164,6 @@ beforeEach(() => {
       activeSession: 1,
     },
   })
-  vi.mocked(api.getPortalColleagueApps).mockResolvedValue({
-    items: [
-      {
-        id: 'hosted-1',
-        name: '灰度排班工具',
-        description: '团队值班发布排期表',
-        kind: 'static',
-        dnsLabel: 'gray-1',
-        host: 'gray-1.apps.soha.local',
-        url: 'https://gray-1.apps.soha.local/',
-        author: { userId: 'u-2', displayName: 'Alice Lin', teamNames: ['平台研发'] },
-        updatedAt: '2026-12-10T08:00:00Z',
-      },
-    ],
-    authors: [{ userId: 'u-2', displayName: 'Alice Lin', teamNames: ['平台研发'], visibleAppCount: 1 }],
-    myAppsCount: 0,
-    total: 1,
-  })
-  vi.mocked(api.listPortalInboxItems).mockResolvedValue({
-    items: [],
-    counts: {
-      totalActionable: 0,
-      submittedPending: 0,
-      delivery: 0,
-      appHosting: 0,
-      networkAccess: 0,
-      heya: 0,
-      aiGateway: 0,
-    },
-    degradedSources: [],
-  })
   vi.mocked(api.registerEndpointDevice).mockResolvedValue(undefined as never)
   vi.mocked(api.getNetworkAdmissionChoices).mockResolvedValue({ items: [] } as never)
   vi.mocked(api.getProfile).mockResolvedValue({
@@ -216,23 +180,7 @@ beforeEach(() => {
     projects: [],
     identities: [],
   } as never)
-  vi.spyOn(onboardingApi, 'getChecklist').mockRejectedValue(new api.ApiError(404, 'not_found', 'Not found'))
   vi.spyOn(mfaApi, 'listCredentials').mockResolvedValue([])
-  vi.spyOn(assistantApi, 'access').mockResolvedValue({
-    userId: 'u-1',
-    status: 'not_requested',
-    version: 1,
-  })
-  vi.spyOn(assistantApi, 'chatMain').mockResolvedValue({
-    id: 'sess-main',
-    title: 'Main',
-  } as never)
-  vi.spyOn(assistantApi, 'chatSessions').mockResolvedValue([] as never)
-  vi.spyOn(assistantApi, 'catalog').mockResolvedValue({
-    models: [],
-    providers: [],
-  } as never)
-  vi.spyOn(assistantApi, 'runtimeProfiles').mockResolvedValue([] as never)
 })
 
 afterEach(() => {
@@ -244,7 +192,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls & Heya Gating', () => {
+describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
   it('renders 38px pure window chrome, left-rail search trigger, grouped navigation, and Home Option A workbench', async () => {
     renderDesktop(['/home'])
     await vi.waitFor(() => expect(container.querySelector('.rail-sidebar')).toBeTruthy())
@@ -255,8 +203,6 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls & Heya Gati
     // Exact grouped order without standalone Portal item and zero "A与B" labels
     expect(navLabels).toEqual([
       '首页',
-      '对话',
-      '收件箱',
       '办公区',
       '网络',
       'VPN',
@@ -268,11 +214,10 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls & Heya Gati
     expect(navLabels).not.toContain('门户')
     expect(navLabels.every((label) => !label?.includes('与'))).toBe(true)
 
-    // Left rail houses Search Cmd+K trigger & group dividers, NO redundant Soha logo
     const railSearch = container.querySelector<HTMLButtonElement>('.rail-search-btn')
     expect(railSearch).toBeTruthy()
     expect(container.querySelectorAll('.rail-divider').length).toBeGreaterThanOrEqual(2)
-    expect(container.querySelector('.rail-brand')).toBeNull()
+    expect(container.querySelector('.rail-brand img')?.getAttribute('src')).toBe('/logo.svg')
 
     // Footer contains ONLY connection pill and profile avatar
     const footer = container.querySelector('.rail-footer')
@@ -281,7 +226,6 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls & Heya Gati
     expect(footer?.querySelector('a[href="/settings"]')).toBeNull()
     expect(footer?.querySelector('button[aria-label="退出登录"]')).toBeNull()
 
-    // Top 38px chrome bar spans full width ABOVE .shell-body and contains ZERO title/extra/search
     const chromeBar = container.querySelector('.window-chrome-bar')
     const shellBody = container.querySelector('.shell-body')
     expect(chromeBar).toBeTruthy()
@@ -297,31 +241,37 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls & Heya Gati
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
 
-    // Option A Home workbench merges Portal applications + pinned favorites + colleague works
     await vi.waitFor(() => expect(container.textContent).toContain('常用收藏'))
     expect(container.textContent).toContain('Soha Console')
     expect(container.textContent).not.toContain('新建对话')
     expect(container.querySelector('.home-quick-pills')).toBeNull()
+    const announcements = container.querySelector('.home-announcements-bar')
+    expect(announcements?.nextElementSibling?.classList.contains('portal-workbench')).toBe(true)
+    expect(container.textContent).not.toContain('新员工引导')
 
-    // Heya is NOT approved -> hidden in nav, Home quick pills, and colleague cards
     expect(navLabels).not.toContain('Heya')
-    expect(container.textContent).not.toContain('打开 Heya 助手')
-    const colleagueTab = [...container.querySelectorAll<HTMLElement>('.ant-segmented-item')].find(
-      (item) => item.textContent?.includes('同事作品'),
-    )
-    expect(colleagueTab).toBeTruthy()
-    await act(async () => colleagueTab!.click())
-    await vi.waitFor(() => expect(container.textContent).toContain('灰度排班工具'))
-    expect(container.textContent).not.toContain('问 TA 的助手')
+    expect(container.textContent).not.toMatch(/同事作品|我的作品|我的应用|问 TA 的助手/)
 
     // On macOS, no custom right-hand window control buttons are rendered
     expect(container.querySelector('.window-controls')).toBeNull()
   })
 
-  it('redirects /portal?tab=colleague_works into /home Option A workbench', async () => {
-    renderDesktop(['/portal?tab=colleague_works'])
-    await vi.waitFor(() => expect(container.textContent).toContain('灰度排班工具'))
+  it.each(['/assistant', '/chat', '/companion', '/inbox'])('returns to the catalog from removed route %s', async (path) => {
+    vi.mocked(host.getHostState).mockResolvedValue(makeHost('darwin'))
+    vi.mocked(host.checkServer).mockResolvedValue({ status: 'online', serverUrl: 'https://soha.example.com' })
+    vi.mocked(api.restoreSession).mockResolvedValue(testSession)
+    vi.mocked(api.getBootstrap).mockResolvedValue(testBootstrap)
+    renderDesktop([path])
+    await vi.waitFor(() => expect(container.textContent).toContain('Soha Console'))
     expect(container.querySelector('.rail-nav-item.active .rail-nav-label')?.textContent).toBe('首页')
+    expect(container.textContent).not.toMatch(/Heya|对话|伴随窗|收件箱/)
+  })
+
+  it.each(['colleague_works', 'my_apps'])('opens the app catalog for retired portal tab %s', async (tab) => {
+    renderDesktop([`/portal?tab=${tab}`])
+    await vi.waitFor(() => expect(container.textContent).toContain('Soha Console'))
+    expect(container.querySelector('.rail-nav-item.active .rail-nav-label')?.textContent).toBe('首页')
+    expect(container.textContent).not.toMatch(/同事作品|我的作品|我的应用/)
   })
 
   it('shows Win/Linux window controls on StartupPage even before host state loads via getWindowState fallback', async () => {
@@ -356,6 +306,7 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls & Heya Gati
       expect(container.querySelector<HTMLButtonElement>('.profile-logout-btn')).toBeTruthy(),
     )
     expect(container.querySelector('.profile-summary')).toBeTruthy()
+    expect(container.querySelector('#security')?.textContent).toContain('账号安全')
     const logoutBtn = container.querySelector<HTMLButtonElement>('.profile-logout-btn')
     expect(logoutBtn?.textContent).toContain('退出登录')
 
@@ -378,52 +329,12 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls & Heya Gati
     }
   })
 
-  it('shows Heya in rail, Home quick pills, and colleague works when personal agent access is approved', async () => {
-    vi.spyOn(assistantApi, 'access').mockResolvedValue({
-      userId: 'u-1',
-      status: 'approved',
-      version: 2,
-    })
-
+  it.each(['windows', 'linux'] as const)('dispatches host actions from the %s title bar', async (platform) => {
+    useAppStore.setState({ host: makeHost(platform) })
     renderDesktop(['/home'])
-    await vi.waitFor(() => {
-      const labels = Array.from(container.querySelectorAll('.rail-nav-label')).map((el) =>
-        el.textContent?.trim(),
-      )
-      expect(labels).toContain('Heya')
-      expect(labels).toContain('对话')
-    })
-    expect(container.querySelector('.home-quick-pills')?.textContent).toContain('Heya')
-    expect(container.querySelector('.home-quick-pills')?.textContent).not.toContain('新建对话')
-
-    const colleagueTab = [...container.querySelectorAll<HTMLElement>('.ant-segmented-item')].find(
-      (item) => item.textContent?.includes('同事作品'),
-    )
-    await act(async () => colleagueTab!.click())
-    await vi.waitFor(() => expect(container.textContent).toContain('问 TA 的助手'))
-
-    const askBtn = [...container.querySelectorAll('button')].find((btn) =>
-      btn.textContent?.includes('问 TA 的助手'),
-    )
-    expect(askBtn).toBeTruthy()
-    await act(async () => askBtn!.click())
     await vi.waitFor(() =>
-      expect(container.querySelector('.page > h1.visually-hidden')?.textContent).toBe('Heya'),
+      expect(container.querySelector(`.window-chrome-bar .window-controls-${platform}`)).toBeTruthy(),
     )
-  })
-
-  it('redirects /assistant to /chat when Heya is not approved', async () => {
-    renderDesktop(['/assistant'])
-    await vi.waitFor(() =>
-      expect(container.querySelector('.page > h1.visually-hidden')?.textContent).toBe('对话'),
-    )
-  })
-
-  it('renders native-aligned custom window controls inside slim chrome bar on Windows/Linux and dispatches host actions', async () => {
-    useAppStore.setState({ host: makeHost('windows') })
-    renderDesktop(['/home'])
-    await vi.waitFor(() => expect(container.querySelector('.window-controls-windows')).toBeTruthy())
-    expect(container.querySelector('.window-chrome-bar .window-controls-windows')).toBeTruthy()
 
     const minBtn = container.querySelector<HTMLButtonElement>('button[aria-label="最小化"]')
     const maxBtn = container.querySelector<HTMLButtonElement>('button[aria-label="最大化"]')
@@ -441,14 +352,43 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls & Heya Gati
     expect(host.closeMainWindow).toHaveBeenCalledOnce()
   })
 
+  it('opens and scrolls to account security at its Profile link', async () => {
+    renderDesktop(['/profile#security'])
+    await vi.waitFor(() => expect(container.querySelector('.profile-summary')).toBeTruthy())
+    expect(container.querySelector('#security')?.textContent).toContain('账号安全')
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+  })
+
   it('navigates cleanly to dedicated SecurityPage without redundant top header/description', async () => {
+    useAppStore.setState({ host: makeHost('windows') })
     renderDesktop(['/security'])
     await vi.waitFor(() =>
       expect(container.querySelector('.page > h1.visually-hidden')?.textContent).toBe('安全中心'),
     )
     expect(container.querySelector('.page-bar')).toBeNull()
-    expect(container.textContent).toContain('终端合规与设备信息')
-    expect(container.textContent).toContain('终端通道管控')
-    expect(container.textContent).toContain('账号安全')
+    expect(container.querySelector('section[aria-label="设备信息"]')?.textContent).toContain('workstation-01')
+    expect(container.textContent).not.toContain('终端通道管控')
+    expect(container.textContent).not.toContain('账号安全')
+    expect(container.querySelector('#security')).toBeNull()
+  })
+
+  it('previews scan scopes and checkup items without reporting successful checks', async () => {
+    renderDesktop(['/security'])
+    const scan = container.querySelector('section[aria-label="病毒扫描"]')
+    const checkup = container.querySelector('section[aria-label="安全体检"]')
+    expect(scan?.textContent).toContain('检测引擎待接入')
+    expect(checkup?.querySelectorAll('li')).toHaveLength(4)
+
+    const [quickScan, fullScan] = Array.from(scan?.querySelectorAll('button') ?? [])
+    await act(async () => quickScan.click())
+    expect(scan?.querySelector('[role="status"]')?.textContent).toContain('下载目录')
+    await act(async () => fullScan.click())
+    expect(scan?.querySelector('[role="status"]')?.textContent).toContain('当前未执行扫描')
+    expect(fullScan.getAttribute('aria-pressed')).toBe('true')
+
+    const previewCheckup = checkup?.querySelector('button')
+    await act(async () => previewCheckup?.click())
+    expect(checkup?.querySelector('[role="status"]')?.textContent).toContain('未读取系统设置')
+    expect(checkup?.querySelectorAll('.security-checkup-state')).toHaveLength(4)
   })
 })

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App as AntdApp } from 'antd'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ManagedVPNPanel } from './vpn-panel'
+import { useVPNNetworkEnvironment } from './vpn-network-environment'
 import { useAppStore } from './store'
 import * as api from '@/api'
 import * as host from '@/native/host'
@@ -18,6 +19,7 @@ vi.mock('@/api', async () => {
     getVPNConnectionOptions: vi.fn(),
     getVPNCurrentConnection: vi.fn(),
     createVPNIntent: vi.fn(),
+    getNetworkAdmissionChoices: vi.fn(),
   }
 })
 
@@ -26,6 +28,8 @@ vi.mock('@/native/host', async () => {
   return {
     ...actual,
     getNetworkStatus: vi.fn(),
+    getNetworkLinkStatus: vi.fn(),
+    getAdmissionStatus: vi.fn(),
     connectNetwork: vi.fn(),
     disconnectNetwork: vi.fn(),
   }
@@ -119,7 +123,12 @@ const sampleProfile: VPNProfileOption = {
 let container: HTMLDivElement
 let root: Root | null = null
 
-function renderPanel() {
+function EnvironmentProbe() {
+  const environment = useVPNNetworkEnvironment('test', baseStatus.deviceId, true)
+  return <output>{environment}</output>
+}
+
+function renderPanel(probeEnvironment = false) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -132,6 +141,7 @@ function renderPanel() {
       <QueryClientProvider client={queryClient}>
         <AntdApp>
           <section className="vpn-panel">
+            {probeEnvironment && <EnvironmentProbe />}
             <ManagedVPNPanel />
           </section>
         </AntdApp>
@@ -146,6 +156,19 @@ function findButton(label: string): HTMLButtonElement | undefined {
   )
 }
 
+function entranceOption(name: string) {
+  return [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.includes(name))
+}
+
+async function openAccessPoints() {
+  const input = container.querySelector<HTMLInputElement>('[aria-label="接入点"]')
+  expect(input?.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => {
+    input!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  })
+  await vi.waitFor(() => expect(input?.getAttribute('aria-expanded')).toBe('true'))
+}
+
 beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -157,6 +180,9 @@ beforeEach(() => {
   })
   vi.clearAllMocks()
   vi.mocked(host.getNetworkStatus).mockResolvedValue(baseStatus)
+  vi.mocked(host.getNetworkLinkStatus).mockResolvedValue({ known: false, connected: false, dnsServers: [] })
+  vi.mocked(host.getAdmissionStatus).mockResolvedValue({ supported: false, profiles: [], adapters: [] })
+  vi.mocked(api.getNetworkAdmissionChoices).mockResolvedValue({ items: [], bootstrapNetworks: [] })
   vi.mocked(api.getVPNCurrentConnection).mockResolvedValue(null)
   vi.mocked(api.createVPNIntent).mockResolvedValue({
     intentId: 'intent-vpn-1',
@@ -183,8 +209,75 @@ afterEach(() => {
   container.remove()
 })
 
-describe('ManagedVPNPanel inline multi-access-point workbench', () => {
-  it('renders AUTO and multi-gateway latencies inline and connects using selected manual gateway', async () => {
+describe('ManagedVPNPanel connection status and access point selection', () => {
+  it('shows the server-selected fallback gateway and its latency on AUTO', async () => {
+    vi.mocked(api.getVPNConnectionOptions).mockResolvedValue([sampleProfile])
+    vi.mocked(host.getNetworkStatus).mockResolvedValue({
+      ...baseStatus,
+      state: 'connected',
+      sessionId: 'connected-after-failover',
+      profileId: 'corp-vpn',
+      selection: 'auto',
+      selectionReason: 'auto_gateway_retry',
+      gatewayId: 'gw-bj',
+      recoveryPreviousGatewayId: 'gw-sh',
+      probeMeasuredAt: new Date().toISOString(),
+      probeResults: [
+        { gatewayId: 'gw-sh', sentCount: 3, rttSamplesMs: [17, 18, 19] },
+        { gatewayId: 'gw-bj', sentCount: 3, rttSamplesMs: [66, 68, 70] },
+      ],
+    })
+    renderPanel()
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('首选节点不可用')
+      expect(container.textContent).toContain('中断前网关上海网关')
+      expect(container.querySelector('.vpn-entrance-select .vpn-entrance-latency')?.textContent).toBe('68 ms')
+      expect(container.querySelector('.vpn-connection-server')?.textContent).toContain('北京网关')
+    })
+  })
+
+  it.each([
+    { age: 0, interfaceName: 'en0', label: 'enterprise' },
+    { age: 121_000, interfaceName: 'en0', label: 'unknown' },
+    { age: 0, interfaceName: 'en4', label: 'unknown' },
+  ])('binds enterprise evidence to the active interface ($interfaceName, $age ms)', async ({ age, interfaceName, label }) => {
+    vi.mocked(host.getNetworkLinkStatus).mockResolvedValue({ known: true, connected: true, medium: 'wired', interfaceName, dnsServers: [] })
+    vi.mocked(host.getAdmissionStatus).mockResolvedValue({
+      supported: true,
+      validUntil: new Date(Date.now() + 60_000).toISOString(),
+      profiles: [{ id: 'eligible-wired', siteId: 'site-1', state: 'installed', accessMedium: 'wired', adapterId: 'authorised-adapter', eapMethod: 'tls' }],
+      adapters: [{ id: 'authorised-adapter', name: 'en0', medium: 'wired', macAddress: '02:00:00:00:00:01', enabled: true, linkUp: true }],
+    })
+    vi.mocked(api.getNetworkAdmissionChoices).mockResolvedValue({
+      items: [{
+        accessNetworkId: 'eligible-wired', siteId: 'site-1', siteName: 'Office', accessMedium: 'wired',
+        accessProfile: 'full', authentication: 'radius_802_1x', policyVersion: 1,
+        nasSession: { state: 'observed', lastReceivedAt: new Date(Date.now() - age).toISOString() },
+      }],
+      bootstrapNetworks: [],
+    })
+    vi.mocked(api.getVPNConnectionOptions).mockResolvedValue([sampleProfile])
+    renderPanel(true)
+    await vi.waitFor(() => expect(host.getAdmissionStatus).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(container.querySelector('output')?.textContent).toBe(label))
+  })
+
+  it('shows an unrecognized open Wi-Fi as external without changing the authorized selection', async () => {
+    vi.mocked(api.getVPNConnectionOptions).mockResolvedValue([sampleProfile])
+    vi.mocked(host.getNetworkLinkStatus).mockResolvedValue({
+      known: true, connected: true, medium: 'wifi', openWifiSsid: 'Guest hotspot', ipAddress: '192.168.0.4', dnsServers: [],
+    })
+    renderPanel(true)
+    await vi.waitFor(() => expect(container.querySelector('output')?.textContent).toBe('external'))
+    const connectButton = container.querySelector<HTMLButtonElement>('button[aria-label="连接内网"]')
+    await vi.waitFor(() => expect(connectButton?.disabled).toBe(false))
+    await act(async () => connectButton?.click())
+    await vi.waitFor(() => expect(api.createVPNIntent).toHaveBeenCalledExactlyOnceWith({
+      deviceId: 'device-vpn-1', profileId: 'corp-vpn', selection: 'auto',
+    }))
+  })
+
+  it('keeps access point selection collapsed initially and connects using the chosen manual gateway', async () => {
     vi.mocked(host.getNetworkStatus).mockResolvedValue({
       ...baseStatus,
       probeMeasuredAt: new Date().toISOString(),
@@ -197,26 +290,21 @@ describe('ManagedVPNPanel inline multi-access-point workbench', () => {
 
     renderPanel()
     await vi.waitFor(() => {
-      expect(container.querySelector('.vpn-access-points-card')).toBeTruthy()
-      expect(container.textContent).toContain('上海网关')
+      expect(container.querySelector('.vpn-entrance-select')?.textContent).toContain('AUTO')
     })
-
-    expect(document.querySelector('.ant-modal')).toBeNull()
-    expect(container.textContent).toContain('3 个接入点')
-    expect(container.textContent).toContain('18 ms')
-    expect(container.textContent).toContain('68 ms')
-    expect(container.textContent).toContain('华东 · 电信')
-    expect(container.textContent).toContain('不可用')
-
-    const offlineRadio = container.querySelector<HTMLInputElement>('input[value="gw-offline"]')
-    expect(offlineRadio?.disabled).toBe(true)
-
-    const bjRadio = container.querySelector<HTMLInputElement>('input[value="gw-bj"]')
-    expect(bjRadio).toBeTruthy()
-    await act(async () => {
-      bjRadio!.click()
-    })
-    await vi.waitFor(() => expect(bjRadio!.checked).toBe(true))
+    expect(container.textContent).not.toContain('当前网络环境')
+    expect(container.querySelector('.vpn-connection-facts')).toBeNull()
+    expect(host.getNetworkLinkStatus).not.toHaveBeenCalled()
+    expect(entranceOption('上海网关')).toBeUndefined()
+    await openAccessPoints()
+    const shanghai = entranceOption('上海网关')
+    expect(shanghai?.textContent).toContain('华东 · 电信')
+    expect(shanghai?.querySelector('[data-bars="3"]')?.textContent).toContain('18 ms')
+    expect(entranceOption('北京网关')?.querySelector('[data-bars="2"]')?.textContent).toContain('68 ms')
+    expect(entranceOption('深圳灾备网关')?.textContent).toContain('不可用')
+    expect(entranceOption('深圳灾备网关')?.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => entranceOption('北京网关')!.click())
+    expect(container.querySelector('.vpn-entrance-select')?.textContent).toContain('北京网关')
 
     const connectBtn = container.querySelector<HTMLButtonElement>('button[aria-label="连接内网"]')
     expect(connectBtn).toBeTruthy()
@@ -234,7 +322,22 @@ describe('ManagedVPNPanel inline multi-access-point workbench', () => {
     )
   })
 
-  it('disables manual candidate cards and shows policy hint when allowManualSelection is false', async () => {
+  it.each([
+    { age: 0, bars: '1', label: '140 ms' },
+    { age: 65_000, bars: '0', label: '已过期' },
+  ])('uses fresh latency only for signal strength ($label)', async ({ age, bars, label }) => {
+    vi.mocked(host.getNetworkStatus).mockResolvedValue({
+      ...baseStatus, probeMeasuredAt: new Date(Date.now() - age).toISOString(),
+      probeResults: [{ gatewayId: 'gw-sh', sentCount: 3, rttSamplesMs: [141, 139, 140] }],
+    })
+    vi.mocked(api.getVPNConnectionOptions).mockResolvedValue([sampleProfile])
+    renderPanel()
+    await vi.waitFor(() => expect(container.querySelector('.vpn-entrance-select')).toBeTruthy())
+    await openAccessPoints()
+    expect(entranceOption('上海网关')?.querySelector(`[data-bars="${bars}"]`)?.textContent).toBe(label)
+  })
+
+  it('disables manual candidates and shows policy hint when allowManualSelection is false', async () => {
     vi.mocked(api.getVPNConnectionOptions).mockResolvedValue([
       { ...sampleProfile, allowManualSelection: false },
     ])
@@ -244,14 +347,14 @@ describe('ManagedVPNPanel inline multi-access-point workbench', () => {
       expect(container.textContent).toContain('当前组织策略仅允许自动选择接入点')
     })
 
-    const autoRadio = container.querySelector<HTMLInputElement>('input[value="auto"]')
-    const shRadio = container.querySelector<HTMLInputElement>('input[value="gw-sh"]')
-    expect(autoRadio?.disabled).toBe(false)
-    expect(autoRadio?.checked).toBe(true)
-    expect(shRadio?.disabled).toBe(true)
+    await openAccessPoints()
+    expect(entranceOption('自动选择')?.getAttribute('aria-selected')).toBe('true')
+    expect(entranceOption('上海网关')?.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => entranceOption('上海网关')!.click())
+    expect(container.querySelector('.vpn-entrance-select')?.textContent).toContain('AUTO')
   })
 
-  it('highlights the active gateway badge and supports inline switching with cancel reset', async () => {
+  it('highlights the active gateway and supports switching with cancel reset', async () => {
     vi.mocked(api.getVPNConnectionOptions).mockResolvedValue([sampleProfile])
     vi.mocked(host.getNetworkStatus).mockResolvedValue({
       ...baseStatus,
@@ -270,28 +373,19 @@ describe('ManagedVPNPanel inline multi-access-point workbench', () => {
 
     renderPanel()
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('当前连接 · 上海网关')
-      expect(container.querySelector('.vpn-entrance-card.is-live')?.textContent).toContain('上海网关')
+      expect(container.querySelector('.vpn-connection-server')?.textContent).toContain('上海网关')
     })
-
-    const bjRadio = container.querySelector<HTMLInputElement>('input[value="gw-bj"]')
-    expect(bjRadio).toBeTruthy()
-    await act(async () => {
-      bjRadio!.click()
-    })
-    await vi.waitFor(() => expect(findButton('取消变更')).toBeTruthy())
-
-    await act(async () => {
-      findButton('取消变更')!.click()
-    })
-    await vi.waitFor(() => {
-      expect(container.querySelector<HTMLInputElement>('input[value="auto"]')?.checked).toBe(true)
-      expect(findButton('取消变更')).toBeUndefined()
-    })
-
-    await act(async () => {
-      bjRadio!.click()
-    })
+    await openAccessPoints()
+    expect(entranceOption('上海网关')?.textContent).toContain('当前连接')
+    await act(async () => entranceOption('北京网关')!.click())
+    expect(container.querySelector('.vpn-connection-server')?.textContent).toContain('上海网关')
+    expect(container.querySelector('.vpn-entrance-select')?.textContent).toContain('北京网关')
+    await act(async () => findButton('取消变更')!.click())
+    expect(container.querySelector('.vpn-entrance-select')?.textContent).toContain('AUTO')
+    expect(findButton('取消变更')).toBeUndefined()
+    expect(host.disconnectNetwork).not.toHaveBeenCalled()
+    await openAccessPoints()
+    await act(async () => entranceOption('北京网关')!.click())
     await vi.waitFor(() => expect(findButton('确认切换')).toBeTruthy())
     await act(async () => {
       findButton('确认切换')!.click()
@@ -308,14 +402,11 @@ describe('ManagedVPNPanel inline multi-access-point workbench', () => {
     })
   })
 
-  it('renders an input-free skeleton card when no VPN profiles are available', async () => {
+  it('shows a single waiting state when no VPN profiles are available', async () => {
     vi.mocked(api.getVPNConnectionOptions).mockResolvedValue([])
-
     renderPanel()
-    await vi.waitFor(() => {
-      expect(container.querySelector('.vpn-access-points-empty')).toBeTruthy()
-      expect(container.textContent).toContain('暂无可用接入点')
-    })
+    await vi.waitFor(() => expect(container.textContent).toContain('等待组织连接配置'))
+    expect(container.querySelector('.vpn-connection-facts, details')).toBeNull()
     expect(container.querySelector('.vpn-panel input')).toBeNull()
     expect(container.querySelector('.vpn-panel .ant-segmented')).toBeNull()
   })

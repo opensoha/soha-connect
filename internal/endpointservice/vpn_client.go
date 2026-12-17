@@ -135,7 +135,9 @@ func (c *ControlClient) probeVPNOnce(ctx context.Context, d VPNProbeDescriptor, 
 	}
 	request.Header.Set("Authorization", "Bearer "+d.Token)
 	started := time.Now()
-	response, err := c.http.Do(request)
+	probeClient := *c.http
+	probeClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, err := probeClient.Do(request)
 	if err != nil {
 		return 0, false
 	}

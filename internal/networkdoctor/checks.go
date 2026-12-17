@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
 type interfaceDetail struct {
@@ -45,7 +45,7 @@ func (doctor *Doctor) checkNIC(ctx context.Context) CheckItem {
 		item.Status = CheckError
 		item.Code = "nic_enumeration_failed"
 		item.Summary = "Unable to enumerate local network interfaces."
-		item.Remediation = "Restart the Soha App. If the adapter list remains unavailable, check the operating system network service and restart the computer."
+		item.Remediation = "Restart Soha Connect. If the adapter list remains unavailable, check the operating system network service and restart the computer."
 		item.Details = map[string]any{"error": errSummary(err)}
 		return item
 	}
@@ -325,7 +325,7 @@ func (doctor *Doctor) checkWintunRuntime(ctx context.Context) CheckItem {
 				item.Status = CheckError
 				item.Code = "wintun_components_missing"
 				item.Summary = "The bundled Wintun or mihomo component could not be verified."
-				item.Remediation = "Repair the Soha installation so wintun.dll and mihomo/mihomo.exe are present, then run the check again."
+				item.Remediation = "Repair the Soha Connect installation so wintun.dll and mihomo/mihomo.exe are present, then run the check again."
 				details["componentError"] = errSummary(componentErr)
 				return item
 			}
@@ -378,7 +378,7 @@ func (doctor *Doctor) checkWintunRuntime(ctx context.Context) CheckItem {
 		item.Status = CheckError
 		item.Code = "wintun_components_missing"
 		item.Summary = "Runtime components are invalid: " + componentIssue + "."
-		item.Remediation = "Repair the Soha installation so the pinned Wintun and mihomo components are restored."
+		item.Remediation = "Repair the Soha Connect installation so the pinned Wintun and mihomo components are restored."
 		return item
 	}
 	if runtimeStatus.State == "connected" && doctor.platform != "windows" && !tunnelUp {

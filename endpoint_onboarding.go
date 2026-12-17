@@ -8,12 +8,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
 const endpointOnboardingBase = "/network-access/endpoint-onboarding"
@@ -39,7 +40,19 @@ type onboardingRemoteRequest struct {
 	Blocked      bool   `json:"blocked"`
 }
 
-type onboardingCoreCall struct{ meshCoreCall }
+type onboardingCoreCall struct {
+	h             *appHost
+	ctx           context.Context
+	scope         nativeUIScope
+	target        *url.URL
+	authorization string
+}
+
+func (call onboardingCoreCall) current() bool {
+	return call.scope.Authenticated && call.target != nil && call.ctx.Err() == nil &&
+		call.h.target.Load() == call.target && call.h.nativeUIScopeSnapshot() == call.scope &&
+		!call.h.credentialsBlocked.Load() && !call.h.hasPendingSwitch()
+}
 
 type onboardingCoreError struct {
 	status int
@@ -69,7 +82,7 @@ func (h *appHost) handleEndpointOnboarding(w http.ResponseWriter, r *http.Reques
 	h.endpointOnboardingMu.Lock()
 	defer h.endpointOnboardingMu.Unlock()
 	scope, target := h.nativeUIScopeSnapshot(), h.target.Load()
-	call := onboardingCoreCall{meshCoreCall{h: h, ctx: ctx, scope: scope, target: target, authorization: r.Header.Get("Authorization")}}
+	call := onboardingCoreCall{h: h, ctx: ctx, scope: scope, target: target, authorization: r.Header.Get("Authorization")}
 	if !call.current() || scope.SessionID == "" || target.Scheme != "https" || scope.ServerURL != target.String() || !bearerMatchesEndpointSession(call.authorization, scope) || h.appInfo.DeviceID == "" {
 		writeData(w, http.StatusOK, endpointOnboardingView{State: "unavailable", Code: "endpoint_onboarding_invalid_session"})
 		return

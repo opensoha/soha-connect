@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -30,11 +30,12 @@ func main() {
 		appLog.Error("demo configuration invalid", "error", err)
 		os.Exit(1)
 	}
-	instance, err := loadAppInstance()
+	instance, err := loadPlatformAppInstance()
 	if err != nil {
 		appLog.Error("application paths unavailable", "component", "startup", "event", "app.paths.unavailable", "error", err, "error_type", logErrorType(err))
 		os.Exit(1)
 	}
+	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
 	configPath, logDirectory := instance.configPath, instance.logDirectory
 	appVersion := resolvedAppVersion()
 	logCloser, err := configureAppLogging(logDirectory, appVersion)
@@ -77,7 +78,7 @@ func main() {
 		locked,
 		source,
 		AppInfo{
-			Name:            "Soha",
+			Name:            appDisplayName,
 			Version:         appVersion,
 			Platform:        runtime.GOOS,
 			Arch:            runtime.GOARCH,
@@ -88,7 +89,7 @@ func main() {
 			LogDirectory:    logDirectory,
 			UpdateSupported: false,
 		},
-		instance.keyring(systemKeyring{}),
+		instance.keyring(platformSessionKeyring()),
 	)
 	if err != nil {
 		appLog.Error("server configuration invalid", "component", "startup", "event", "app.server.configuration_invalid", "error", err, "error_type", logErrorType(err))
@@ -124,13 +125,25 @@ func main() {
 	runtimeAPI.networkDoctorFactory = func() networkDoctorRunner {
 		return newNetworkDoctor(runtimeAPI, host)
 	}
-	host.setRuntimeAPI(wrapTask112Demo(runtimeAPI))
+	if !mobile {
+		host.setRuntimeAPI(wrapTask112Demo(runtimeAPI))
+	}
 
 	var window *application.WebviewWindow
-	app := application.New(application.Options{
+	options := application.Options{
 		Name:        instance.title,
-		Description: "Soha endpoint client",
-		SingleInstance: &application.SingleInstanceOptions{
+		Description: "Soha Connect endpoint client",
+		Assets: application.AssetOptions{
+			Handler: host,
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+		Windows:                     application.WindowsOptions{WebviewUserDataPath: instance.webviewDir},
+		DisableDefaultSignalHandler: runtime.GOOS == "ios",
+	}
+	if !mobile {
+		options.SingleInstance = &application.SingleInstanceOptions{
 			UniqueID: instance.id,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				appLog.Info("second application instance received", "component", "runtime", "event", "app.second_instance.received")
@@ -139,135 +152,80 @@ func main() {
 				}
 				activateMainWindow(window)
 			},
-		},
-		Assets: application.AssetOptions{
-			Handler: host,
-		},
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: false,
-		},
-		Windows: application.WindowsOptions{WebviewUserDataPath: instance.webviewDir},
-	})
-	runtimeAPI.software.openFile = app.Browser.OpenFile
-	if err := configureAppUpdater(app.Context(), runtimeAPI, app.Updater); err != nil {
-		appLog.Warn("application updates are unavailable", "component", "updater", "event", "app.updater.unavailable", "error", err, "error_type", logErrorType(err))
+		}
 	}
-	host.appInfo.UpdateSupported = runtimeAPI.updater != nil
-	if runtimeAPI.updater != nil {
-		host.appInfo.UpdateState = string(runtimeAPI.updater.State())
-	}
+	app := application.New(options)
+	host.setOpenBrowserURL(platformOpenBrowser(app))
+	if !mobile {
+		runtimeAPI.software.openFile = app.Browser.OpenFile
+		if err := configureAppUpdater(app.Context(), runtimeAPI, app.Updater); err != nil {
+			appLog.Warn("application updates are unavailable", "component", "updater", "event", "app.updater.unavailable", "error", err, "error_type", logErrorType(err))
+		}
+		host.appInfo.UpdateSupported = runtimeAPI.updater != nil
+		if runtimeAPI.updater != nil {
+			host.appInfo.UpdateState = string(runtimeAPI.updater.State())
+		}
 
-	host.setOpenLogDirectory(func() error {
-		if err := os.MkdirAll(logDirectory, 0o700); err != nil {
-			return err
-		}
-		return app.Browser.OpenFile(logDirectory)
-	})
-	host.setOpenBrowserURL(app.Browser.OpenURL)
-	host.meshWorkspaceDialog = func() (string, error) {
-		return app.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).PromptForSingleSelection()
-	}
-	if runtime.GOOS == "darwin" {
-		host.meshConfirmManaged = func(ctx context.Context, title, message string) bool {
-			if window == nil || ctx.Err() != nil {
-				return false
+		host.setOpenLogDirectory(func() error {
+			if err := os.MkdirAll(logDirectory, 0o700); err != nil {
+				return err
 			}
-			confirmed := make(chan bool, 1)
-			dialog := app.Dialog.Question().SetTitle(title).SetMessage(message).AttachToWindow(window)
-			dialog.AddButton("取消").SetAsDefault().SetAsCancel().OnClick(func() { confirmed <- false })
-			dialog.AddButton("确认").OnClick(func() { confirmed <- true })
-			dialog.Show()
-			timer := time.NewTimer(2 * time.Minute)
-			defer timer.Stop()
-			select {
-			case ok := <-confirmed:
-				return ok && ctx.Err() == nil
-			case <-ctx.Done():
-				return false
-			case <-timer.C:
-				return false
-			}
-		}
+			return app.Browser.OpenFile(logDirectory)
+		})
 	}
-	if supportsNativePersonalExport(runtime.GOOS) {
-		host.personalArchiveDialog = func() (string, error) {
-			return app.Dialog.SaveFile().SetFilename("personal-data.tar").AddFilter("TAR archive", "*.tar").PromptForSingleSelection()
-		}
-	}
-
+	macTitleBar := application.MacTitleBarHiddenInset
+	macTitleBar.ToolbarStyle = application.MacToolbarStyleUnifiedCompact
 	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:                      instance.title,
-		Width:                      1100,
-		Height:                     760,
-		MinWidth:                   960,
-		MinHeight:                  640,
+		Width:                      960,
+		Height:                     640,
+		MinWidth:                   800,
+		MinHeight:                  560,
 		Frameless:                  customWindowControlsForPlatform(runtime.GOOS),
 		DefaultContextMenuDisabled: true,
 		DevToolsEnabled:            false,
 		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 38,
+			InvisibleTitleBarHeight: 40,
 			Backdrop:                application.MacBackdropTranslucent,
-			TitleBar:                application.MacTitleBarHiddenInset,
+			TitleBar:                macTitleBar,
 		},
 		BackgroundColour: application.NewRGB(247, 248, 250),
 		URL:              "/",
 	})
-	host.windowControls = newMainWindowControls(window)
-	lastMaximized := false
-	notifyWindowState := func(_ *application.WindowEvent) {
-		application.InvokeAsync(func() {
-			maximized := window.IsMaximised()
-			if maximized != lastMaximized {
-				lastMaximized = maximized
-				window.ExecJS(windowStateEventScript(maximized))
-			}
-		})
-	}
-	window.OnWindowEvent(events.Common.WindowMaximise, notifyWindowState)
-	window.OnWindowEvent(events.Common.WindowUnMaximise, notifyWindowState)
-	window.OnWindowEvent(events.Common.WindowRestore, notifyWindowState)
-	host.focusMain = func(targetPath, scopeTag string) {
-		application.InvokeAsync(func() {
-			if app.Context().Err() != nil || scopeTag != notificationScopeTag(host.nativeUIScopeSnapshot()) {
-				return
-			}
-			activateMainWindow(window)
-			if targetPath != "" {
-				window.ExecJS(appNavigateTargetScript(targetPath))
-			}
-		})
-	}
-	host.notifications = newNativeNotificationController(host)
-	app.RegisterService(application.NewService(host.notifications))
-	host.meshOpenInbox = func() {
-		activateMainWindow(window)
-		window.ExecJS("window.dispatchEvent(new Event('soha-mesh-open-inbox'))")
-	}
-	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-		window.Hide()
-		event.Cancel()
-	})
-	if runtime.GOOS == "darwin" {
-		app.Event.RegisterApplicationEventHook(events.Mac.ApplicationShouldHandleReopen, func(event *application.ApplicationEvent) {
-			activateMainWindow(window)
+	if !mobile {
+		host.windowControls = newMainWindowControls(window)
+		lastMaximized := false
+		notifyWindowState := func(_ *application.WindowEvent) {
+			application.InvokeAsync(func() {
+				maximized := window.IsMaximised()
+				if maximized != lastMaximized {
+					lastMaximized = maximized
+					window.ExecJS(windowStateEventScript(maximized))
+				}
+			})
+		}
+		window.OnWindowEvent(events.Common.WindowMaximise, notifyWindowState)
+		window.OnWindowEvent(events.Common.WindowUnMaximise, notifyWindowState)
+		window.OnWindowEvent(events.Common.WindowRestore, notifyWindowState)
+		window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+			window.Hide()
 			event.Cancel()
 		})
+		if runtime.GOOS == "darwin" {
+			app.Event.RegisterApplicationEventHook(events.Mac.ApplicationShouldHandleReopen, func(event *application.ApplicationEvent) {
+				activateMainWindow(window)
+				event.Cancel()
+			})
+		}
+		tray := configureSystemTray(app, window, trayIcon)
+		host.setTrayStateUpdate(tray.Update)
 	}
-	positions := &windowPositionStore{path: instance.companionPath}
-	companionWindow := newCompanionWindow(app, positions)
-	showCompanion := func() {
-		application.InvokeAsync(func() {
-			companionWindow.Reload()
-			companionWindow.Show().Focus()
-		})
-	}
-	hideCompanion := func() {
-		application.InvokeAsync(func() { companionWindow.Hide() })
-	}
-	tray := configureSystemTray(app, window, trayIcon, showCompanion, hideCompanion)
-	host.setTrayAndCompanionActions(tray.Update, showCompanion, hideCompanion)
 	if !instance.networkDisabled {
-		app.OnShutdown(func() { endpointservice.ReleaseAdmissionUIScope(host.nativeUIScopeSnapshot()) })
+		app.OnShutdown(func() {
+			if err := host.releaseNativeUIScope(runtimeAPI); err != nil {
+				appLog.Warn("native UI scope release failed", "component", "network", "event", "app.shutdown.native_scope_failed", "error_type", logErrorType(err))
+			}
+		})
 		go endpointservice.RunNativeUIPresenceWithScope(app.Context(), host.nativeUIScopeSnapshot)
 	}
 

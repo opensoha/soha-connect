@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/opensoha/soha-app/internal/hostedalias"
+	"github.com/opensoha/soha-connect/internal/hostedalias"
 )
 
 const unixOnboardingRecordLimit = 2 << 20

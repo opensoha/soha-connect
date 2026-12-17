@@ -76,48 +76,38 @@ type hostState struct {
 }
 
 type appHost struct {
-	static                http.Handler
-	proxy                 *httputil.ReverseProxy
-	target                atomic.Pointer[url.URL]
-	client                *http.Client
-	config                *configStore
-	locked                bool
-	appInfo               AppInfo
-	stateMu               sync.RWMutex
-	source                string
-	pendingMu             sync.Mutex
-	pending               *url.URL
-	pendingCode           string
-	sessionMu             sync.Mutex
-	nativeScope           nativeUIScope
-	credentialsBlocked    atomic.Bool
-	credentialKeyring     keyring.Keyring
-	desktopAuthMu         sync.Mutex
-	endpointOnboardingMu  sync.Mutex
-	networkDisabled       bool
-	desktopAuthTimeout    time.Duration
-	rendererReady         sync.Once
-	nativeMu              sync.RWMutex
-	trayStateUpdate       func(trayStateInput)
-	showCompanion         func()
-	hideCompanion         func()
-	windowControls        mainWindowControls
-	notifications         *notificationController
-	focusMain             func(targetPath, scopeTag string)
-	openLogDirectory      func() error
-	openBrowserURL        func(string) error
-	personalArchiveDialog func() (string, error)
-	meshWorkspaceDialog   func() (string, error)
-	meshOpenInbox         func()
-	meshConfirmManaged    func(context.Context, string, string) bool
-	meshDelegationMu      sync.Mutex
-	meshDevice            meshLocalDevice
-	runtimeAPI            http.Handler
-	presetURL             string
-	hostedAllocatorURL    string
-	machineAllocations    machineAllocationStore
-	hostedMu              sync.Mutex
-	hostedAllocation      *hostedAllocationStatus
+	static               http.Handler
+	proxy                *httputil.ReverseProxy
+	target               atomic.Pointer[url.URL]
+	client               *http.Client
+	config               *configStore
+	locked               bool
+	appInfo              AppInfo
+	stateMu              sync.RWMutex
+	source               string
+	pendingMu            sync.Mutex
+	pending              *url.URL
+	pendingCode          string
+	sessionMu            sync.Mutex
+	nativeScope          nativeUIScope
+	credentialsBlocked   atomic.Bool
+	credentialKeyring    keyring.Keyring
+	desktopAuthMu        sync.Mutex
+	endpointOnboardingMu sync.Mutex
+	networkDisabled      bool
+	desktopAuthTimeout   time.Duration
+	rendererReady        sync.Once
+	nativeMu             sync.RWMutex
+	trayStateUpdate      func(trayStateInput)
+	windowControls       mainWindowControls
+	openLogDirectory     func() error
+	openBrowserURL       func(string) error
+	runtimeAPI           http.Handler
+	presetURL            string
+	hostedAllocatorURL   string
+	machineAllocations   machineAllocationStore
+	hostedMu             sync.Mutex
+	hostedAllocation     *hostedAllocationStatus
 }
 
 type proxyTargetContextKey struct{}
@@ -206,32 +196,14 @@ func (h *appHost) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		h.handleOpenLogDirectory(writer, request)
 	case request.URL.Path == hostPrefix+"/host/tray-state":
 		h.handleTrayState(writer, request)
-	case request.URL.Path == hostPrefix+"/host/companion/show":
-		h.handleCompanionVisibility(writer, request, true)
-	case request.URL.Path == hostPrefix+"/host/companion/hide":
-		h.handleCompanionVisibility(writer, request, false)
 	case request.URL.Path == windowControlsPrefix+"/state":
 		h.handleWindowState(writer, request)
 	case request.URL.Path == windowControlsPrefix+"/minimize",
 		request.URL.Path == windowControlsPrefix+"/toggle-maximize",
 		request.URL.Path == windowControlsPrefix+"/close":
 		h.handleWindowAction(writer, request)
-	case request.URL.Path == hostPrefix+"/host/notifications/capability":
-		h.handleNotificationCapability(writer, request)
-	case request.URL.Path == hostPrefix+"/host/notifications/send":
-		h.handleNotificationSend(writer, request)
-	case request.URL.Path == hostPrefix+"/host/focus-main":
-		h.handleFocusMain(writer, request)
 	case request.URL.Path == hostPrefix+"/browser/open":
 		h.handleOpenBrowser(writer, request)
-	case request.URL.Path == hostPrefix+"/personal-data/export":
-		h.handlePersonalDataExport(writer, request)
-	case request.URL.Path == hostPrefix+"/assistant-mesh/workspace-summary":
-		h.handleMeshWorkspaceSummary(writer, request)
-	case strings.HasPrefix(request.URL.Path, hostPrefix+"/assistant-mesh/delegation-"):
-		h.handleMeshDelegation(writer, request, strings.TrimPrefix(request.URL.Path, hostPrefix+"/assistant-mesh/delegation-"))
-	case request.URL.Path == hostPrefix+"/assistant-mesh/open-inbox":
-		h.handleMeshOpenInbox(writer, request)
 	case request.URL.Path == hostPrefix+"/auth/desktop/start":
 		h.handleDesktopAuth(writer, request)
 	case request.URL.Path == hostPrefix+"/network/onboarding":
@@ -290,11 +262,9 @@ func (h *appHost) setOpenBrowserURL(open func(string) error) {
 	h.nativeMu.Unlock()
 }
 
-func (h *appHost) setTrayAndCompanionActions(update func(trayStateInput), show, hide func()) {
+func (h *appHost) setTrayStateUpdate(update func(trayStateInput)) {
 	h.nativeMu.Lock()
 	h.trayStateUpdate = update
-	h.showCompanion = show
-	h.hideCompanion = hide
 	h.nativeMu.Unlock()
 }
 
@@ -539,29 +509,6 @@ func (h *appHost) handleTrayState(writer http.ResponseWriter, request *http.Requ
 		update(*input)
 	}
 	writeData(writer, http.StatusOK, map[string]string{"status": "updated"})
-}
-
-func (h *appHost) handleCompanionVisibility(writer http.ResponseWriter, request *http.Request, show bool) {
-	if !validateHostMutation(writer, request) {
-		return
-	}
-	var input *struct{}
-	if err := decodeRequestJSON(request, &input); err != nil || input == nil {
-		writeError(writer, http.StatusBadRequest, "invalid_request", "Request body must be an empty JSON object")
-		return
-	}
-	h.nativeMu.RLock()
-	action, status := h.hideCompanion, "hidden"
-	if show {
-		action, status = h.showCompanion, "shown"
-	}
-	h.nativeMu.RUnlock()
-	if action == nil {
-		writeError(writer, http.StatusServiceUnavailable, "companion_window_unavailable", "Companion window is unavailable")
-		return
-	}
-	action()
-	writeData(writer, http.StatusOK, map[string]string{"status": status})
 }
 
 func (h *appHost) handleOpenLogDirectory(writer http.ResponseWriter, request *http.Request) {
@@ -934,7 +881,7 @@ func rejectUpstreamRedirect(response *http.Response) error {
 		return nil
 	}
 	_ = response.Body.Close()
-	payload := []byte(`{"error":{"code":"upstream_redirect_blocked","message":"External navigation is blocked in Soha App"}}`)
+	payload := []byte(`{"error":{"code":"upstream_redirect_blocked","message":"External navigation is blocked in Soha Connect"}}`)
 	response.StatusCode = http.StatusBadGateway
 	response.Status = http.StatusText(http.StatusBadGateway)
 	response.Body = io.NopCloser(strings.NewReader(string(payload)))

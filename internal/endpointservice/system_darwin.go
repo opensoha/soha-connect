@@ -289,7 +289,10 @@ func (s *DarwinSystem) disable() error {
 	return cleanupErr
 }
 func (s *DarwinSystem) CheckVPNHealth(ctx context.Context) error {
-	_, err := s.Readback(ctx)
+	state, err := s.Readback(ctx)
+	if err == nil && state.PublicKey == "" {
+		return errors.New("VPN interface is unavailable")
+	}
 	return err
 }
 

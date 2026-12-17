@@ -183,7 +183,7 @@ func TestDarwinNativeRecoveryCoordinatorAcrossOwners(t *testing.T) {
 			after := original
 			after.NativePlan = &nativeEnginePlan{TUN: true, Device: "utun233", FakeIPPool: netip.MustParsePrefix("198.19.0.0/16"), FakeIPv6Pool: netip.MustParsePrefix("fdfe:dcba:9875::/48"), TUNAddress6: netip.MustParsePrefix("fdfe:dcba:9875::1/126"), DNSUpstream: netip.MustParseAddrPort("127.0.0.1:32001")}
 			binding := "sha256:" + strings.Repeat("d", 64)
-			plan := &nativeDNSQuiescePlan{DNS: true, Version: 1, Kernel: "v1.19.30", Binding: binding, Controller: proof.server.URL, ControllerBinding: nativeControllerBinding(proof.server.URL, api.secret), Process: identity, Upstream: after.NativePlan.DNSUpstream, Before: nativeQuiesceState(original), After: nativeQuiesceState(after)}
+			plan := &nativeDNSQuiescePlan{DNS: true, Version: 1, Kernel: legacyNativeMihomoVersion, Binding: binding, Controller: proof.server.URL, ControllerBinding: nativeControllerBinding(proof.server.URL, api.secret), Process: identity, Upstream: after.NativePlan.DNSUpstream, Before: nativeQuiesceState(legacyNativeMihomoVersion, original), After: nativeQuiesceState(legacyNativeMihomoVersion, after)}
 			api.mu.Lock()
 			api.tun = plan.After.Tun
 			api.mu.Unlock()

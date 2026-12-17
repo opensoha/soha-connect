@@ -3,6 +3,9 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
+!define INFO_PRODUCTNAME "Soha Connect"
+!define UNINST_KEY_NAME "OpenSohaSoha"
+!define SOHA_INSTALL_DIR "$PROGRAMFILES64\OpenSoha\Soha"
 !include "wails_tools.nsh"
 
 !ifndef ARG_SOHA_PAYLOAD
@@ -27,16 +30,16 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString SetupFailed ${LANG_ENGLISH} "Soha could not complete setup. Review the installation log and run setup again."
-LangString SetupFailed ${LANG_SIMPCHINESE} "Soha 安装未完成。请查看安装日志后重新运行安装程序。"
-LangString RemovalFailed ${LANG_ENGLISH} "Soha could not complete removal. Review the installation log and run the uninstaller again."
-LangString RemovalFailed ${LANG_SIMPCHINESE} "Soha 卸载未完成。请查看日志后重新运行卸载程序。"
+LangString SetupFailed ${LANG_ENGLISH} "${INFO_PRODUCTNAME} could not complete setup. Review the installation log and run setup again."
+LangString SetupFailed ${LANG_SIMPCHINESE} "${INFO_PRODUCTNAME} 安装未完成。请查看安装日志后重新运行安装程序。"
+LangString RemovalFailed ${LANG_ENGLISH} "${INFO_PRODUCTNAME} could not complete removal. Review the installation log and run the uninstaller again."
+LangString RemovalFailed ${LANG_SIMPCHINESE} "${INFO_PRODUCTNAME} 卸载未完成。请查看日志后重新运行卸载程序。"
 LangString InvalidServer ${LANG_ENGLISH} "/SERVER requires a valid HTTP or HTTPS server origin."
 LangString InvalidServer ${LANG_SIMPCHINESE} "/SERVER 需要有效的 HTTP 或 HTTPS 服务器地址。"
 
 Name "${INFO_PRODUCTNAME}"
 OutFile "${ARG_SOHA_BINARY_DIR}\${INFO_PROJECTNAME}-${ARCH}-installer.exe"
-InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+InstallDir "${SOHA_INSTALL_DIR}"
 ShowInstDetails show
 ShowUninstDetails show
 
@@ -77,7 +80,7 @@ Var SetupStep
 Function .onInit
     !insertmacro wails.checkArchitecture
     ; The SCM helper and the installer share the same protected machine root.
-    StrCpy $INSTDIR "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+    StrCpy $INSTDIR "${SOHA_INSTALL_DIR}"
     System::Call 'kernel32::GetUserDefaultUILanguage() i .r0'
     ${If} $0 = 2052
     ${OrIf} $0 = 4100
@@ -190,8 +193,19 @@ start_helper:
 service_ready:
     StrCpy $Active "$INSTDIR\versions\$Active"
     SetOutPath "$Active"
+    ClearErrors
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$Active\${PRODUCT_EXECUTABLE}"
     CreateShortcut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$Active\${PRODUCT_EXECUTABLE}"
+    IfErrors shortcuts_ready
+    SetRegView 64
+    ReadRegStr $0 HKLM "${UNINST_KEY}" "DisplayName"
+    ReadRegStr $1 HKLM "${UNINST_KEY}" "Publisher"
+    ${If} $0 == "Soha"
+    ${AndIf} $1 == "${INFO_COMPANYNAME}"
+        Delete "$SMPROGRAMS\Soha.lnk"
+        Delete "$DESKTOP\Soha.lnk"
+    ${EndIf}
+shortcuts_ready:
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
 
@@ -204,7 +218,7 @@ SectionEnd
 Section "uninstall"
     !insertmacro LockSetup "$(RemovalFailed)"
     !insertmacro wails.setShellContext
-    StrCpy $INSTDIR "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+    StrCpy $INSTDIR "${SOHA_INSTALL_DIR}"
     nsExec::ExecToStack /OEM '"$INSTDIR\soha-app-installer.exe" uninstall'
     Pop $0
     Pop $1

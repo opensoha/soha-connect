@@ -4,21 +4,18 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App as AntdApp } from 'antd'
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { InboxPage } from './inbox-page'
 import { NetworkPage, ProxyPage } from './network-page'
 import { SettingsPage } from './settings-page'
 import { SoftwarePage } from './software-page'
 import { useAppStore } from './store'
-import { updateNotificationPreferences } from './notification-preferences'
 import * as api from '@/api'
 import * as host from '@/native/host'
-import type { Bootstrap, HostState, PortalInboxItem, Session, SoftwarePackage } from '@/types'
+import type { Bootstrap, HostState, Session, SoftwarePackage } from '@/types'
 
 vi.mock('@/api', async () => {
   const actual = await vi.importActual<typeof import('@/api')>('@/api')
   return {
     ...actual,
-    listPortalInboxItems: vi.fn(),
     getNetworkAdmissionChoices: vi.fn(),
   }
 })
@@ -31,8 +28,9 @@ vi.mock('@/native/host', async () => {
     getNetworkStatus: vi.fn(),
     getNetworkLinkStatus: vi.fn(),
     getMihomoAppStatus: vi.fn(),
+    proxyStatus: vi.fn().mockRejectedValue(new Error('unavailable')),
+    getLocalProxyInterception: vi.fn().mockRejectedValue(new Error('unavailable')),
     getUpdateStatus: vi.fn(),
-    getNotificationCapability: vi.fn(),
     runNetworkDoctor: vi.fn(),
   }
 })
@@ -42,7 +40,7 @@ const testHost: HostState = {
   configurationSource: 'saved',
   managedByEnvironment: false,
   app: {
-    name: 'Soha App',
+    name: 'Soha Connect',
     version: '0.2.0',
     platform: 'darwin',
     arch: 'arm64',
@@ -86,41 +84,6 @@ const softwareItems: SoftwarePackage[] = [
   },
 ]
 
-const inboxItems: PortalInboxItem[] = [
-  {
-    id: 'inb-1',
-    sourceId: 'dep-1',
-    category: 'delivery',
-    subKind: 'release_approval',
-    title: '批准生产发布 v2.4',
-    summary: '需要负责人确认生产发布窗口',
-    status: 'pending',
-    priority: 'high',
-    canApprove: true,
-    canReject: true,
-    requiresReasonOnReject: true,
-    targetPath: '/delivery/releases/dep-1',
-    createdAt: '2026-12-11T09:00:00Z',
-    requesterName: 'Alice',
-  },
-  {
-    id: 'inb-2',
-    sourceId: 'dev-9',
-    category: 'network_access',
-    subKind: 'device_enrollment',
-    title: '终端入网申请',
-    summary: 'MacBook Pro 申请加入研发无线网',
-    status: 'pending',
-    priority: 'normal',
-    canApprove: true,
-    canReject: true,
-    requiresReasonOnReject: false,
-    targetPath: '/network/devices/dev-9',
-    createdAt: '2026-12-11T08:30:00Z',
-    requesterName: 'Bob',
-  },
-]
-
 let container: HTMLDivElement
 let root: Root | null = null
 
@@ -144,12 +107,6 @@ function renderWithProviders(element: React.ReactNode, initialEntries = ['/']) {
 
 beforeEach(() => {
   localStorage.clear()
-  updateNotificationPreferences({
-    enabled: true,
-    approvals: true,
-    meshInquiries: true,
-    delegations: true,
-  })
   const testBootstrap: Bootstrap = {
     user: testSession.user,
     currentUser: testSession.user,
@@ -165,19 +122,6 @@ beforeEach(() => {
     portalCardSize: 'standard',
   })
   vi.mocked(host.listSoftware).mockResolvedValue({ items: softwareItems })
-  vi.mocked(api.listPortalInboxItems).mockResolvedValue({
-    items: inboxItems,
-    counts: {
-      totalActionable: 2,
-      submittedPending: 0,
-      delivery: 1,
-      appHosting: 0,
-      networkAccess: 1,
-      heya: 0,
-      aiGateway: 0,
-    },
-    degradedSources: [],
-  })
   vi.mocked(api.getNetworkAdmissionChoices).mockResolvedValue({
     items: [],
   } as never)
@@ -198,13 +142,6 @@ beforeEach(() => {
     available: false,
     running: false,
   } as never)
-  vi.mocked(host.getNotificationCapability).mockResolvedValue({
-    supported: true,
-    platform: 'darwin',
-    permission: 'granted',
-    clickNavigationSupported: true,
-    reason: '',
-  })
   vi.mocked(host.runNetworkDoctor).mockResolvedValue({
     checkedAt: '2026-12-11T09:00:00Z',
     overallStatus: 'ok',
@@ -226,15 +163,16 @@ afterEach(() => {
 })
 
 describe('B3 redesign verification', () => {
-  it('renders SoftwarePage as an App Store with category filtering, detail drawer, and global search trigger', async () => {
+  it('renders SoftwarePage as an App Store with local search, category filtering and a detail drawer', async () => {
     renderWithProviders(<SoftwarePage />)
     await vi.waitFor(() => expect(container.textContent).toContain('Cursor IDE'))
     expect(container.textContent).toContain('Figma Desktop')
     expect(container.textContent).toContain('120 MB')
     expect(container.querySelector('.store-spotlight')).toBeTruthy()
     expect(container.querySelector('.store-grid')).toBeTruthy()
-    expect(container.querySelector('.store-header-bar input')).toBeNull()
+    expect(container.querySelector('.store-header-bar input[aria-label="搜索软件"]')).toBeTruthy()
 
+    expect(container.textContent).not.toContain('全局搜索')
     const designBtn = Array.from(container.querySelectorAll('button')).find(
       (btn) => btn.textContent?.trim() === '设计协作',
     )
@@ -259,39 +197,47 @@ describe('B3 redesign verification', () => {
       figmaCard.click()
     })
     await vi.waitFor(() => expect(document.body.textContent).toContain('软件详情'))
-    expect(document.body.textContent).toContain('官方校验')
+    expect(document.body.textContent).toContain('安装包校验')
   })
 
-  it('supports narrow-viewport list -> detail -> back navigation preserving Inbox filter', async () => {
-    Object.defineProperty(window, 'innerWidth', { value: 960, configurable: true })
-    window.dispatchEvent(new Event('resize'))
-
-    renderWithProviders(<InboxPage />, ['/inbox?q=%E7%94%9F%E4%BA%A7%E5%8F%91%E5%B8%83'])
-    await vi.waitFor(() => expect(container.textContent).toContain('批准生产发布 v2.4'))
-    expect(container.querySelector('.inbox-toolbar input:not([type="radio"])')).toBeNull()
-    expect(container.textContent).toContain('筛选: 生产发布')
-
-    let firstOption: HTMLElement | null = null
-    await vi.waitFor(() => {
-      firstOption = container.querySelector('[role="option"]') as HTMLElement | null
-      expect(firstOption).toBeTruthy()
+  it('narrows the current software list locally and clears only the search text', async () => {
+    vi.mocked(host.listSoftware).mockResolvedValueOnce({
+      items: [{ ...softwareItems[0], installedVersion: '1.1', updateAvailable: true }, softwareItems[1]],
     })
-    await act(async () => {
-      firstOption!.click()
+    renderWithProviders(<SoftwarePage />)
+    await vi.waitFor(() => expect(container.textContent).toContain('Cursor IDE'))
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="搜索软件"]')!
+    const search = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
     })
+    await search('cID anySphere editor')
+    expect(container.textContent).toContain('Cursor IDE')
+    expect(container.textContent).not.toContain('Figma Desktop')
+    expect(container.querySelector('.store-spotlight')).toBeNull()
 
-    await vi.waitFor(() => expect(container.textContent).toContain('返回列表'))
-    expect(container.textContent).toContain('需要负责人确认生产发布窗口')
+    await search('fig')
+    const updates = container.querySelectorAll<HTMLElement>('.ant-segmented-item')[2]
+    await act(async () => updates.click())
+    expect(container.textContent).toContain('没有匹配的软件')
+    await act(async () => container.querySelector<HTMLButtonElement>('.store-empty-actions button')!.click())
+    expect(input.value).toBe('')
+    expect(container.textContent).toContain('Cursor IDE')
+    expect(container.textContent).not.toContain('Figma Desktop')
+    expect(host.listSoftware).toHaveBeenCalledOnce()
+  })
 
-    const backBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('返回列表'),
-    )
-    await act(async () => {
-      backBtn!.click()
+  it('keeps manual installation available when local versions cannot be compared', async () => {
+    vi.mocked(host.listSoftware).mockResolvedValueOnce({
+      items: [{ ...softwareItems[0], installedVersion: '1.0-1', version: '1.0-2' }],
     })
-
-    await vi.waitFor(() => expect(container.querySelector('[role="listbox"]')).toBeTruthy())
-    expect(container.textContent).toContain('筛选: 生产发布')
+    renderWithProviders(<SoftwarePage />)
+    const action = () => container.querySelector<HTMLButtonElement>('[aria-label="安装 Cursor IDE"]')
+    await vi.waitFor(() => expect(action()?.disabled).toBe(false))
+    expect(container.textContent).toContain('可更新 0')
+    await act(async () => action()?.click())
+    await vi.waitFor(() => expect(document.querySelector('.ant-modal')?.textContent).toContain('1.0-1'))
+    expect(document.querySelector('.ant-modal')?.textContent).toContain('1.0-2')
   })
 
   it('renders NetworkPage cleanly without page-bar or overview strip', async () => {
@@ -316,10 +262,10 @@ describe('B3 redesign verification', () => {
     expect(container.querySelector('.network-overview-bar')).toBeNull()
   })
 
-  it('renders SettingsPage grouped cards without page-bar, preserves notification toggles, and opens Doctor drawer', async () => {
+  it('renders SettingsPage grouped cards without page-bar, omits approval notifications, and opens Doctor drawer', async () => {
     renderWithProviders(<SettingsPage />)
     await act(async () => {
-      await vi.waitFor(() => expect(container.textContent).toContain('桌面系统通知'))
+      await vi.waitFor(() => expect(container.textContent).toContain('网络体检'))
     })
 
     expect(container.querySelector('.page-bar')).toBeNull()
@@ -329,16 +275,7 @@ describe('B3 redesign verification', () => {
     )
     expect(syncBtn).toBeUndefined()
 
-    const switches = container.querySelectorAll<HTMLButtonElement>('[role="switch"]')
-    expect(switches.length).toBeGreaterThanOrEqual(4)
-    expect(switches[0].getAttribute('aria-checked')).toBe('true')
-    await act(async () => {
-      switches[0].click()
-    })
-    expect(switches[0].getAttribute('aria-checked')).toBe('false')
-    expect(JSON.parse(localStorage.getItem('soha-app-notification-preferences') || '{}').enabled).toBe(
-      false,
-    )
+    expect(container.textContent).not.toMatch(/桌面系统通知|新审批到达/)
 
     const doctorBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
       btn.textContent?.includes('网络体检'),
@@ -357,8 +294,8 @@ describe('B3 redesign verification', () => {
       const loc = useLocation()
       return <div data-testid="loc">{`${loc.pathname}${loc.search}`}</div>
     }
-    renderWithProviders(<LocationSpy />, ['/inbox?item=inb-1'])
-    expect(container.querySelector('[data-testid="loc"]')?.textContent).toBe('/inbox?item=inb-1')
+    renderWithProviders(<LocationSpy />, ['/space?floorId=f1&seatId=s1'])
+    expect(container.querySelector('[data-testid="loc"]')?.textContent).toBe('/space?floorId=f1&seatId=s1')
   })
 
   it('renders the Software Store showcase skeleton when the device catalog is empty', async () => {
@@ -369,13 +306,14 @@ describe('B3 redesign verification', () => {
 
     expect(container.querySelector('.software-workbench')).toBeTruthy()
     expect(container.querySelector('.store-header-bar')).toBeTruthy()
-    expect(container.querySelector('.store-header-bar input')).toBeNull()
+    expect(container.querySelector('.store-header-bar input[aria-label="搜索软件"]')).toBeTruthy()
     const categoryButtons = Array.from(container.querySelectorAll('.software-categories button'))
     expect(categoryButtons.length).toBe(1)
     expect(categoryButtons[0].textContent?.replace(/\s+/g, '')).toBe('全部')
     expect(container.querySelector('.store-empty-showcase')).toBeTruthy()
     expect(container.textContent).toContain('macOS · Apple Silicon')
-    expect(container.textContent).toContain('查找工作台应用')
+    expect(container.textContent).not.toContain('查找工作台应用')
+    expect(container.querySelectorAll('.store-empty-actions button')).toHaveLength(1)
   })
 
   it('renders ProxyPage without nested .page wrappers or duplicate interception headings', async () => {
@@ -396,7 +334,11 @@ describe('B3 redesign verification', () => {
     await vi.waitFor(() => expect(container.querySelector('.proxy-workbench')).toBeTruthy())
     expect(container.querySelectorAll('.page').length).toBe(1)
     expect(container.querySelector('.proxy-workbench')?.classList.contains('page')).toBe(false)
-    expect(container.querySelector('.proxy-disclosure > summary')?.textContent).toContain('网络接管')
+    const takeover = Array.from(container.querySelectorAll<HTMLElement>('.proxy-workbench [role="tab"]'))
+      .find((tab) => tab.textContent?.includes('网络接管'))
+    expect(takeover).toBeTruthy()
+    await act(async () => takeover!.click())
+    expect(container.querySelector('.proxy-interception-panel')).toBeTruthy()
     expect(container.querySelector('.proxy-interception-panel h3')).toBeNull()
   })
 })

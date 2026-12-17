@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/opensoha/soha-app/internal/authenticode"
+	"github.com/opensoha/soha-connect/internal/authenticode"
 	"golang.org/x/sys/windows"
 )
 

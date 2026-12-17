@@ -9,8 +9,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
@@ -26,7 +27,7 @@ func TestAppRuntimeReportsInfoAndRejectsUnconfiguredUpdates(t *testing.T) {
 	if err := json.NewDecoder(infoResponse.Body).Decode(&info); err != nil {
 		t.Fatal(err)
 	}
-	if info.Name != "Soha" || info.Version != "0.2.0" || info.UpdateSupported {
+	if info.Name != "Soha Connect" || info.Version != "0.2.0" || info.UpdateSupported {
 		t.Fatalf("unexpected info: %#v", info)
 	}
 
@@ -87,6 +88,33 @@ func TestAppRuntimeNetworkIPC(t *testing.T) {
 	runtimeAPI.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/app/v1/network/status", nil))
 	if response.Code != http.StatusOK || action != "status" || input != nil {
 		t.Fatalf("status response=%d action=%q input=%#v", response.Code, action, input)
+	}
+}
+
+func TestVPNRecoveryBridge(t *testing.T) {
+	t.Parallel()
+	until := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	r := &appRuntime{networkCall: func(_ context.Context, action string, input *endpointservice.ConnectInput) (endpointservice.Status, error) {
+		if action == "status" {
+			return endpointservice.Status{State: endpointservice.StateDisconnected, RecoverySessionID: "old-session", RecoveryValidUntil: &until}, nil
+		}
+		if action != "connect" || input == nil || input.RecoverySessionID != "old-session" || input.IntentID != "fresh-intent" || input.IntentToken != "private-token" {
+			t.Fatal("recovery did not bind the new intent to the previous session")
+		}
+		return endpointservice.Status{State: endpointservice.StateConnected, SessionID: "new-session"}, nil
+	}}
+	status := httptest.NewRecorder()
+	r.ServeHTTP(status, httptest.NewRequest(http.MethodGet, "/app/v1/network/status", nil))
+	var view map[string]any
+	if status.Code != http.StatusOK || json.Unmarshal(status.Body.Bytes(), &view) != nil ||
+		view["recoverySessionId"] != "old-session" || view["recoveryValidUntil"] != until.Format(time.RFC3339) || status.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("missing or cacheable recovery status")
+	}
+
+	response := httptest.NewRecorder()
+	r.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/app/v1/network/connect", strings.NewReader(`{"intentId":"fresh-intent","intentToken":"private-token","requestId":"attempt","recoverySessionId":"old-session"}`)))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "new-session") || strings.Contains(response.Body.String(), "private-token") || strings.Contains(response.Body.String(), "old-session") {
+		t.Fatal("unexpected recovery response")
 	}
 }
 
@@ -191,7 +219,7 @@ func TestAppRuntimeSeparatesCheckFromUserInstall(t *testing.T) {
 			Metadata: map[string]any{
 				updateMetadataInstallMode:  "self",
 				updateMetadataDownloadMode: "delta",
-				updateMetadataReleaseURL:   "https://github.com/opensoha/soha-app/releases/tag/v0.2.1",
+				updateMetadataReleaseURL:   "https://github.com/opensoha/soha-connect/releases/tag/v0.2.1",
 			},
 		},
 	}

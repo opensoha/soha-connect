@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
@@ -113,7 +113,7 @@ func (runtimeAPI *appRuntime) ServeHTTP(writer http.ResponseWriter, request *htt
 	case request.Method == http.MethodGet && request.URL.Path == "/app/v1/info":
 		status := runtimeAPI.currentUpdateStatus()
 		writeRuntimeJSON(writer, http.StatusOK, appInfo{
-			Name:            "Soha",
+			Name:            appDisplayName,
 			Version:         runtimeAPI.version,
 			Platform:        runtime.GOOS,
 			Arch:            runtime.GOARCH,
@@ -447,7 +447,7 @@ func configureAppUpdater(ctx context.Context, runtimeAPI *appRuntime, target *up
 		Arch:           runtime.GOARCH,
 		Channel:        map[updateBuildMode]string{updateModeTest: "test", updateModeProduction: "stable"}[mode],
 		Window: &updater.BuiltinWindow{Options: updater.WindowOptions{
-			Title: "Soha 更新",
+			Title: appDisplayName + " 更新",
 		}},
 	}); err != nil {
 		return fmt.Errorf("configure updater: %w", err)

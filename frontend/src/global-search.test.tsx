@@ -5,11 +5,8 @@ import { App as AntdApp } from 'antd'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api'
 import { DesktopApp } from '@/app'
-import { assistantApi } from '@/assistant-api'
 import * as host from '@/native/host'
-import { myAppsApi } from '@/portal/my-apps-api'
 import { mfaApi } from '@/portal/mfa-api'
-import { onboardingApi } from '@/portal/onboarding-api'
 import { spaceApi } from '@/space/space-api'
 import { useAppStore } from '@/store'
 import type { Bootstrap, HostState, Session } from '@/types'
@@ -22,8 +19,6 @@ vi.mock('@/api', async () => {
     restoreSession: vi.fn(),
     getAnnouncementInbox: vi.fn(),
     getPortalBootstrap: vi.fn(),
-    getPortalColleagueApps: vi.fn(),
-    listPortalInboxItems: vi.fn(),
     registerEndpointDevice: vi.fn(),
     getNetworkAdmissionChoices: vi.fn(),
     getProfile: vi.fn(),
@@ -177,55 +172,9 @@ beforeEach(() => {
       activeSession: 1,
     },
   })
-  vi.mocked(api.getPortalColleagueApps).mockResolvedValue({
-    items: [],
-    authors: [],
-    myAppsCount: 0,
-    total: 0,
-  })
-  vi.mocked(api.listPortalInboxItems).mockResolvedValue({
-    items: [
-      {
-        id: 'inb-search-1',
-        sourceId: 'src-1',
-        category: 'delivery',
-        subKind: 'release',
-        title: '生产发布窗口审批',
-        summary: '请确认发布时间窗',
-        status: 'pending',
-        priority: 'high',
-        canApprove: true,
-        canReject: true,
-        requiresReasonOnReject: false,
-        targetPath: '/delivery/1',
-        createdAt: '2026-12-11T09:00:00Z',
-        requesterId: 'u-alice',
-        requesterName: 'Alice Lin',
-      },
-    ],
-    counts: {
-      totalActionable: 1,
-      submittedPending: 0,
-      delivery: 1,
-      appHosting: 0,
-      networkAccess: 0,
-      heya: 0,
-      aiGateway: 0,
-    },
-    degradedSources: [],
-  })
   vi.mocked(api.registerEndpointDevice).mockResolvedValue(undefined as never)
   vi.mocked(api.getNetworkAdmissionChoices).mockResolvedValue({ items: [] } as never)
-  vi.spyOn(myAppsApi, 'listMyApps').mockResolvedValue({ items: [], total: 0 })
-  vi.spyOn(onboardingApi, 'getChecklist').mockRejectedValue(new api.ApiError(404, 'not_found', 'Not found'))
   vi.spyOn(mfaApi, 'listCredentials').mockResolvedValue([])
-  vi.spyOn(assistantApi, 'access').mockResolvedValue({
-    userId: 'u-1',
-    status: 'approved',
-    version: 1,
-  })
-  vi.spyOn(assistantApi, 'chatSessions').mockResolvedValue([] as never)
-  vi.spyOn(assistantApi, 'sessions').mockResolvedValue([] as never)
   vi.spyOn(spaceApi, 'listFloors').mockResolvedValue({
     floors: [{ id: 'hq-2f', name: '总部 2F', kind: 'office', version: 1 }],
     canManage: false,
@@ -237,12 +186,11 @@ beforeEach(() => {
       name: '总部 2F',
       kind: 'office',
       version: 1,
-      widthMeters: 30,
-      heightMeters: 20,
+      width: 30,
+      depth: 20,
       placements: [
         {
           id: 'seat-201',
-          seatCode: '2F-A08',
           label: '2F-A08',
           x: 10,
           y: 10,
@@ -257,7 +205,7 @@ beforeEach(() => {
           activity: 'active',
         },
       ],
-    } as never,
+    },
   })
 })
 
@@ -270,8 +218,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Unified Feishu/Raycast Global Search Hub', () => {
-  it('opens on Cmd+K with scoped tabs, switches sources via Tab, and surfaces Heya quick ask on colleague matches', async () => {
+describe('Global search', () => {
+  it('opens on Cmd+K, switches to colleagues via Tab, and locates their seat', async () => {
     renderDesktop(['/home'])
     await vi.waitFor(() => expect(container.querySelector('.rail-sidebar')).toBeTruthy())
 
@@ -287,8 +235,11 @@ describe('Unified Feishu/Raycast Global Search Hub', () => {
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     expect(tabs[0].textContent).toContain('综合')
 
-    // Wait for indexed colleague & inbox sources to hydrate
     await vi.waitFor(() => expect(dialog.textContent).toContain('Alice Lin'))
+    expect(dialog.textContent).toContain('Soha Console')
+    expect(tabs.some((tab) => tab.textContent?.includes('对话'))).toBe(false)
+    expect(tabs.some((tab) => tab.textContent?.includes('待办审批'))).toBe(false)
+    expect(dialog.textContent).not.toContain('收件箱')
 
     // 2. Press Tab twice to move to "同事与工位" (All -> Apps -> People)
     await act(async () => {
@@ -300,13 +251,15 @@ describe('Unified Feishu/Raycast Global Search Hub', () => {
     const peopleTab = tabs.find((tab) => tab.textContent?.includes('同事与工位'))
     expect(peopleTab?.getAttribute('aria-selected')).toBe('true')
     expect(dialog.textContent).toContain('Alice Lin')
-    expect(dialog.textContent).toContain('问 TA 的助手')
+    expect(dialog.textContent).not.toContain('问 TA 的助手')
 
-    // Close via Escape
+    const colleagueResult = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      .find((option) => option.textContent?.includes('Alice Lin'))
     await act(async () => {
-      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      colleagueResult!.click()
     })
-    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(container.querySelector('.command-palette')).toBeNull()
+    await vi.waitFor(() => expect(container.querySelector('[data-seat-id="seat-201"].is-selected')).toBeTruthy())
   })
 
   it('opens contextual Cmd+F pre-scoped to Software on /software and navigates to open the Store Detail Drawer', async () => {
@@ -333,6 +286,6 @@ describe('Unified Feishu/Raycast Global Search Hub', () => {
 
     // Selecting Cursor IDE navigates to /software?highlight=sw-cursor and opens the Store Detail Drawer
     await vi.waitFor(() => expect(document.body.textContent).toContain('软件详情'))
-    expect(document.body.textContent).toContain('官方校验')
+    expect(document.body.textContent).toContain('安装包校验')
   })
 })

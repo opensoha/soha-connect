@@ -148,6 +148,10 @@ func findDarwinEAPProfile(plist map[string]any, identifier string) (map[string]a
 }
 
 func matchDarwinEAPPayloads(installed map[string]any, expected map[string]any) error {
+	return matchDarwinEAPPayloadsForRemoval(installed, expected, false)
+}
+
+func matchDarwinEAPPayloadsForRemoval(installed map[string]any, expected map[string]any, allowLegacyAutoJoin bool) error {
 	items, _ := installed["ProfileItems"].([]any)
 	payloads, _ := expected["PayloadContent"].([]any)
 	if len(items) != len(payloads) {
@@ -185,6 +189,9 @@ func matchDarwinEAPPayloads(installed map[string]any, expected map[string]any) e
 			if strings.HasPrefix(key, "Payload") && key != "PayloadCertificateUUID" {
 				continue
 			}
+			if allowLegacyAutoJoin && key == "AutoJoin" && payload["PayloadType"] == "com.apple.wifi.managed" && value == false && content[key] == true {
+				continue
+			}
 			if !reflect.DeepEqual(content[key], value) {
 				return errors.New("managed EAP network trust or interface changed")
 			}
@@ -220,7 +227,7 @@ func matchDarwinEAPRemoval(installed map[string]any, profile AdmissionProfile, a
 		if err != nil {
 			return err
 		}
-		if err := matchDarwinEAPPayloads(installed, expected); err == nil {
+		if err := matchDarwinEAPPayloadsForRemoval(installed, expected, true); err == nil {
 			for _, value := range installed["ProfileItems"].([]any) {
 				payload := value.(map[string]any)
 				if payload["PayloadType"] != "com.apple.security.pkcs12" {

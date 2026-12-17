@@ -14,6 +14,8 @@ const (
 	openWiFiTestPrimary  = dbus.ObjectPath("/org/freedesktop/NetworkManager/ActiveConnection/2")
 	openWiFiTestDevice   = dbus.ObjectPath("/org/freedesktop/NetworkManager/Devices/3")
 	openWiFiTestAccessPt = dbus.ObjectPath("/org/freedesktop/NetworkManager/AccessPoint/4")
+	nmTestIP4Config      = dbus.ObjectPath("/org/freedesktop/NetworkManager/IP4Config/5")
+	nmTestIP6Config      = dbus.ObjectPath("/org/freedesktop/NetworkManager/IP6Config/5")
 )
 
 type openWiFiTestKey struct {
@@ -31,12 +33,18 @@ type openWiFiTestReader struct {
 func newOpenWiFiTestReader() *openWiFiTestReader {
 	r := &openWiFiTestReader{values: map[openWiFiTestKey]any{}, reads: map[openWiFiTestKey]int{}}
 	r.set(nmRoot, nmName, "PrimaryConnection", openWiFiTestPrimary)
-	r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "State", uint32(2))
-	r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Type", "802-11-wireless")
-	r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Default", false)
-	r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Default6", true)
-	r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Devices", []dbus.ObjectPath{openWiFiTestDevice})
-	r.set(openWiFiTestDevice, openWiFiDeviceInterface, "ActiveConnection", openWiFiTestPrimary)
+	r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "State", uint32(2))
+	r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Type", "802-11-wireless")
+	r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Default", false)
+	r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Default6", true)
+	r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Devices", []dbus.ObjectPath{openWiFiTestDevice})
+	r.set(openWiFiTestDevice, nmDeviceInterface, "ActiveConnection", openWiFiTestPrimary)
+	r.set(openWiFiTestDevice, nmDeviceInterface, "DeviceType", uint32(nmDeviceWiFi))
+	r.set(openWiFiTestDevice, nmDeviceInterface, "Interface", "wlp5s0")
+	r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Ip4Config", nmTestIP4Config)
+	r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Ip6Config", nmTestIP6Config)
+	r.set(nmTestIP4Config, nmName+".IP4Config", "AddressData", nmAddressData("192.0.2.20"))
+	r.set(nmTestIP6Config, nmName+".IP6Config", "AddressData", nmAddressData("2001:db8::20"))
 	r.set(openWiFiTestDevice, openWiFiWirelessInterface, "ActiveAccessPoint", openWiFiTestAccessPt)
 	r.set(openWiFiTestAccessPt, openWiFiAccessPointInterface, "Mode", uint32(2))
 	r.set(openWiFiTestAccessPt, openWiFiAccessPointInterface, "Flags", uint32(0))
@@ -79,10 +87,10 @@ func TestObserveOpenWiFiSSIDOpen(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			r := newOpenWiFiTestReader()
-			r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Default", test.isDefault)
-			r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Default6", test.isDefault6)
-			if got := observeOpenWiFiSSID(context.Background(), r); got != test.expected {
-				t.Fatalf("SSID = %q, want %q", got, test.expected)
+			r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Default", test.isDefault)
+			r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Default6", test.isDefault6)
+			if link, _ := observeLinuxNetworkLink(context.Background(), r); link.OpenWiFiSSID != test.expected {
+				t.Fatalf("SSID = %q, want %q", link.OpenWiFiSSID, test.expected)
 			}
 		})
 	}
@@ -101,8 +109,8 @@ func TestObserveOpenWiFiSSIDRejectsSecuredNetworks(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			r := newOpenWiFiTestReader()
 			r.set(openWiFiTestAccessPt, openWiFiAccessPointInterface, test.key, test.value)
-			if got := observeOpenWiFiSSID(context.Background(), r); got != "" {
-				t.Fatalf("secured network returned SSID %q", got)
+			if link, _ := observeLinuxNetworkLink(context.Background(), r); link.OpenWiFiSSID != "" {
+				t.Fatalf("secured network returned SSID %q", link.OpenWiFiSSID)
 			}
 		})
 	}
@@ -116,20 +124,20 @@ func TestObserveOpenWiFiSSIDRequiresPrimaryWiFi(t *testing.T) {
 		{
 			name: "not wireless",
 			mutate: func(r *openWiFiTestReader) {
-				r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Type", "802-3-ethernet")
+				r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Type", "802-3-ethernet")
 			},
 		},
 		{
 			name: "not default",
 			mutate: func(r *openWiFiTestReader) {
-				r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Default", false)
-				r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Default6", false)
+				r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Default", false)
+				r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Default6", false)
 			},
 		},
 		{
 			name: "multiple devices",
 			mutate: func(r *openWiFiTestReader) {
-				r.set(openWiFiTestPrimary, openWiFiActiveConnectionInterface, "Devices", []dbus.ObjectPath{openWiFiTestDevice, "/org/freedesktop/NetworkManager/Devices/5"})
+				r.set(openWiFiTestPrimary, nmActiveConnectionInterface, "Devices", []dbus.ObjectPath{openWiFiTestDevice, "/org/freedesktop/NetworkManager/Devices/5"})
 			},
 		},
 		{
@@ -142,8 +150,8 @@ func TestObserveOpenWiFiSSIDRequiresPrimaryWiFi(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			r := newOpenWiFiTestReader()
 			test.mutate(r)
-			if got := observeOpenWiFiSSID(context.Background(), r); got != "" {
-				t.Fatalf("non-primary Wi-Fi network returned SSID %q", got)
+			if link, _ := observeLinuxNetworkLink(context.Background(), r); link.OpenWiFiSSID != "" {
+				t.Fatalf("non-primary Wi-Fi network returned SSID %q", link.OpenWiFiSSID)
 			}
 		})
 	}
@@ -168,10 +176,10 @@ func TestObserveOpenWiFiSSIDRejectsChangingEvidence(t *testing.T) {
 		{
 			name: "device active connection changes",
 			arm: func(r *openWiFiTestReader) {
-				key := openWiFiTestKey{path: openWiFiTestDevice, iface: openWiFiDeviceInterface, key: "ActiveConnection"}
+				key := openWiFiTestKey{path: openWiFiTestDevice, iface: nmDeviceInterface, key: "ActiveConnection"}
 				r.before = func(k openWiFiTestKey, read int) {
 					if k == key && read == 2 {
-						r.set(openWiFiTestDevice, openWiFiDeviceInterface, "ActiveConnection", dbus.ObjectPath("/org/freedesktop/NetworkManager/ActiveConnection/6"))
+						r.set(openWiFiTestDevice, nmDeviceInterface, "ActiveConnection", dbus.ObjectPath("/org/freedesktop/NetworkManager/ActiveConnection/6"))
 					}
 				}
 			},
@@ -197,8 +205,8 @@ func TestObserveOpenWiFiSSIDRejectsChangingEvidence(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			r := newOpenWiFiTestReader()
 			test.arm(r)
-			if got := observeOpenWiFiSSID(context.Background(), r); got != "" {
-				t.Fatalf("changing evidence returned SSID %q", got)
+			if link, _ := observeLinuxNetworkLink(context.Background(), r); link.OpenWiFiSSID != "" {
+				t.Fatalf("changing evidence returned SSID %q", link.OpenWiFiSSID)
 			}
 		})
 	}
@@ -217,8 +225,8 @@ func TestObserveOpenWiFiSSIDRejectsInvalidSSID(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			r := newOpenWiFiTestReader()
 			r.set(openWiFiTestAccessPt, openWiFiAccessPointInterface, "Ssid", test.value)
-			if got := observeOpenWiFiSSID(context.Background(), r); got != "" {
-				t.Fatalf("invalid SSID returned %q", got)
+			if link, _ := observeLinuxNetworkLink(context.Background(), r); link.OpenWiFiSSID != "" {
+				t.Fatalf("invalid SSID returned %q", link.OpenWiFiSSID)
 			}
 		})
 	}

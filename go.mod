@@ -1,4 +1,4 @@
-module github.com/opensoha/soha-app
+module github.com/opensoha/soha-connect
 
 go 1.27.4
 

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
 func (runtimeAPI *appRuntime) handleAdmission(writer http.ResponseWriter, request *http.Request, action string) {

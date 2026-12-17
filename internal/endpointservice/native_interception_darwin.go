@@ -942,6 +942,40 @@ func (p *darwinNativePlatform) verifyExit(dest netip.Addr, exit nativeExit) erro
 	}
 	return nil
 }
+func (s *DarwinSystem) dialVPNDNS(ctx context.Context, network string, remote netip.AddrPort, name string) (net.Conn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.device == nil || s.expected == nil || s.name != name {
+		return nil, errDarwinNative
+	}
+	interfaces, err := darwinNativeInterfaces()
+	if err != nil {
+		return nil, err
+	}
+	snapshot := nativeSnapshot{}
+	for _, iface := range interfaces {
+		if iface.Name == name && iface.Kind == "tunnel" {
+			snapshot.Interfaces = append(snapshot.Interfaces, iface)
+		}
+	}
+	if len(snapshot.Interfaces) != 1 {
+		return nil, errDarwinNative
+	}
+	route, err := darwinNativeLookup(remote.Addr(), snapshot.Interfaces[0])
+	if err != nil {
+		return nil, err
+	}
+	snapshot.Routes = []nativeRoute{route}
+	p := darwinNativePlatform{calls: darwinNativeCalls{interfaces: darwinNativeInterfaces, lookup: darwinNativeLookup, bind: darwinNativeBind}}
+	wg := s.expected.Readback()
+	wg.Routes = s.expected.Routes
+	exit, err := p.SelectExit(ctx, remote.Addr(), snapshot, wg)
+	if err != nil || !exit.ViaWG {
+		return nil, errors.Join(err, errDarwinNative)
+	}
+	return dialBoundVPNDNS(ctx, network, remote, p.Control(exit))
+}
+
 func (p *darwinNativePlatform) Control(exit nativeExit) func(string, string, syscall.RawConn) error {
 	return func(network, address string, raw syscall.RawConn) error {
 		if network != "tcp4" && network != "tcp6" && network != "udp4" && network != "udp6" {

@@ -1,12 +1,24 @@
 import { useId, useState } from 'react'
-import { Alert, Button, Radio, Select } from 'antd'
-import { GlobalOutlined, LoadingOutlined, PoweroffOutlined } from '@ant-design/icons'
+import { Alert, Button, Select } from 'antd'
+import { GlobalOutlined, LoadingOutlined, PoweroffOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createVPNIntent, getVPNConnectionOptions, getVPNCurrentConnection } from '@/api'
+import { captureServerRequestScope, createVPNIntent, getVPNConnectionOptions, getVPNCurrentConnection } from '@/api'
 import { connectNetwork, disconnectNetwork, getNetworkStatus } from '@/native/host'
+import { ConnectionStage } from '@/components/connection-stage'
 import { useAppStore } from '@/store'
 import { useText } from '@/i18n'
 import { useNetworkText } from '@/i18n/network-i18n'
+import { awaitingVPNPresence, canRecoverVPN, createVPNRecoveryPlan, vpnRecoveryScope } from '@/vpn-recovery'
+import './styles/vpn.css'
+
+type VPNOperation = {
+  disconnect: boolean
+  needsCleanup: boolean
+  targetProfile?: string
+  targetSelection: string
+  deviceId: string
+  isCurrent: () => boolean
+}
 
 function LatencyIndicator({ reading }: { reading: { text: string; ms?: number } }) {
   const bars = reading.ms == null ? 0 : reading.ms <= 50 ? 3 : reading.ms <= 100 ? 2 : 1
@@ -33,7 +45,9 @@ export function ManagedVPNPanel() {
   const [pendingChoice, setPendingChoice] = useState<{ profileId: string; selection: string } | null>(null)
   const [switching, setSwitching] = useState(false)
   const setRecovery = useAppStore(s => s.setVPNRecovery)
-  const connectingOperations = useIsMutating({mutationKey:["vpn-connect"]})
+  const recoveryPlan = useAppStore(s => s.vpnRecovery)
+  const recoveryScope = useAppStore(vpnRecoveryScope)
+  const connectingOperations = useIsMutating({ mutationKey: ['vpn-connect'] })
   const supported = host?.app.platform === 'windows' || host?.app.platform === 'darwin'
   const statusQuery = useQuery({ queryKey: ['network-status'], queryFn: getNetworkStatus, enabled: supported, retry: false, refetchInterval: 5000, refetchIntervalInBackground: false })
   const status = statusQuery.data
@@ -57,36 +71,80 @@ export function ManagedVPNPanel() {
     pendingChoice && pendingChoice.profileId === profile?.profileId
       ? allowedEntrance(pendingChoice.selection)
       : liveSelection
-  const hasPendingSwitch = active && Boolean(profile) && (!editingActiveProfile || selectedEntrance !== liveSelection)
+  const hasPendingSwitch = active && Boolean(profile) && (profile?.profileId !== activeProfileId || selectedEntrance !== liveSelection)
+  const waitingToRecover = recoveryPlan?.scope === recoveryScope && recoveryPlan.attempts < recoveryPlan.max &&
+    Boolean(status && (canRecoverVPN(recoveryPlan, status) || awaitingVPNPresence(recoveryPlan, status)))
   const operation = useMutation({
     mutationKey: ['vpn-connect'],
-    mutationFn: async ({ disconnect = false, automatic = false, targetProfile = profile?.profileId, targetSelection = selectedEntrance }: { disconnect?: boolean; automatic?: boolean; targetProfile?: string; targetSelection?: string } = {}) => {
-      if (!automatic) setRecovery(null)
-      if (disconnect || active || status?.state === 'degraded') {
+    mutationFn: async ({ disconnect, needsCleanup, targetProfile, targetSelection, deviceId, isCurrent }: VPNOperation) => {
+      if (!isCurrent()) return
+      setRecovery(null)
+      if (needsCleanup) {
         const cleared = await disconnectNetwork()
+        if (!isCurrent()) return
         client.setQueryData(['network-status'], cleared)
         if (cleared.state !== 'disconnected') throw new Error(net.vpnPreviousCleanupIncomplete)
         if (disconnect) return cleared
       }
-      if (!profile || !targetProfile || !deviceId) throw new Error(text.networkVPNWaitingPolicy)
+      if (!targetProfile || !deviceId) throw new Error(text.networkVPNWaitingPolicy)
       const intent = await createVPNIntent({ deviceId, profileId: targetProfile, selection: targetSelection === 'auto' ? 'auto' : 'manual', ...(targetSelection === 'auto' ? {} : { gatewayId: targetSelection }) })
+      if (!isCurrent()) return
       const result = await connectNetwork({ intentId: intent.intentId, intentToken: intent.token, requestId: crypto.randomUUID() })
-      if (result.failoverOnDisconnect && !automatic) setRecovery({ profileId: targetProfile, selection: targetSelection || 'auto', max: result.maxAttempts || 1, cooldown: Math.max(5, result.retryCooldownSeconds || 30), failures: 0, attempts: 0, nextAt: 0 })
+      if (!isCurrent()) return
+      setRecovery(createVPNRecoveryPlan(recoveryScope, targetProfile, targetSelection, result))
       return result
     },
-    onSuccess: result => {
+    onSuccess: (result, { isCurrent }) => {
+      if (!result || !isCurrent()) return
       setPendingChoice(null)
       client.setQueryData(['network-status'], result)
     },
-    onSettled: () => { setSwitching(false); void client.invalidateQueries({ queryKey: ['network-status'] }); void client.invalidateQueries({ queryKey: ['vpn-current'] }) },
+    onSettled: (_result, _error, { isCurrent }) => {
+      setSwitching(false)
+      if (!isCurrent()) return
+      void client.invalidateQueries({ queryKey: ['network-status'] })
+      void client.invalidateQueries({ queryKey: ['vpn-current'] })
+    },
   })
+  const runOperation = (disconnect = false) => {
+    const sameSession = captureServerRequestScope()
+    operation.mutate({
+      disconnect,
+      needsCleanup,
+      targetProfile: profile?.profileId,
+      targetSelection: selectedEntrance,
+      deviceId,
+      isCurrent: () => {
+        const state = useAppStore.getState()
+        return sameSession() && Boolean(user) && state.session?.user.userId === user &&
+          state.host?.serverUrl === host?.serverUrl && state.host?.app.deviceId === host?.app.deviceId
+      },
+    })
+  }
+  const operationError = operation.variables?.isCurrent() ? operation.error : null
   const busy = connectingOperations > 0 || operation.isPending || status?.state === 'connecting'
   const actual = activeProfile?.candidates.find(c => c.gatewayId === status?.gatewayId)
   const activeServer = connected ? actual?.name || details?.gatewayName || status?.gatewayId : undefined
-  const serverLabel = (editingActiveProfile && activeServer) || profile?.candidates.find(c => c.gatewayId === selectedEntrance)?.name || net.vpnAutomatic
-  const serverField = connected && !editingActiveProfile ? net.vpnTargetServer : net.vpnCurrentServer
+  const previousGateway = status?.recoveryPreviousGatewayId
+  const previousServer = previousGateway ?
+    profiles.find(entry => entry.profileId === status?.profileId)?.candidates.find(candidate => candidate.gatewayId === previousGateway)?.name ||
+    previousGateway : null
+  const selectionReasons: Record<string, string> = {
+    auto_latency: net.vpnSelectedByLatency,
+    auto_provider: net.vpnSelectedByProvider,
+    auto_priority: net.vpnSelectedByPriority,
+    manual_gateway_selected: net.vpnSelectedManually,
+    measurements_unavailable_priority_fallback: net.vpnMeasurementFallback,
+    manual_fallback_to_auto: net.vpnManualFallback,
+    auto_gateway_retry: net.vpnAutomaticFallback,
+  }
+  const selectionResult = connected && status?.selectionReason && Object.prototype.hasOwnProperty.call(selectionReasons, status.selectionReason)
+    ? selectionReasons[status.selectionReason]
+    : null
   const canConnect = supported && !busy && statusQuery.isSuccess && Boolean(profile?.available)
-  const measuredAtMs = status?.probeMeasuredAt ? Date.parse(status.probeMeasuredAt) : NaN
+  const measuredAtMs = status?.probeMeasuredAt && (!status.profileId || status.profileId === profile?.profileId)
+    ? Date.parse(status.probeMeasuredAt)
+    : NaN
   const measuredAgeSeconds = Number.isFinite(measuredAtMs) ? Math.max(0, Math.floor((Date.now() - measuredAtMs) / 1000)) : null
   const measuredLabel = status?.demo
     ? net.vpnSimulatedLatency
@@ -96,9 +154,8 @@ export function ManagedVPNPanel() {
         ? net.vpnStale
         : `${net.vpnLastMeasuredAgo} ${measuredAgeSeconds}${net.vpnSecondsAgo}`
   const latency = (id: string): { text: string; ms?: number } => {
-    const measuredAt = status?.probeMeasuredAt ? Date.parse(status.probeMeasuredAt) : NaN
-    if (!Number.isFinite(measuredAt)) return { text: net.vpnNotMeasured }
-    if (Date.now() - measuredAt > 60000) return { text: net.vpnStale }
+    if (measuredAgeSeconds === null) return { text: net.vpnNotMeasured }
+    if (measuredAgeSeconds > 60) return { text: net.vpnStale }
     const result = status?.probeResults?.find(sample => sample.gatewayId === id)
     if (!result) return { text: net.vpnNotMeasured }
     const samples = result.rttSamplesMs.filter(value => Number.isFinite(value) && value >= 0).sort((a, b) => a - b)
@@ -109,64 +166,102 @@ export function ManagedVPNPanel() {
     ...candidate,
     reading: candidate.available ? latency(candidate.gatewayId) : { text: net.vpnUnavailable },
   })) ?? []
-  const fastest = profile?.selectionStrategy === 'latency'
-    ? candidates.reduce<{ text: string; ms?: number } | undefined>((best, { reading }) =>
-      reading.ms != null && (best?.ms == null || reading.ms < best.ms) ? reading : best, undefined)
+  const activeLatency = editingActiveProfile && status?.selection === 'auto'
+    ? candidates.find(candidate => candidate.gatewayId === status.gatewayId)?.reading
     : undefined
   const autoPolicy = profile?.selectionStrategy === 'latency' ? net.vpnLatencyFirst
     : profile?.selectionStrategy === 'provider' ? net.vpnProviderFirst : net.vpnPriority
+  const entrances = [
+    {
+      value: 'auto',
+      label: net.vpnAutoSelectTitle,
+      meta: [autoPolicy, measuredLabel].join(' · '),
+      reading: activeLatency,
+      live: false,
+      disabled: false,
+    },
+    ...candidates.map(candidate => ({
+      value: candidate.gatewayId,
+      label: candidate.name,
+      meta: [candidate.region !== candidate.name && candidate.region, candidate.providerName || candidate.providerCode].filter(Boolean).join(' · '),
+      reading: candidate.reading,
+      live: editingActiveProfile && status?.gatewayId === candidate.gatewayId,
+      disabled: !profile?.allowManualSelection || !candidate.available,
+    })),
+  ]
+  const renderEntrance = (entry: typeof entrances[number], expanded: boolean) => (
+    <span className="vpn-node">
+      {entry.value === 'auto' ? <span className="vpn-auto-badge">AUTO</span> : null}
+      <span className="vpn-node-info">
+        <span>{entry.label}</span>
+        {expanded && entry.meta ? <small>{entry.meta}</small> : null}
+      </span>
+      {expanded && entry.live ? <span className="vpn-connected-pill">{net.vpnActiveNodeBadge}</span> : null}
+      {entry.reading ? <LatencyIndicator reading={entry.reading} /> : null}
+    </span>
+  )
   const number = (value?: number, unit = '') => value == null ? net.vpnNotCollected : `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })}${unit}`
   const phase = status?.phase === 'measuring' ? net.vpnMeasuring : status?.phase === 'selecting' ? net.vpnSelectingEntrance : text.networkConnecting
   const connectionState = !supported ? text.networkVPNUnavailable
     : switching ? net.vpnSwitching
     : busy ? phase
-    : statusQuery.isPending || optionsQuery.isFetching ? text.checking
-    : statusQuery.isError ? text.networkServiceUnavailable
+    : statusQuery.isPending || optionsQuery.isLoading ? text.checking
+    : statusQuery.isError ? text.networkVPNUnavailable
     : connected ? text.networkConnected
+    : waitingToRecover ? net.vpnReconnectPending
     : !profile ? text.networkVPNWaitingPolicy : text.networkDisconnected
-  const connectionAction = needsCleanup ? text.networkDisconnect : text.networkConnect
-  const canToggleConnection = needsCleanup ? supported && !busy && !statusQuery.isError : canConnect
+  const connectionAction = waitingToRecover ? net.vpnCancelReconnect : needsCleanup ? text.networkDisconnect : text.networkConnect
+  const canToggleConnection = waitingToRecover ? supported && !busy
+    : needsCleanup ? supported && !busy && !statusQuery.isError : canConnect
   return <div className="vpn-content">
-    <section className="endpoint-hero-card" aria-label={text.networkVPNManaged}>
-      <div className="endpoint-hero-head">
-        <div className="endpoint-hero-identity">
-          <span aria-hidden="true" className={`endpoint-hero-badge${connected ? ' is-connected' : busy ? ' is-busy' : ''}`}>
-            <GlobalOutlined />
-            <span className="endpoint-hero-dot" />
-          </span>
-          <div className="endpoint-hero-copy">
-            <div className="endpoint-hero-title-row">
-              <h2>{profile?.name || text.networkVPNManaged}</h2>
-              <span className={`endpoint-state-pill${connected ? ' is-connected' : ''}`} id={connectionStateId} role="status">
-                {connectionState}
-              </span>
-            </div>
-            <div className="endpoint-hero-sub">
-              {profiles.length > 1 || (!profile && profiles.length > 0) ? (
-                <Select
-                  aria-label={net.vpnConnectionProfile}
-                  className="vpn-profile-select"
-                  disabled={busy}
-                  onChange={id => { setProfileId(id); setPendingChoice(null) }}
-                  options={profiles.map(p => ({ value: p.profileId, label: p.name }))}
-                  size="small"
-                  value={profile?.profileId}
-                />
-              ) : null}
-              {profile ? (
-                <div className="vpn-current-server">
-                  <span>{serverField}:</span>
-                  {selectedEntrance === 'auto' ? <span className="vpn-auto-badge">AUTO</span> : null}
-                  <strong>{serverLabel}</strong>
-                </div>
-              ) : null}
-              {activeServer && !editingActiveProfile ? (
-                <span className="vpn-connect-hint">{net.vpnCurrentServer} · {activeServer}</span>
-              ) : null}
-            </div>
+    <section aria-label={text.navVPN} className="connection-surface">
+      <ConnectionStage
+        icon={connected ? <SafetyCertificateOutlined /> : <GlobalOutlined />}
+        connected={connected}
+        state={connectionState}
+        stateId={connectionStateId}
+        detail={<>
+          {profiles.length > 1 || (!profile && profiles.length > 0) ? (
+            <Select
+              aria-label={net.vpnConnectionProfile}
+              disabled={busy}
+              onChange={id => { setProfileId(id); setPendingChoice(null) }}
+              options={profiles.map(p => ({ value: p.profileId, label: p.name }))}
+              placeholder={net.vpnConnectionProfile}
+              value={profile?.profileId}
+            />
+          ) : <span className="vpn-profile-name" title={profile?.name}>{profile?.name || text.networkVPNManaged}</span>}
+          {profile ? (
+            <Select
+              aria-label={net.vpnAccessPoint}
+              className="vpn-entrance-select"
+              disabled={busy || !profile.available}
+              listHeight={200}
+              virtual={false}
+              options={entrances}
+              optionRender={({ data }) => renderEntrance(data, true)}
+              labelRender={({ value }) => renderEntrance(entrances.find(entry => entry.value === value) ?? entrances[0], false)}
+              onChange={selection => setPendingChoice({ profileId: profile.profileId, selection })}
+              value={selectedEntrance}
+            />
+          ) : null}
+          {profile && !profile.allowManualSelection ? <small>{net.vpnManualDisabledHint}</small> : null}
+        </>}
+      >
+        {hasPendingSwitch ? (
+          <div className="vpn-switch-actions">
+            <Button disabled={busy} onClick={() => { setProfileId(''); setPendingChoice(null) }}>
+              {net.vpnResetSelection}
+            </Button>
+            <Button
+              disabled={!canConnect}
+              onClick={() => { setSwitching(true); runOperation() }}
+              type="primary"
+            >
+              {net.vpnConfirmSwitch}
+            </Button>
           </div>
-        </div>
-
+        ) : null}
         <Button
           aria-busy={busy}
           aria-describedby={connectionStateId}
@@ -175,144 +270,43 @@ export function ManagedVPNPanel() {
           data-connected={connected}
           disabled={!canToggleConnection}
           icon={busy ? <LoadingOutlined spin /> : <PoweroffOutlined />}
-          onClick={() => operation.mutate({ disconnect: needsCleanup })}
-          shape="round"
+          onClick={() => {
+            if (waitingToRecover) setRecovery(null)
+            else runOperation(needsCleanup)
+          }}
           size="large"
-          type={connected ? 'default' : 'primary'}
+          type={connected || waitingToRecover ? 'default' : 'primary'}
         >
-          {canToggleConnection ? connectionAction : connectionState}
+          {connectionAction}
         </Button>
-      </div>
+      </ConnectionStage>
 
-      {active ? (
-        <dl className="network-link-details endpoint-hero-metrics" aria-label={text.networkStatus}>
-          <div><dt>{net.vpnTunnelIP}</dt><dd>{status?.tunnelIP || details?.tunnelIP || '—'}</dd></div>
-          <div><dt>{net.vpnSessionDuration}</dt><dd>{status?.connectedAt ? `${Math.max(0, Math.floor((Date.now()-Date.parse(status.connectedAt))/1000))} s` : '—'}</dd></div>
-          <div><dt>{net.vpnTransferRate}</dt><dd>{number(details?.uploadBytesPerSecond == null ? undefined : details.uploadBytesPerSecond / 1024, ' KiB/s')} / {number(details?.downloadBytesPerSecond == null ? undefined : details.downloadBytesPerSecond / 1024, ' KiB/s')}</dd></div>
+      {active || previousServer ? (
+        <dl className="network-status-values vpn-connection-facts" aria-label={text.networkStatus}>
+          {activeServer ? (
+            <div>
+              <dt>{net.vpnCurrentServer}</dt>
+              <dd className="vpn-connection-server">
+                {status?.selection === 'auto' ? <span className="vpn-auto-badge">AUTO</span> : null}
+                <span>{activeServer}</span>
+              </dd>
+            </div>
+          ) : null}
+          {selectionResult ? <div><dt>{net.vpnSelectionResult}</dt><dd>{selectionResult}</dd></div> : null}
+          {previousServer ? <div><dt>{net.vpnPreviousServer}</dt><dd>{previousServer}</dd></div> : null}
+          {active ? <>
+            <div><dt>{net.vpnTunnelIP}</dt><dd>{status?.tunnelIP || details?.tunnelIP || '—'}</dd></div>
+            <div><dt>{net.vpnSessionDuration}</dt><dd>{status?.connectedAt ? `${Math.max(0, Math.floor((Date.now()-Date.parse(status.connectedAt))/1000))} s` : '—'}</dd></div>
+            <div><dt>{net.vpnTransferRate}</dt><dd>{number(details?.uploadBytesPerSecond == null ? undefined : details.uploadBytesPerSecond / 1024, ' KiB/s')} / {number(details?.downloadBytesPerSecond == null ? undefined : details.downloadBytesPerSecond / 1024, ' KiB/s')}</dd></div>
+          </> : null}
         </dl>
       ) : null}
     </section>
 
-    {profile ? (
-      <section className="vpn-access-points-card" aria-label={net.vpnAccessPoint}>
-        <div className="vpn-access-points-header">
-          <div className="vpn-access-points-heading">
-            <div className="vpn-access-points-title-row">
-              <h3>{net.vpnAccessPoint}</h3>
-              <span className="vpn-access-points-count">
-                {candidates.length} {net.vpnAccessPointCount}
-              </span>
-            </div>
-            <span className="vpn-access-points-meta">
-              {net.vpnAutoStrategyLabel} · {autoPolicy} · {measuredLabel}
-            </span>
-          </div>
-          {active ? (
-            <div className="vpn-access-points-actions">
-              {hasPendingSwitch ? (
-                <Button
-                  disabled={busy}
-                  onClick={() => setPendingChoice(null)}
-                  size="small"
-                  type="text"
-                >
-                  {net.vpnResetSelection}
-                </Button>
-              ) : null}
-              <Button
-                disabled={!canConnect || selectedEntrance !== allowedEntrance(selectedEntrance)}
-                onClick={() => {
-                  setSwitching(true)
-                  operation.mutate({ targetProfile: profile.profileId, targetSelection: selectedEntrance })
-                }}
-                shape="round"
-                size="small"
-                type={hasPendingSwitch ? 'primary' : 'default'}
-              >
-                {net.vpnConfirmSwitch}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-        {!profile.allowManualSelection ? (
-          <p className="vpn-policy-hint">{net.vpnManualDisabledHint}</p>
-        ) : null}
-        <Radio.Group
-          aria-label={net.vpnAccessPoint}
-          className="vpn-entrance-grid"
-          disabled={busy || !profile.available}
-          onChange={event => setPendingChoice({ profileId: profile.profileId, selection: event.target.value })}
-          value={selectedEntrance}
-        >
-          <Radio className="vpn-entrance-card is-auto" value="auto">
-            <div className="vpn-entrance-main">
-              <div className="vpn-entrance-title">
-                <span className="vpn-auto-badge">AUTO</span>
-                <strong>{net.vpnAutoSelectTitle}</strong>
-                {editingActiveProfile && status?.selection !== 'manual' && activeServer ? (
-                  <span className="vpn-connected-pill">
-                    {net.vpnActiveNodeBadge} · {activeServer}
-                  </span>
-                ) : null}
-              </div>
-              <small>{autoPolicy}</small>
-            </div>
-            {fastest ? <LatencyIndicator reading={fastest} /> : null}
-          </Radio>
-          {candidates.map(candidate => {
-            const isLiveNode = connected && status?.gatewayId === candidate.gatewayId
-            const candidateMeta = [candidate.region, candidate.providerName || candidate.providerCode].filter(Boolean).join(' · ')
-            return (
-              <Radio
-                className={`vpn-entrance-card${isLiveNode ? ' is-live' : ''}`}
-                disabled={!profile.allowManualSelection || !candidate.available}
-                key={candidate.gatewayId}
-                value={candidate.gatewayId}
-              >
-                <div className="vpn-entrance-main">
-                  <div className="vpn-entrance-title">
-                    <strong>{candidate.name}</strong>
-                    {isLiveNode ? <span className="vpn-connected-pill">{net.vpnActiveNodeBadge}</span> : null}
-                  </div>
-                  {candidateMeta ? <small>{candidateMeta}</small> : null}
-                </div>
-                <LatencyIndicator reading={candidate.reading} />
-              </Radio>
-            )
-          })}
-        </Radio.Group>
-      </section>
-    ) : (
-      <section className="vpn-access-points-card vpn-access-points-empty" aria-label={net.vpnAccessPoint}>
-        <div className="vpn-access-points-header">
-          <div className="vpn-access-points-heading">
-            <div className="vpn-access-points-title-row">
-              <h3>{net.vpnAccessPoint}</h3>
-              <span className="vpn-access-points-count">{text.networkVPNWaitingPolicy}</span>
-            </div>
-          </div>
-        </div>
-        <div aria-hidden="true" className="vpn-empty-skeleton-grid">
-          <div className="vpn-empty-tile is-auto">
-            <span className="vpn-skeleton-bar" style={{ width: '42%' }} />
-            <span className="vpn-skeleton-bar" style={{ width: '64px' }} />
-          </div>
-          <div className="vpn-empty-tile">
-            <span className="vpn-skeleton-bar" style={{ width: '58%' }} />
-            <span className="vpn-skeleton-bar" style={{ width: '44px' }} />
-          </div>
-          <div className="vpn-empty-tile">
-            <span className="vpn-skeleton-bar" style={{ width: '52%' }} />
-            <span className="vpn-skeleton-bar" style={{ width: '44px' }} />
-          </div>
-        </div>
-        <p className="vpn-empty-caption">
-          <strong>{net.vpnEmptyNodesTitle}</strong> — {net.vpnEmptyNodesHint}
-        </p>
-      </section>
-    )}
     {!supported ? <Alert title={text.networkWindowsOnly} showIcon type="info" /> : null}
-    {optionsQuery.isError || operation.isError ? <Alert showIcon type="error" title={(optionsQuery.error || operation.error)?.message} action={<Button size="small" onClick={() => optionsQuery.refetch()}>{text.retry}</Button>} /> : null}
-    {status?.diagnostic ? <Alert showIcon type="warning" title={status.diagnostic} /> : null}
+    {optionsQuery.isError || operationError ? <Alert showIcon type="error" title={(optionsQuery.error || operationError)?.message} action={<Button size="small" onClick={() => optionsQuery.refetch()}>{text.retry}</Button>} /> : null}
+    {status?.diagnostic && !waitingToRecover ? (
+      <Alert showIcon type="warning" title={status.diagnostic === 'vpn_network_changed_during_selection' ? net.vpnNetworkChangedDuringSelection : status.diagnostic} />
+    ) : null}
   </div>
 }

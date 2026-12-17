@@ -12,6 +12,7 @@ import (
 )
 
 const task112DemoServer = "http://127.0.0.1:18112"
+const task112DemoSoftwarePath = "/app/v1/software"
 
 func validateTask112Demo() error {
 	if os.Getenv("SOHA_APP_PROFILE") != "task112-demo" || os.Getenv("SOHA_APP_NATIVE_NETWORK") != "disabled" || os.Getenv("SOHA_SERVER_URL") != task112DemoServer || len(os.Getenv("SOHA_TASK112_DEMO_KEY")) < 24 {
@@ -30,6 +31,11 @@ func wrapTask112Demo(runtime http.Handler) http.Handler {
 			if contentType != "" {
 				request.Out.Header.Set("Content-Type", contentType)
 			}
+			if isTask112DemoSoftwarePath(request.In.URL.Path) {
+				if authorization := request.In.Header.Get("Authorization"); authorization != "" {
+					request.Out.Header.Set("Authorization", authorization)
+				}
+			}
 			request.Out.Header.Set("X-Soha-Demo-Key", os.Getenv("SOHA_TASK112_DEMO_KEY"))
 			request.Out.Header["User-Agent"] = nil
 		},
@@ -44,9 +50,13 @@ type task112DemoHandler struct {
 }
 
 func (handler *task112DemoHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	if strings.HasPrefix(request.URL.Path, "/app/v1/network/") {
+	if strings.HasPrefix(request.URL.Path, "/app/v1/network/") || isTask112DemoSoftwarePath(request.URL.Path) {
 		handler.proxy.ServeHTTP(writer, request)
 		return
 	}
 	handler.runtime.ServeHTTP(writer, request)
+}
+
+func isTask112DemoSoftwarePath(path string) bool {
+	return path == task112DemoSoftwarePath || strings.HasPrefix(path, task112DemoSoftwarePath+"/")
 }

@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { assistantEn, assistantZh } from "@/i18n/assistant-i18n";
 import { networkEn, networkZh } from "@/i18n/network-i18n";
 import { portalExtraEn, portalExtraZh } from "@/i18n/portal-extra-i18n";
 import { spaceEn, spaceZh } from "@/i18n/space-i18n";
@@ -55,13 +54,6 @@ describe("network text dictionary", () => {
   });
 });
 
-describe("assistant text dictionary", () => {
-  it("pairs every Chinese key with one non-empty English string", () => {
-    expect(Object.keys(assistantZh).length).toBeGreaterThan(30);
-    expectSameNonEmptyStrings(assistantZh, assistantEn);
-  });
-});
-
 describe("space text dictionary", () => {
   it("pairs every Chinese key with one non-empty English string and preserves activity copy", () => {
     expect(Object.keys(spaceZh).length).toBeGreaterThan(40);
@@ -72,7 +64,7 @@ describe("space text dictionary", () => {
 
 describe("portal extra text dictionary", () => {
   it("pairs every Chinese key with one non-empty English string", () => {
-    expect(Object.keys(portalExtraZh).length).toBeGreaterThan(100);
+    expect(portalExtraZh.mfaTitle).toBe("账号安全");
     expectSameNonEmptyStrings(portalExtraZh, portalExtraEn);
   });
 });

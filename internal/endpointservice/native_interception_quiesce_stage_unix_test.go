@@ -51,7 +51,7 @@ func (a *nativeStageAPI) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/version" {
-		json.NewEncoder(w).Encode(map[string]string{"version": "Mihomo Meta v1.19.30"})
+		json.NewEncoder(w).Encode(map[string]any{"version": nativeMihomoVersion, "meta": true})
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/configs" {
@@ -61,7 +61,11 @@ func (a *nativeStageAPI) serve(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		tun := a.tun
 		a.mu.Unlock()
-		json.NewEncoder(w).Encode(map[string]any{"mixed-port": d.MixedPort, "port": d.HTTPPort, "socks-port": d.SOCKSPort, "redir-port": d.RedirectPort, "tproxy-port": d.TProxyPort, "mode": d.Mode, "allow-lan": d.AllowLAN, "bind-address": d.BindAddress, "ipv6": d.IPv6, "tun": tun})
+		raw, _ := json.Marshal(tun)
+		var fields map[string]any
+		_ = json.Unmarshal(raw, &fields)
+		fields["dns-mode"] = tun.DNSMode
+		json.NewEncoder(w).Encode(map[string]any{"mixed-port": d.MixedPort, "port": d.HTTPPort, "socks-port": d.SOCKSPort, "redir-port": d.RedirectPort, "tproxy-port": d.TProxyPort, "mode": d.Mode, "allow-lan": d.AllowLAN, "bind-address": d.BindAddress, "ipv6": d.IPv6, "tun": fields})
 		return
 	}
 	if r.Method == "PATCH" && r.URL.Path == "/configs" {
@@ -88,7 +92,7 @@ func (a *nativeStageAPI) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(400)
 			return
 		}
-		defaults := nativeQuiesceState(MihomoConfiguration{DNSMode: "disabled"})
+		defaults := nativeQuiesceState(nativeMihomoVersion, MihomoConfiguration{DNSMode: "disabled"})
 		document := struct {
 			Tun nativeTunReadback `yaml:"tun"`
 			DNS struct {
@@ -214,13 +218,13 @@ func nativeStageFixture(t *testing.T) (*CoordinatedExecutor, *MihomoController, 
 	}
 	processController, _ := processFixture(t)
 	process := processController.process
-	raw := []byte("#!/bin/sh\ncase \"$1\" in\n-v) echo Mihomo Meta v1.19.30; exit 0;;\n-t) exit 0;;\nesac\nexec sleep 60\n")
+	raw := []byte("#!/bin/sh\ncase \"$1\" in\n-v) echo Mihomo Meta " + nativeMihomoVersion + "; exit 0;;\n-t) exit 0;;\nesac\nexec sleep 60\n")
 	if err = os.WriteFile(process.config.Binary, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
 	hash := sha256.Sum256(raw)
 	process.config.SHA256 = hex.EncodeToString(hash[:])
-	process.config.Version = "Mihomo Meta v1.19.30"
+	process.config.Version = "Mihomo Meta " + nativeMihomoVersion
 	controller.process = process
 	e, base, peer := nativeTestExecutor(t)
 	p := &nativeStagePlatform{nativeTestPlatform: base, endpoint: netip.MustParseAddrPort(strings.TrimPrefix(server.URL, "http://")), process: process}
@@ -282,6 +286,28 @@ func TestNativeInterceptionQuiescePlanBeforeNativePUTAndOrdinaryRestore(t *testi
 	after := e.Verify(context.Background(), desired, time.Now())
 	if after.Status != "applied" || after.ReadbackHash != before.ReadbackHash {
 		t.Fatal("ordinary mode regression", after)
+	}
+}
+func TestNativeInterceptionSwitchStartsNewOwnedProcessBeforeCapture(t *testing.T) {
+	e, controller, platform, api, peer, _ := nativeStageFixture(t)
+	api.native.Store(true)
+	active, err := e.SetInterception(t.Context(), peer, InterceptionIntent{RequestID: "native-first", SystemProxy: true})
+	api.native.Store(false)
+	if err != nil || active.State != interceptionActive {
+		t.Fatal(active, err)
+	}
+	oldEpoch := controller.ProcessStatus().ProcessEpoch
+	nextPeer := NativePeer{owner: peer.owner, pid: peer.pid, session: &nativeTestSession{owner: peer.owner}}
+	next, err := e.SetInterception(t.Context(), nextPeer, InterceptionIntent{
+		RequestID: "native-reconfigure", SystemProxy: true, ExpectedGeneration: active.Generation,
+	})
+	if err != nil || next.State != interceptionActive || !next.SystemProxy || next.Generation != active.Generation+1 {
+		t.Fatal(next, err)
+	}
+	newProcess := controller.ProcessStatus()
+	if newProcess.State != "running" || newProcess.ProcessEpoch == oldEpoch ||
+		newProcess.ProcessEpoch != platform.record.Proof.ProcessEpoch || e.native.session != nextPeer.session {
+		t.Fatal("takeover was not bound to the newly started engine")
 	}
 }
 func TestNativeInterceptionQuiesceStagingCancellationAndUnknownPUT(t *testing.T) {

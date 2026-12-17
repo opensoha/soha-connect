@@ -316,3 +316,127 @@ func installerFileName(platform string) string {
 		return "verified-tool.AppImage"
 	}
 }
+
+func TestSoftwareListShowsLatestCompatibleVersionAndLocalUpdateStatus(t *testing.T) {
+	fileName := installerFileName(runtime.GOOS)
+	if runtime.GOOS == "linux" {
+		fileName = "reports.deb"
+	}
+
+	makePackage := func(id, version, platform, name string) serverSoftwarePackage {
+		return serverSoftwarePackage{
+			ID: id, SoftwareID: "com.example.reports", Name: name, Publisher: "Example",
+			Version: version, Platform: platform, Arch: runtime.GOARCH, FileName: fileName,
+			SHA256: strings.Repeat("a", 64), SizeBytes: 10,
+		}
+	}
+	current := makePackage("current", "2.10.0", runtime.GOOS, "Reports")
+	old := makePackage("old", "2.9.0", runtime.GOOS, "Reports")
+	foreignArch := makePackage("foreign", "3.0.0", runtime.GOOS, "Reports")
+	foreignArch.Arch = "other"
+	opaque := makePackage("opaque", "enterprise-r7", runtime.GOOS, "Reports")
+	unknown := makePackage("unknown", "1.0.0", runtime.GOOS, "Different product")
+	unknown.SoftwareID = "com.example.unknown"
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/api/v1/software/packages" || request.Header.Get("Authorization") != "Bearer test" {
+			t.Errorf("unexpected catalog request: %s", request.URL)
+			http.Error(writer, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		switch request.URL.Query().Get("cursor") {
+		case "":
+			_ = json.NewEncoder(writer).Encode(map[string]any{"items": []serverSoftwarePackage{old, foreignArch}, "nextCursor": "next"})
+		case "next":
+			_ = json.NewEncoder(writer).Encode(map[string]any{"items": []serverSoftwarePackage{current, opaque, unknown}})
+		default:
+			t.Errorf("unexpected cursor: %s", request.URL)
+			http.Error(writer, "unexpected cursor", http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	catalog, err := newServerSoftwareCatalog(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	library := newSoftwareLibrary(catalog)
+	index := make(installedSoftwareVersions)
+	key := installationKey(softwareCatalogItem{
+		SoftwareID: current.SoftwareID, Name: current.Name, Publisher: current.Publisher,
+	}, softwareArtifact{Platform: runtime.GOOS, FileName: fileName})
+	if key.name == "" {
+		t.Skip("native installation identity unavailable on this target")
+	}
+	library.installedSoftware = func(context.Context) installedSoftwareVersions { return index }
+
+	for _, test := range []struct {
+		name      string
+		installed string
+		available bool
+	}{
+		{name: "older local version is upgradable", installed: "2.9.0", available: true},
+		{name: "latest already installed", installed: "2.10.0", available: false},
+		{name: "newer installation is current", installed: "3.0.0", available: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			index[key] = test.installed
+			request := httptest.NewRequest(http.MethodGet, "/app/v1/software", nil)
+			request.Header.Set("Authorization", "Bearer test")
+			response := httptest.NewRecorder()
+			library.ServeHTTP(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("list failed: %d %s", response.Code, response.Body.String())
+			}
+			var list softwareListResponse
+			if err := json.NewDecoder(response.Body).Decode(&list); err != nil {
+				t.Fatal(err)
+			}
+			if len(list.Items) != 3 || list.Items[0].ID != current.ID || list.Items[1].ID != opaque.ID || list.Items[2].ID != unknown.ID {
+				t.Fatalf("unexpected compatible package selection: %#v", list.Items)
+			}
+			pkg := list.Items[0]
+			if pkg.InstalledVersion != test.installed || pkg.UpdateAvailable == nil || *pkg.UpdateAvailable != test.available {
+				t.Fatalf("installed match = %#v, want %s and updateAvailable %t", pkg, test.installed, test.available)
+			}
+			if pkg := list.Items[1]; pkg.InstalledVersion != test.installed || pkg.UpdateAvailable != nil {
+				t.Fatalf("opaque version produced a definite upgrade conclusion: %#v", pkg)
+			}
+			if pkg := list.Items[2]; pkg.InstalledVersion != "" || pkg.UpdateAvailable != nil {
+				t.Fatalf("unmatched package claimed an installation: %#v", pkg)
+			}
+		})
+	}
+}
+
+func TestServerSoftwareCatalogRejectsRepeatedCursor(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(`{"items":[],"nextCursor":"repeated"}`))
+	}))
+	defer server.Close()
+	catalog, err := newServerSoftwareCatalog(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.List(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "invalid server software catalog cursor") {
+		t.Fatalf("expected a repeated cursor error, got %v", err)
+	}
+}
+
+func TestInstalledSoftwareRejectsConflictingPackageIdentities(t *testing.T) {
+	first := compatibleSoftware{
+		item:     softwareCatalogItem{SoftwareID: "app-a", Name: "Editor", Publisher: "Example"},
+		artifact: softwareArtifact{Platform: "windows", FileName: "editor.msi"},
+	}
+	key := installationKey(first.item, first.artifact)
+	installed := installedSoftwareVersions{key: "1.2.3"}
+	other := first
+	other.item.ID = "new-package"
+	installed.excludeAmbiguousPackages([]compatibleSoftware{first, other})
+	if installed[key] != "1.2.3" {
+		t.Fatal("same application was treated as a conflict")
+	}
+	other.item.SoftwareID = "app-b"
+	installed.excludeAmbiguousPackages([]compatibleSoftware{first, other})
+	if installed[key] != "" {
+		t.Fatal("different software ids matched the same uninstall entry")
+	}
+}

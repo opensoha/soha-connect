@@ -216,7 +216,7 @@ export function ConnectionPage() {
     <div className="auth-screen connection-screen" data-platform={host?.app.platform}>
       <WindowDragStrip />
       <main className="auth-main connection-main">
-        <section className="auth-panel connection-panel soha-glass-chrome">
+        <section className="auth-panel connection-panel soha-solid-surface">
           <div className="auth-brand-row">
             <img alt="" aria-hidden="true" className="brand-mark" src="/logo.svg" />
             <strong>{text.appName}</strong>
@@ -402,7 +402,7 @@ export function LoginPage() {
     <div className="auth-screen login-screen" data-platform={host?.app.platform}>
       <WindowDragStrip />
       <main className="auth-main login-main">
-        <section className="auth-panel login-panel soha-glass-chrome">
+        <section className="auth-panel login-panel soha-solid-surface">
           <div className="auth-brand-row">
             {branding.loginLogoUrl ? (
               <img alt="" className="login-logo" src={branding.loginLogoUrl} />

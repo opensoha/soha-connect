@@ -1,5 +1,6 @@
-"""Targeted contract tests for the Windows MSI authoring and staging inputs."""
+"""Contract tests for Windows package metadata, MSI authoring, and staging inputs."""
 
+import json
 import unittest
 import uuid
 import xml.etree.ElementTree as xml
@@ -8,6 +9,30 @@ from package_nsis import BUILD, PAYLOAD_PATHS, msi_identity
 
 
 class TestMSIPackage(unittest.TestCase):
+    def test_windows_display_name_keeps_existing_installation_identity(self):
+        display_name = "Soha Connect"
+        version_info = json.loads((BUILD / "info.json").read_text(encoding="utf-8"))
+        self.assertEqual(version_info["info"]["0000"]["ProductName"], display_name)
+
+        nsis = (BUILD / "nsis/project.nsi").read_text(encoding="utf-8")
+        self.assertIn(f'!define INFO_PRODUCTNAME "{display_name}"', nsis)
+        self.assertIn('!define UNINST_KEY_NAME "OpenSohaSoha"', nsis)
+        self.assertIn(r'!define SOHA_INSTALL_DIR "$PROGRAMFILES64\OpenSoha\Soha"', nsis)
+
+        package = xml.parse(BUILD / "msi/Product.wxs").find("{*}Package")
+        self.assertEqual(package.get("Name"), display_name)
+        self.assertEqual(package.find(".//{*}Shortcut").get("Name"), display_name)
+        self.assertEqual(package.get("UpgradeCode"), "$(var.UpgradeCode)")
+
+        manifest = xml.parse(BUILD / "msix/app_manifest.xml")
+        self.assertEqual(manifest.findtext(".//{*}DisplayName"), display_name)
+        self.assertEqual(manifest.find(".//{*}VisualElements").get("DisplayName"), display_name)
+        self.assertEqual(manifest.find(".//{*}Identity").get("Name"), "com.opensoha.app")
+
+        template = xml.parse(BUILD / "msix/template.xml").find(".//{*}PackageInformation")
+        self.assertEqual(template.get("PackageDisplayName"), display_name)
+        self.assertEqual(template.get("PackageName"), "Soha")
+
     def test_product_codes_upgrade_by_channel_and_architecture(self):
         version, code, family = msi_identity("0.2.0", "amd64")
         self.assertEqual(version, "0.2.0")

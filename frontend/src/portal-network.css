@@ -1,506 +1,64 @@
-.portal-catalog-toolbar .portal-toolbar-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.portal-toolbar-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
-.portal-filter-chip.ant-tag {
-  margin-inline-end: 0;
-  border-radius: 999px;
-}
-
-.portal-catalog-toolbar .portal-categories {
-  gap: 6px;
-}
-
-.portal-categories .ant-btn {
-  height: auto;
-  min-height: 28px;
-  max-width: 100%;
-  padding-inline: 10px;
-  border-radius: 999px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.portal-categories .ant-btn[aria-pressed="true"] {
-  border-color: var(--primary);
-  color: var(--primary);
-  background: var(--primary-muted);
-  font-weight: 600;
-}
-
-.portal-grid.portal-tile-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 196px), 1fr));
-  gap: 12px;
-}
-
-.portal-grid.portal-tile-grid.compact {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr));
-}
-
-.portal-card-launch {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 18px;
-  align-content: start;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 100%;
-  padding: 12px;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-
-.portal-card-launch:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-
-.portal-card-launch:disabled {
-  cursor: progress;
-}
-
-.portal-tile-grid .portal-card:hover,
-.portal-tile-grid .portal-card:focus-within {
-  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
-}
-
-.portal-card-favorite.ant-btn {
-  position: absolute;
-  inset-block-start: 4px;
-  inset-inline-end: 4px;
-}
-
-.portal-tile-grid .portal-card-icon.ant-avatar,
-.network-card-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  border-radius: 10px;
-  background: var(--primary-muted);
-  color: var(--primary);
-}
-
-.portal-card-favorite.ant-btn[aria-pressed="true"] {
-  color: var(--primary);
-}
-
-.portal-card-identity {
-  display: grid;
-  gap: 3px;
-}
-
-.portal-card-identity strong {
-  font-size: 14px;
-  line-height: 1.35;
-}
-
-.portal-card-category {
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.portal-card-description {
-  grid-column: 1 / -1;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.portal-toolbar-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.portal-toolbar-controls .ant-segmented {
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-.portal-colleague-works {
-  display: grid;
-  gap: 20px;
-}
-
-.portal-subsection-title {
-  margin: 0 0 10px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.portal-author-banner {
-  display: grid;
-  justify-items: start;
-  gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-muted);
-}
-
-.portal-author-banner > .ant-btn {
-  padding-inline: 0;
-  height: auto;
-}
-
-.portal-author-banner-profile {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  width: 100%;
-}
-
-.portal-author-banner-meta,
-.portal-author-card-body {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
-}
-
-.portal-author-name-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.portal-author-name-row .ant-tag,
-.portal-hosted-author .ant-tag,
-.portal-hosted-header .ant-tag {
-  margin: 0;
-}
-
-.portal-author-count {
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.portal-author-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  gap: 10px;
-}
-
-.portal-author-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 12px;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-
-.portal-author-card:hover,
-.portal-hosted-card:hover,
-.portal-hosted-card:focus-within {
-  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
-}
-
-.portal-grid.portal-hosted-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
-  gap: 14px;
-}
-
-.portal-grid.portal-hosted-grid.compact {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 224px), 1fr));
-  gap: 10px;
-}
-
-.portal-hosted-card {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-  gap: 10px;
-  padding: 14px 16px;
-  overflow-wrap: anywhere;
-}
-
-.portal-hosted-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.portal-hosted-header strong {
-  font-size: 15px;
-  line-height: 1.35;
-}
-
-.portal-hosted-description {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.portal-hosted-author {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.portal-workbench,
-.portal-catalog-sections {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-card-gap, 16px);
-}
-
-.portal-workbench > .portal-section {
-  margin-top: 0;
-}
-
-.portal-pinned-section {
-  padding: 14px 16px;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--surface-elevated);
-}
-
-.portal-hosted-title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.portal-hosted-badge-icon.ant-avatar {
-  flex: none;
-  border-radius: 8px;
-  background: var(--primary-muted);
-  color: var(--primary);
-}
-
-.portal-hosted-author-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 6px 2px 2px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  cursor: pointer;
-  transition: background 140ms ease;
-}
-
-.portal-hosted-author-btn:hover {
-  background: var(--surface-subtle);
-}
-
-.portal-hosted-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-}
-
-.portal-hosted-actions {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.portal-hosted-updated {
-  color: var(--text-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.portal-colleague-empty-help.ant-typography {
-  max-width: 440px;
-  margin: 8px auto 0;
-  font-size: 12px;
-}
-
-@media (max-width: 620px) {
-  .portal-catalog-toolbar .portal-toolbar-main > .ant-input-affix-wrapper {
-    max-width: 100%;
-    flex-basis: 100%;
-  }
-
-  .portal-toolbar-controls {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .portal-my-apps-btn.ant-btn,
-  .portal-hosted-footer .ant-btn,
-  .portal-categories .ant-btn {
-    min-height: 36px;
-  }
-}
-
-@media (max-width: 420px) {
-  .portal-toolbar-controls .ant-segmented {
-    width: 100%;
-  }
-
-  .portal-toolbar-controls .ant-segmented-item-icon {
-    display: none;
-  }
-
-  .portal-my-apps-btn.ant-btn,
-  .portal-hosted-footer .ant-btn {
-    width: 100%;
-  }
-
-  .portal-hosted-card {
-    padding: 12px;
-  }
-}
-
 .network-hub {
   display: flex;
   flex-direction: column;
-  gap: var(--space-card-gap, 16px);
+  gap: 12px;
   min-width: 0;
+}
+
+.network-hub > .ant-btn {
+  align-self: flex-end;
 }
 
 .network-hub > .ant-alert {
   flex-shrink: 0;
 }
 
+.network-status-values.network-admission-status {
+  grid-template-columns: minmax(0, .85fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.8fr);
+}
+
+.network-admission-status dd {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 900px) {
+  .connection-surface > .network-admission-status > div {
+    padding-inline: 10px;
+  }
+}
+
+.network-admission-status .network-link-connected {
+  color: var(--status-success);
+}
+
 .network-hub-header {
-  margin-bottom: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding-top: 4px;
 }
 
 .network-hub-header .network-mode-segmented {
-  width: min(480px, 100%);
-  margin-inline: auto;
-  padding: 3px;
-  background: color-mix(in srgb, var(--surface-subtle) 72%, var(--border-subtle));
+  max-width: 100%;
 }
 
 .network-hub-header .ant-segmented-item-label {
-  padding-inline: 8px;
-  line-height: 34px;
+  padding-inline: 10px;
+  font-size: var(--text-size-control);
 }
 
 .network-hub-header .ant-segmented-item-selected,
 .network-hub-header .ant-segmented-thumb {
-  background: var(--action-primary-bg);
-  color: var(--action-primary-text);
-}
-
-.network-hub .page {
-  width: 100%;
-  padding: 0;
-}
-
-.network-connection-panel.network-connection-workspace {
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-card-gap, 16px);
-}
-
-.network-status-values,
-.admission-settings {
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-}
-
-.admission-connect-settings {
-  display: grid;
-  gap: 14px;
-  padding: 0 14px 14px;
-}
-
-.admission-connect-header {
-  margin-block: clamp(10px, 3vh, 30px) 4px;
-  text-align: center;
-}
-
-.admission-connect-header .admission-connect-field {
-  width: min(420px, 100%);
-  text-align: start;
-}
-
-.network-card-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  font-size: 30px;
-}
-
-.admission-connect-header h2 {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.35;
-}
-
-.admission-connect-header p {
-  margin: 0;
-  color: var(--text-secondary);
-}
-
-.network-state-connected {
-  color: var(--text);
-  font-weight: 600;
-}
-
-@media (max-width: 620px) {
-  .network-hub-header .ant-segmented-item-label {
-    padding-inline: 4px;
-    font-size: 12px;
-  }
-  .network-hub-header .ant-segmented-item-icon {
-    display: none;
-  }
+  background: var(--action-primary-muted);
+  color: var(--status-info);
 }
 
 .admission-connect-badges {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  margin-top: 5px;
 }
 
 .admission-connect-badges .ant-tag {
@@ -511,116 +69,43 @@
 .admission-connect-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .admission-connect-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: 5px;
+  gap: 4px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--text-size-control);
 }
 
 .admission-connect-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.network-status-values {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0;
-}
-
-.network-status-values > div {
-  min-width: 0;
-  padding: 14px 16px;
-}
-
-.network-status-values > div + div {
-  border-inline-start: 1px solid var(--border);
-}
-
-.network-status-values dt,
-.admission-trust-note {
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.network-status-values dd {
-  margin: 4px 0 0;
-  color: var(--text);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.admission-settings {
-  padding: 0 16px;
-}
-
-.admission-settings > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  list-style: none;
-  padding: 14px 0;
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.admission-settings > summary::-webkit-details-marker {
-  display: none;
-}
-
-.admission-settings > summary::after {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-right: 1.75px solid var(--text-muted);
-  border-bottom: 1.75px solid var(--text-muted);
-  transform: rotate(-45deg);
-  transition: transform 140ms ease;
-  margin-right: 4px;
-}
-
-.admission-settings[open] > summary::after {
-  transform: rotate(45deg);
-}
-
-.admission-settings[open] > summary {
-  border-bottom: 1px solid var(--border-subtle);
-  margin-bottom: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .admission-connect-settings {
   display: grid;
-  gap: 14px;
-  padding: 0 0 16px;
+  gap: 10px;
+  padding: 12px 0;
 }
 
 .admission-trust-note {
   margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-size-meta);
 }
 
 .network-doctor {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   width: 100%;
-  margin-top: 22px;
-  padding: clamp(16px, 2.4vw, 22px);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background:
-    radial-gradient(circle at 100% 0%, var(--primary-muted), transparent 45%),
-    var(--surface);
-  box-shadow: var(--shadow);
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--surface-canvas);
   overflow-wrap: anywhere;
 }
 
@@ -646,8 +131,8 @@
 
 .network-doctor-title-row h2 {
   margin: 0;
-  font-size: 18px;
-  line-height: 1.3;
+  font-size: var(--text-size-section);
+  line-height: 1.4;
 }
 
 .network-doctor-title-row .ant-tag {
@@ -789,8 +274,8 @@
   display: inline-block;
   margin-top: 7px;
   color: var(--text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--font-mono);
+  font-size: var(--text-size-meta);
 }
 
 .network-doctor-heal,
@@ -872,7 +357,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
 
@@ -895,5 +380,26 @@
   .network-doctor-check-head,
   .network-doctor-heal-step-head {
     align-items: flex-start;
+  }
+}
+
+@media (max-height: 600px) {
+  .network-hub:has(.network-admission-status),
+  .network-connection-panel:has(.network-admission-status),
+  .connection-surface:has(.network-admission-status) {
+    gap: 8px;
+  }
+
+  .network-connection-panel .admission-settings > summary {
+    padding-block: 8px;
+  }
+
+  .admission-connect-settings {
+    gap: 6px;
+    padding-block: 8px;
+  }
+
+  .network-connection-panel:has(.admission-settings[open]) .connection-symbol {
+    margin-block: 6px;
   }
 }

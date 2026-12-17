@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeftOutlined,
   ExportOutlined,
   ReloadOutlined,
   SearchOutlined,
 } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, App, Button, Empty, Select, Skeleton, Tag, Tooltip } from 'antd'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { buildWebSpaceURL } from '@/api'
 import { openGlobalSearch } from '@/components/command-palette'
 import { useText } from '@/i18n'
@@ -18,11 +17,6 @@ import { useAppStore } from '@/store'
 import { spaceApi, type SpaceMapPlacement } from './space-api'
 import { SpaceFloorplan2D } from './space-floorplan-2d'
 import { SpacePersonDrawer, type SpacePersonSelection } from './space-person-drawer'
-import {
-  consumeSpaceReturnContext,
-  peekSpaceReturnContext,
-  type SpaceReturnContext,
-} from './space-return-context'
 import { useSpacePeopleIndex } from './use-space-people-index'
 import './space.css'
 
@@ -42,7 +36,6 @@ function useWideSpaceViewport() {
 export function SpacePage() {
   const text = useText()
   const spaceText = useSpaceText()
-  const navigate = useNavigate()
   const { message } = App.useApp()
   const [searchParams, setSearchParams] = useSearchParams()
   const wide = useWideSpaceViewport()
@@ -62,24 +55,10 @@ export function SpacePage() {
 
   const requestedFloorId = searchParams.get('floorId') || ''
   const requestedSeatId = searchParams.get('seatId') || ''
-  const locateUserId = searchParams.get('locateUserId') || ''
-  const locateName = searchParams.get('name') || ''
-
   const peopleIndex = useSpacePeopleIndex(canAccessSpace)
   const [activeFloorId, setActiveFloorId] = useState<string>(requestedFloorId)
   const [selectedSeatId, setSelectedSeatId] = useState<string>(requestedSeatId)
   const [focusedSeatId, setFocusedSeatId] = useState<string>(requestedSeatId)
-  const [unseatedNotice, setUnseatedNotice] = useState<{
-    userId: string
-    displayName: string
-  } | null>(null)
-  const [returnContext, setReturnContext] = useState<SpaceReturnContext | null>(() =>
-    peekSpaceReturnContext(),
-  )
-
-  useEffect(() => {
-    setReturnContext(peekSpaceReturnContext())
-  }, [locateUserId, requestedFloorId, requestedSeatId])
 
   // Choose initial floor once floor list arrives.
   const effectiveFloorId = useMemo(() => {
@@ -91,40 +70,6 @@ export function SpacePage() {
     }
     return peopleIndex.officeFloors[0]?.id || peopleIndex.floors[0]?.id || ''
   }, [activeFloorId, peopleIndex.floors, peopleIndex.officeFloors, requestedFloorId])
-
-  // Resolve ?locateUserId=... across all indexed office floors.
-  useEffect(() => {
-    if (!locateUserId) {
-      setUnseatedNotice(null)
-      return
-    }
-    const found = peopleIndex.byUserId[locateUserId]
-    if (found) {
-      setActiveFloorId(found.floorId)
-      setSelectedSeatId(found.seatId)
-      setFocusedSeatId(found.seatId)
-      setUnseatedNotice(null)
-      return
-    }
-    if (
-      !peopleIndex.isLoading &&
-      peopleIndex.loadedFloorCount >= peopleIndex.totalOfficeFloorCount
-    ) {
-      setSelectedSeatId('')
-      setFocusedSeatId('')
-      setUnseatedNotice({
-        userId: locateUserId,
-        displayName: locateName || locateUserId,
-      })
-    }
-  }, [
-    locateName,
-    locateUserId,
-    peopleIndex.byUserId,
-    peopleIndex.isLoading,
-    peopleIndex.loadedFloorCount,
-    peopleIndex.totalOfficeFloorCount,
-  ])
 
   // Sync direct ?floorId & ?seatId query params.
   useEffect(() => {
@@ -160,24 +105,17 @@ export function SpacePage() {
   const selection: SpacePersonSelection | null = useMemo(() => {
     if (selectedPlacement && activeFloor) {
       return {
-        floorId: activeFloor.id,
         floorName: activeFloor.name,
         seat: selectedPlacement,
         person: selectedPerson,
       }
     }
-    if (unseatedNotice) {
-      return {
-        unseatedUser: unseatedNotice,
-      }
-    }
     return null
-  }, [activeFloor, selectedPerson, selectedPlacement, unseatedNotice])
+  }, [activeFloor, selectedPerson, selectedPlacement])
 
   const handleSelectSeat = (seat: SpaceMapPlacement) => {
     setSelectedSeatId(seat.id)
     setFocusedSeatId(seat.id)
-    setUnseatedNotice(null)
     if (activeFloor) {
       setSearchParams({ floorId: activeFloor.id, seatId: seat.id }, { replace: true })
     }
@@ -186,17 +124,8 @@ export function SpacePage() {
   const handleClosePanel = () => {
     setSelectedSeatId('')
     setFocusedSeatId('')
-    setUnseatedNotice(null)
     if (activeFloor) {
       setSearchParams({ floorId: activeFloor.id }, { replace: true })
-    }
-  }
-
-  const handleReturn = () => {
-    const ctx = consumeSpaceReturnContext()
-    setReturnContext(null)
-    if (ctx?.fromPath) {
-      navigate(ctx.fromPath)
     }
   }
 
@@ -238,19 +167,7 @@ export function SpacePage() {
         ) : null}
 
         <div className="space-stage">
-          <div className="space-float-pill space-float-left soha-glass-chrome">
-            {returnContext ? (
-              <Button
-                className="space-return-pill"
-                icon={<ArrowLeftOutlined />}
-                onClick={handleReturn}
-                shape="round"
-                size="small"
-              >
-                {`${spaceText.backToSource} ${returnContext.label}`}
-              </Button>
-            ) : null}
-
+          <div className="space-float-pill space-float-left soha-solid-surface">
             <Select
               aria-label={spaceText.floorPickerLabel}
               loading={peopleIndex.isLoading && peopleIndex.floors.length === 0}
@@ -258,7 +175,6 @@ export function SpacePage() {
                 setActiveFloorId(value)
                 setSelectedSeatId('')
                 setFocusedSeatId('')
-                setUnseatedNotice(null)
                 setSearchParams({ floorId: value }, { replace: true })
               }}
               options={peopleIndex.floors.map((floor) => ({
@@ -279,7 +195,7 @@ export function SpacePage() {
             ) : null}
           </div>
 
-          <div className="space-float-pill space-float-right soha-glass-chrome">
+          <div className="space-float-pill space-float-right soha-solid-surface">
             <Button
               aria-label={spaceText.searchPlaceholder}
               icon={<SearchOutlined />}

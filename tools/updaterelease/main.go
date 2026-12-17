@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/appidentity"
 	"github.com/totallygamerjet/bsdiff"
 	"golang.org/x/mod/semver"
 )
@@ -701,14 +702,14 @@ func verifyAppZIP(filePath string) error {
 		if strings.Contains(name, "\\") || strings.HasPrefix(name, "/") || path.Clean(name) != strings.TrimSuffix(name, "/") && path.Clean(name)+"/" != name {
 			return errors.New("macOS update zip contains an unsafe path")
 		}
-		if name != "Soha.app/" && !strings.HasPrefix(name, "Soha.app/") {
-			return errors.New("macOS update zip must contain only Soha.app")
+		if !strings.HasPrefix(name, appidentity.MacBundleName+"/") {
+			return errors.New("macOS update zip must contain only " + appidentity.MacBundleName)
 		}
 		if entry.Mode()&os.ModeSymlink != 0 {
 			return errors.New("macOS update zip must not contain symlinks")
 		}
-		foundInfo = foundInfo || name == "Soha.app/Contents/Info.plist"
-		foundExecutable = foundExecutable || name == "Soha.app/Contents/MacOS/soha-app"
+		foundInfo = foundInfo || name == appidentity.MacBundleName+"/Contents/Info.plist"
+		foundExecutable = foundExecutable || name == appidentity.MacBundleName+appidentity.MacUI
 	}
 	if !foundInfo || !foundExecutable {
 		return errors.New("macOS update zip is missing the app metadata or executable")

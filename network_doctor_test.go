@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/opensoha/soha-app/internal/endpointservice"
-	"github.com/opensoha/soha-app/internal/networkdoctor"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/networkdoctor"
 )
 
 type fakeNetworkDoctorRunner struct {

@@ -130,9 +130,9 @@ export function AccountSecuritySection() {
 
   return (
     <section aria-label={t.mfaTitle} className="page-section mfa-section" id="security">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+      <div className="workspace-card-header">
         <div>
-          <h2 style={{ margin: 0 }}>{t.mfaTitle}</h2>
+          <h2 className="workspace-card-title">{t.mfaTitle}</h2>
           <Typography.Text type="secondary">{t.mfaSubtitle}</Typography.Text>
         </div>
         <Space>

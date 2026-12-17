@@ -42,7 +42,7 @@ function NetworkSurfaceShell({
 }: {
   title: string
   headerSlot?: ReactNode
-  children: (service: ReturnType<typeof useNetworkServiceQuery>) => ReactNode
+  children: (service: ReturnType<typeof useNetworkServiceQuery>, notice: ReactNode) => ReactNode
 }) {
   const text = useText()
   const { modal } = App.useApp()
@@ -157,13 +157,13 @@ function NetworkSurfaceShell({
   ) : null
 
   return (
-    <Page hideHeader title={title}>
+    <Page className="network-page" hideHeader title={title}>
       <div className="network-hub">
         {headerSlot}
 
         {platform === 'darwin' ? <MacNetworkAuthorization allowDisable /> : null}
 
-        {localNotice ?? children(service)}
+        {children(service, localNotice)}
 
         {!localNotice && managedPlatform && offline ? (
           <Alert title={<span role="status">{text.networkOnboardingOffline}</span>} type="warning" showIcon />
@@ -207,18 +207,16 @@ export function NetworkPage() {
         <div className="network-hub-header">
           <Segmented
             aria-label={text.network}
-            block
             className="network-mode-segmented"
             onChange={(value) => setSearchParams(value === 'wifi' ? {} : { tab: String(value) })}
             options={tabOptions}
-            shape="round"
             value={medium}
           />
         </div>
       }
       title={text.navNetwork}
     >
-      {() => <NetworkAdmissionView medium={medium} />}
+      {(_, notice) => <NetworkAdmissionView medium={medium} notice={notice} />}
     </NetworkSurfaceShell>
   )
 }
@@ -227,7 +225,7 @@ export function VPNPage() {
   const text = useText()
   return (
     <NetworkSurfaceShell title={text.navVPN}>
-      {(service) => (
+      {(service, notice) => notice ?? (
         <section className="network-connection-panel vpn-panel">
           {service.isError ? (
             <Alert
@@ -253,7 +251,7 @@ export function ProxyPage() {
   const text = useText()
   return (
     <NetworkSurfaceShell title={text.navProxy}>
-      {() => <ProxyTabContent />}
+      {(_, notice) => notice ?? <ProxyTabContent />}
     </NetworkSurfaceShell>
   )
 }
@@ -265,12 +263,12 @@ function ProxyTabContent() {
   const [mihomoForm] = Form.useForm<{ subscriptionUrl: string }>()
   const host = useAppStore((state) => state.host)
   const platform = host?.app.platform
-  const windowsSupported = platform === 'windows'
+  const supported = platform === 'windows' || platform === 'darwin' || platform === 'linux'
 
   const networkQuery = useQuery({
     queryKey: ['network-status'],
     queryFn: getNetworkStatus,
-    enabled: windowsSupported,
+    enabled: supported,
     refetchInterval: 10_000,
     retry: false,
   })
@@ -278,15 +276,19 @@ function ProxyTabContent() {
   const mihomoQuery = useQuery({
     queryKey: ['mihomo-app-status'],
     queryFn: getMihomoAppStatus,
-    enabled: windowsSupported && networkStatus?.mihomoMode === 'app_subscription',
+    enabled: supported && networkStatus?.mihomoMode === 'app_subscription',
     refetchInterval: 10_000,
     retry: false,
   })
+  const updateSubscription = (result: Awaited<ReturnType<typeof getMihomoAppStatus>>) => {
+    queryClient.setQueryData(['mihomo-app-status'], result)
+    void queryClient.invalidateQueries({ queryKey: ['proxy-workbench'] })
+  }
   const configureMihomoMutation = useMutation({
     mutationFn: ({ subscriptionUrl }: { subscriptionUrl: string }) =>
       configureMihomoApp(subscriptionUrl),
     onSuccess: (result) => {
-      queryClient.setQueryData(['mihomo-app-status'], result)
+      updateSubscription(result)
       message.success(text.networkMihomoSaved)
     },
     onError: (error) => message.error(readableError(error, text)),
@@ -294,18 +296,18 @@ function ProxyTabContent() {
   })
   const selectMihomoMutation = useMutation({
     mutationFn: selectMihomoApp,
-    onSuccess: (result) => queryClient.setQueryData(['mihomo-app-status'], result),
+    onSuccess: updateSubscription,
     onError: (error) => message.error(readableError(error, text)),
   })
   const refreshMihomoMutation = useMutation({
     mutationFn: refreshMihomoApp,
-    onSuccess: (result) => queryClient.setQueryData(['mihomo-app-status'], result),
+    onSuccess: updateSubscription,
     onError: (error) => message.error(readableError(error, text)),
   })
   const clearMihomoMutation = useMutation({
     mutationFn: clearMihomoApp,
     onSuccess: (result) => {
-      queryClient.setQueryData(['mihomo-app-status'], result)
+      updateSubscription(result)
       message.success(text.networkMihomoCleared)
     },
     onError: (error) => message.error(readableError(error, text)),
@@ -341,151 +343,146 @@ function ProxyTabContent() {
   return (
     <div className="network-proxy-stack">
       <ProxyWorkbenchPanel />
-      <details className="network-disclosure">
-        <summary>{text.networkProxySubscription}</summary>
-        <div className="network-disclosure-body">
-          {!windowsSupported ? (
-            <Alert
-              showIcon
-              title={
-                platform === 'darwin'
-                  ? text.networkMacProxyPending
-                  : text.networkWindowsOnly
-              }
-              type="info"
-            />
-          ) : networkQuery.isError ? (
-            <Alert
-              action={
-                <Button loading={networkQuery.isFetching} onClick={() => networkQuery.refetch()} size="small">
-                  {text.retry}
-                </Button>
-              }
-              description={readableError(networkQuery.error, text)}
-              showIcon
-              title={text.networkServiceUnavailable}
-              type="warning"
-            />
-          ) : (
-            <>
-              <Descriptions
-                column={1}
-                items={[
-                  {
-                    key: 'status',
-                    label: text.networkStatus,
-                    children: (
-                      <Tag
-                        color={
-                          networkStatus?.state === 'connected'
-                            ? 'success'
-                            : networkStatus?.state === 'degraded'
-                              ? 'error'
-                              : undefined
-                        }
-                      >
-                        {networkQuery.isPending ? text.checking : networkStatusText}
-                      </Tag>
-                    ),
-                  },
-                  { key: 'site', label: text.networkSite, children: networkStatus?.siteId || '-' },
-                  { key: 'space', label: text.networkSpace, children: networkStatus?.networkSpaceId || '-' },
-                  { key: 'gateway', label: text.networkGateway, children: networkStatus?.gatewayId || '-' },
-                  { key: 'mode', label: text.networkMode, children: networkModeText },
-                  { key: 'resources', label: text.networkResources, children: networkStatus?.resourceIds?.join(', ') || '-' },
-                  { key: 'mihomo', label: text.networkMihomo, children: networkMihomoText },
-                  { key: 'proxy-policy', label: text.networkMihomoPolicyVersion, children: networkStatus?.mihomoPolicyVersion || '-' },
-                  { key: 'proxy-coverage', label: text.networkProxyCoverage, children: text.networkProxyCoverageDescription },
-                  { key: 'valid-until', label: text.networkValidUntil, children: networkStatus?.validUntil || '-' },
-                  { key: 'session-valid-until', label: text.networkSessionValidUntil, children: networkStatus?.sessionValidUntil || '-' },
-                  { key: 'diagnostic', label: text.networkDiagnostic, children: networkStatus?.diagnostic || '-' },
-                ]}
-                size="small"
+      {supported && (platform === 'windows' || networkStatus?.mihomoMode === 'app_subscription') && (
+        <details className="network-disclosure">
+          <summary>{text.networkProxySubscription}</summary>
+          <div className="network-disclosure-body">
+            {networkQuery.isError ? (
+              <Alert
+                action={
+                  <Button loading={networkQuery.isFetching} onClick={() => networkQuery.refetch()} size="small">
+                    {text.retry}
+                  </Button>
+                }
+                description={readableError(networkQuery.error, text)}
+                showIcon
+                title={text.networkServiceUnavailable}
+                type="warning"
               />
-              {networkStatus?.mihomoMode === 'app_subscription' ? (
-                <div className="settings-subsection">
-                  {mihomoQuery.isError ? (
-                    <Alert description={readableError(mihomoQuery.error, text)} showIcon type="warning" />
-                  ) : (
-                    <Descriptions
-                      column={1}
-                      items={[
-                        {
-                          key: 'configured',
-                          label: text.networkMihomoApp,
-                          children: mihomoQuery.data?.configured
-                            ? text.networkMihomoConfigured
-                            : text.networkMihomoNotConfigured,
-                        },
-                        {
-                          key: 'node',
-                          label: text.networkMihomoNode,
-                          children: mihomoQuery.data?.selectedProxy || '-',
-                        },
-                      ]}
-                      size="small"
-                    />
-                  )}
-                  <Form
-                    form={mihomoForm}
-                    layout="vertical"
-                    onFinish={(input) => configureMihomoMutation.mutate(input)}
-                    requiredMark={false}
-                  >
-                    <Form.Item
-                      label={text.networkMihomoSubscription}
-                      name="subscriptionUrl"
-                      rules={[
-                        { required: true, message: text.networkMihomoSubscriptionRequired },
-                        { pattern: /^https:\/\//, message: text.networkMihomoSubscriptionRequired },
-                      ]}
-                    >
-                      <Input.Password autoCapitalize="none" autoComplete="off" spellCheck={false} />
-                    </Form.Item>
-                    <Space wrap>
-                      <Button htmlType="submit" loading={configureMihomoMutation.isPending} type="primary">
-                        {text.networkMihomoConfigure}
-                      </Button>
-                      <Select
-                        aria-label={text.networkMihomoNode}
-                        disabled={!mihomoQuery.data?.configured}
-                        loading={mihomoQuery.isPending || selectMihomoMutation.isPending}
-                        onChange={(value) => selectMihomoMutation.mutate(value)}
-                        options={(mihomoQuery.data?.proxies || []).map((proxy) => ({
-                          label: proxy,
-                          value: proxy,
-                        }))}
-                        showSearch
-                        value={mihomoQuery.data?.selectedProxy}
+            ) : (
+              <>
+                <Descriptions
+                  column={1}
+                  items={[
+                    {
+                      key: 'status',
+                      label: text.networkStatus,
+                      children: (
+                        <Tag
+                          color={
+                            networkStatus?.state === 'connected'
+                              ? 'success'
+                              : networkStatus?.state === 'degraded'
+                                ? 'error'
+                                : undefined
+                          }
+                        >
+                          {networkQuery.isPending ? text.checking : networkStatusText}
+                        </Tag>
+                      ),
+                    },
+                    { key: 'site', label: text.networkSite, children: networkStatus?.siteId || '-' },
+                    { key: 'space', label: text.networkSpace, children: networkStatus?.networkSpaceId || '-' },
+                    { key: 'gateway', label: text.networkGateway, children: networkStatus?.gatewayId || '-' },
+                    { key: 'mode', label: text.networkMode, children: networkModeText },
+                    { key: 'resources', label: text.networkResources, children: networkStatus?.resourceIds?.join(', ') || '-' },
+                    { key: 'mihomo', label: text.networkMihomo, children: networkMihomoText },
+                    { key: 'proxy-policy', label: text.networkMihomoPolicyVersion, children: networkStatus?.mihomoPolicyVersion || '-' },
+                    { key: 'proxy-coverage', label: text.networkProxyCoverage, children: text.networkProxyCoverageDescription },
+                    { key: 'valid-until', label: text.networkValidUntil, children: networkStatus?.validUntil || '-' },
+                    { key: 'session-valid-until', label: text.networkSessionValidUntil, children: networkStatus?.sessionValidUntil || '-' },
+                    { key: 'diagnostic', label: text.networkDiagnostic, children: networkStatus?.diagnostic || '-' },
+                  ]}
+                  size="small"
+                />
+                {networkStatus?.mihomoMode === 'app_subscription' ? (
+                  <div className="settings-subsection">
+                    {mihomoQuery.isError ? (
+                      <Alert description={readableError(mihomoQuery.error, text)} showIcon type="warning" />
+                    ) : (
+                      <Descriptions
+                        column={1}
+                        items={[
+                          {
+                            key: 'configured',
+                            label: text.networkMihomoApp,
+                            children: mihomoQuery.data?.configured
+                              ? text.networkMihomoConfigured
+                              : text.networkMihomoNotConfigured,
+                          },
+                          {
+                            key: 'node',
+                            label: text.networkMihomoNode,
+                            children: mihomoQuery.data?.selectedProxy || '-',
+                          },
+                        ]}
+                        size="small"
                       />
-                      <Button
-                        disabled={!mihomoQuery.data?.configured}
-                        loading={refreshMihomoMutation.isPending}
-                        onClick={() => refreshMihomoMutation.mutate()}
+                    )}
+                    <Form
+                      form={mihomoForm}
+                      layout="vertical"
+                      onFinish={(input) => configureMihomoMutation.mutate(input)}
+                      requiredMark={false}
+                    >
+                      <Form.Item
+                        label={text.networkMihomoSubscription}
+                        name="subscriptionUrl"
+                        rules={[
+                          { required: true, message: text.networkMihomoSubscriptionRequired },
+                          { pattern: /^https:\/\//, message: text.networkMihomoSubscriptionRequired },
+                        ]}
                       >
-                        {text.networkMihomoRefresh}
-                      </Button>
-                      <Button
-                        danger
-                        disabled={!mihomoQuery.data?.configured}
-                        loading={clearMihomoMutation.isPending}
-                        onClick={() => clearMihomoMutation.mutate()}
-                      >
-                        {text.networkMihomoClear}
-                      </Button>
-                    </Space>
-                  </Form>
-                </div>
-              ) : null}
-            </>
-          )}
-        </div>
-      </details>
+                        <Input.Password autoCapitalize="none" autoComplete="off" spellCheck={false} />
+                      </Form.Item>
+                      <Space wrap>
+                        <Button htmlType="submit" loading={configureMihomoMutation.isPending} type="primary">
+                          {text.networkMihomoConfigure}
+                        </Button>
+                        <Select
+                          aria-label={text.networkMihomoNode}
+                          disabled={!mihomoQuery.data?.configured}
+                          loading={mihomoQuery.isPending || selectMihomoMutation.isPending}
+                          onChange={(value) => selectMihomoMutation.mutate(value)}
+                          options={(mihomoQuery.data?.proxies || []).map((proxy) => ({
+                            label: proxy,
+                            value: proxy,
+                          }))}
+                          showSearch
+                          value={mihomoQuery.data?.selectedProxy}
+                        />
+                        <Button
+                          disabled={!mihomoQuery.data?.configured}
+                          loading={refreshMihomoMutation.isPending}
+                          onClick={() => refreshMihomoMutation.mutate()}
+                        >
+                          {text.networkMihomoRefresh}
+                        </Button>
+                        <Button
+                          danger
+                          disabled={!mihomoQuery.data?.configured}
+                          loading={clearMihomoMutation.isPending}
+                          onClick={() => clearMihomoMutation.mutate()}
+                        >
+                          {text.networkMihomoClear}
+                        </Button>
+                      </Space>
+                    </Form>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        </details>
+      )}
     </div>
   )
 }
 
-function NetworkAdmissionView({ medium }: { medium: NetworkConnectionMedium }) {
+function NetworkAdmissionView({ medium, notice }: {
+  medium: NetworkConnectionMedium
+  notice: ReactNode
+}) {
   const text = useText()
   const host = useAppStore((state) => state.host)
   const userId = useAppStore((state) => state.session?.user.userId ?? state.bootstrap?.currentUser.userId ?? '')
@@ -494,7 +491,7 @@ function NetworkAdmissionView({ medium }: { medium: NetworkConnectionMedium }) {
   const optionsQuery = useQuery({
     queryKey: ['network-connection-options', scope],
     queryFn: () => getNetworkAdmissionChoices(deviceId),
-    enabled: Boolean(deviceId),
+    enabled: !notice && Boolean(deviceId),
     retry: 1,
     refetchInterval: 10_000,
   })
@@ -504,25 +501,27 @@ function NetworkAdmissionView({ medium }: { medium: NetworkConnectionMedium }) {
     refetchInterval: 10_000,
     retry: false,
   })
-  const options = optionsQuery.data?.items || []
-  const activeLink =
-    !linkQuery.isError && linkQuery.data?.connected && linkQuery.data.medium === medium
-      ? linkQuery.data
-      : null
   const linkStatus = linkQuery.isSuccess ? linkQuery.data : undefined
   const linkKnown = Boolean(linkStatus?.known || linkStatus?.connected || linkStatus?.demo)
+  const activeLink = linkStatus?.connected && linkStatus.medium === medium ? linkStatus : null
   const linkState = activeLink
     ? text.networkConnected
-    : !linkKnown || (linkStatus?.connected && !linkStatus.medium)
+    : !linkKnown
       ? text.networkLinkUnknown
-      : text.networkDisconnected
+      : !linkStatus?.connected
+        ? text.networkDisconnected
+        : linkStatus.medium === 'wifi'
+          ? text.networkLinkActiveWifi
+          : linkStatus.medium === 'wired'
+            ? text.networkLinkActiveWired
+            : text.networkLinkMediumUnknown
 
   return (
     <section
       aria-label={medium === 'wifi' ? text.networkWifi : text.networkWired}
-      className="network-connection-panel network-connection-workspace"
+      className="network-connection-panel"
     >
-      {optionsQuery.isError ? (
+      {!notice && optionsQuery.isError ? (
         <Alert
           action={
             <Button onClick={() => optionsQuery.refetch()} size="small">
@@ -537,14 +536,15 @@ function NetworkAdmissionView({ medium }: { medium: NetworkConnectionMedium }) {
       ) : null}
       <AdmissionPanel
         bootstrapNetworks={optionsQuery.data?.bootstrapNetworks || []}
-        enabled={['windows', 'darwin', 'linux'].includes(host?.app.platform ?? '')}
+        enabled={!notice && ['windows', 'darwin', 'linux'].includes(host?.app.platform ?? '')}
         hasHealthyLink={linkStatus?.connected === true}
         key={scope}
         link={activeLink}
         linkKnownDisconnected={linkKnown && linkStatus?.connected === false}
         linkState={linkState}
         medium={medium}
-        options={options}
+        notice={notice}
+        options={optionsQuery.data?.items || []}
         optionsStatus={optionsQuery.isPending ? 'loading' : optionsQuery.isError ? 'error' : 'ready'}
         scope={scope}
         wiredConnectSupported={host?.app.platform === 'windows' || host?.app.platform === 'linux'}

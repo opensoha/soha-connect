@@ -326,7 +326,10 @@ func (system *WindowsSystem) closeDevice() error {
 }
 
 func (system *WindowsSystem) CheckVPNHealth(ctx context.Context) error {
-	_, err := system.Readback(ctx)
+	state, err := system.Readback(ctx)
+	if err == nil && state.PublicKey == "" {
+		return errors.New("VPN interface is unavailable")
+	}
 	return err
 }
 

@@ -236,7 +236,7 @@ func (manager *AdmissionManager) Status(ctx context.Context) (AdmissionStatus, e
 				}
 				break
 			}
-			if certificate := manager.targetCertificate(); certificate != nil && selection.Fingerprint == certificate.Fingerprint {
+			if certificate := manager.targetCertificate(); certificate != nil && certificate.ExpiresAt.After(manager.now()) && selection.Fingerprint == certificate.Fingerprint {
 				readErr := manager.system.Readback(ctx, selection.RequestID, selection.Profile, *certificate, selection.Adapter)
 				if readErr == nil ||
 					(errors.Is(readErr, errEAPVolatileProfileAbsent) && manager.state.Pending == nil && manager.activeCurrent()) {
@@ -319,8 +319,8 @@ func (manager *AdmissionManager) Prepare(ctx context.Context, input AdmissionInp
 }
 
 func (manager *AdmissionManager) ensureIdentity(ctx context.Context, subjectID string) error {
-	if manager.state.Pending != nil && manager.state.Pending.Stale {
-		manager.queueCleanup(EAPCleanup{RequestID: manager.state.Pending.RequestID, Certificate: manager.state.Pending.Certificate})
+	if pending := manager.state.Pending; pending != nil && (pending.Stale || pending.Certificate != nil && !pending.Certificate.ExpiresAt.After(manager.now())) {
+		manager.queueCleanup(EAPCleanup{RequestID: pending.RequestID, Certificate: pending.Certificate})
 		manager.state.Pending = nil
 	}
 	if active := manager.state.Active; manager.state.Pending == nil && manager.activeCurrent() && active.Certificate.ExpiresAt.After(manager.now().Add(time.Hour)) {
@@ -469,11 +469,18 @@ func (manager *AdmissionManager) Check(ctx context.Context) (checkErr error) {
 		manager.diagnostic = "certificate_prepare_required"
 		return nil
 	}
-	if manager.state.Pending == nil && manager.state.Active != nil && manager.state.Active.Certificate != nil && (!manager.activeCurrent() || !manager.state.Active.Certificate.ExpiresAt.After(manager.now().Add(time.Hour))) {
+	pending, active := manager.state.Pending, manager.state.Active
+	needsIssue := pending != nil && pending.Certificate == nil
+	needsRenewal := pending == nil && active != nil && active.Certificate != nil && (!manager.activeCurrent() || !active.Certificate.ExpiresAt.After(manager.now().Add(time.Hour)))
+	if needsIssue || needsRenewal {
 		if err := manager.ensureIdentity(ctx, tlsSubject); err != nil {
-			manager.diagnostic = "certificate_renewal_failed"
+			if manager.diagnostic == "" {
+				manager.diagnostic = "certificate_renewal_failed"
+			}
 			return err
 		}
+	}
+	if pending := manager.state.Pending; pending != nil && pending.Certificate != nil && pending.Certificate.ExpiresAt.After(manager.now()) {
 		if err := manager.stage(ctx, ""); err != nil {
 			manager.diagnostic = "certificate_installation_required"
 			return err
@@ -617,6 +624,8 @@ func (manager *AdmissionManager) ConnectInput(ctx context.Context, input Admissi
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithDeadline(ctx, manager.validUntil)
+	defer cancel()
 	if supported, _ := manager.methodSupport(ctx, profile); !supported {
 		return errors.New("EAP method is unavailable on this platform")
 	}
@@ -636,6 +645,9 @@ func (manager *AdmissionManager) ConnectInput(ctx context.Context, input Admissi
 			if err := system.ReadbackPassword(ctx, selection.RequestID, profile, selection.Adapter); err != nil {
 				return err
 			}
+			if !manager.validUntil.After(manager.now()) {
+				return errors.New("EAP authorization must be refreshed")
+			}
 			password := []byte(input.Password)
 			defer clear(password)
 			return system.ConnectPassword(ctx, selection.RequestID, profile, selection.Adapter, password)
@@ -649,6 +661,9 @@ func (manager *AdmissionManager) ConnectInput(ctx context.Context, input Admissi
 		if selection.Profile.ID == profileID && eapProfileHash(selection.Profile) == eapProfileHash(profile) {
 			if err := manager.system.Readback(ctx, selection.RequestID, profile, *manager.state.Active.Certificate, selection.Adapter); err != nil && !errors.Is(err, errEAPVolatileProfileAbsent) {
 				return err
+			}
+			if !manager.validUntil.After(manager.now()) || !manager.activeCurrent() {
+				return errors.New("EAP authorization or certificate must be refreshed")
 			}
 			return manager.system.Connect(ctx, selection.RequestID, profile, *manager.state.Active.Certificate, selection.Adapter)
 		}

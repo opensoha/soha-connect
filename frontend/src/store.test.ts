@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { selectAssistantOwner, useAppStore } from "@/store";
+import { useAppStore } from "@/store";
 
 describe("app preferences persistence", () => {
   beforeEach(() => {
@@ -41,43 +41,6 @@ describe("app preferences persistence", () => {
     expect(persisted).not.toContain("admin@soha.local");
   });
 
-  it("isolates the same user ID on different servers", () => {
-    const user = {
-      userId: "same-user",
-      userName: "user",
-      email: "",
-      roles: [],
-      teams: [],
-      projects: [],
-      tags: [],
-    };
-    useAppStore.setState({
-      bootstrap: {
-        user,
-        currentUser: user,
-        permissionSnapshot: { permissionKeys: [] },
-        branding: {},
-      },
-    });
-    const current = useAppStore.getState();
-    const first = selectAssistantOwner({
-      ...current,
-      host: { serverUrl: "https://first.example" } as NonNullable<
-        typeof current.host
-      >,
-    });
-    const second = selectAssistantOwner({
-      ...current,
-      host: { serverUrl: "https://second.example" } as NonNullable<
-        typeof current.host
-      >,
-    });
-    expect(first).not.toBe(second);
-    expect(
-      selectAssistantOwner({ ...current, bootstrap: null }),
-    ).toBeUndefined();
-  });
-
   it("drops the previous service identity and VPN grant state when the host changes", () => {
     const app = {
       name: "Soha",
@@ -112,11 +75,13 @@ describe("app preferences persistence", () => {
     useAppStore
       .getState()
       .setVPNRecovery({
+        scope: "old-scope",
+        deviceId: "old-device",
+        sessionId: "old-vpn-session",
         profileId: "old-profile",
         selection: "",
         max: 1,
         cooldown: 1,
-        failures: 0,
         attempts: 0,
         nextAt: 0,
       });
@@ -130,7 +95,6 @@ describe("app preferences persistence", () => {
       vpnRecovery: null,
       themeMode: "dark",
     });
-    expect(selectAssistantOwner(useAppStore.getState())).toBeUndefined();
   });
 
   it("falls back when persisted preferences contain unsupported values", async () => {

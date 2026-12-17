@@ -100,7 +100,7 @@ func eapMobileconfigPayload(profile AdmissionProfile, deviceID, fingerprint stri
 	network["EAPClientConfiguration"], network["PayloadCertificateUUID"] = eap, identityUUID
 	network["SetupModes"] = []string{"System"}
 	if profile.AccessMedium == "wifi" {
-		network["SSID_STR"], network["AutoJoin"] = profile.SSID, true
+		network["SSID_STR"], network["AutoJoin"] = profile.SSID, false
 		network["EncryptionType"] = "WPA2"
 		if profile.WifiSecurity == "wpa3-enterprise" {
 			network["EncryptionType"] = "WPA3"

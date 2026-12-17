@@ -176,7 +176,22 @@ func writeTestArtifact(t *testing.T, directory, name string, payload []byte) {
 	}
 }
 
+func TestRejectNonCanonicalMacUpdateBundle(t *testing.T) {
+	for _, name := range []string{"Soha.app", "Soha Connect.dev.app", "Soha Connect.app/../Other.app"} {
+		archive := filepath.Join(t.TempDir(), "update.zip")
+		writeTestBundleZIP(t, archive, name)
+		if err := verifyAppZIP(archive); err == nil {
+			t.Errorf("accepted update bundle %q", name)
+		}
+	}
+}
+
 func writeTestAppZIP(t *testing.T, destination string) {
+	t.Helper()
+	writeTestBundleZIP(t, destination, "Soha Connect.app")
+}
+
+func writeTestBundleZIP(t *testing.T, destination, bundle string) {
 	t.Helper()
 	file, err := os.Create(destination)
 	if err != nil {
@@ -184,9 +199,9 @@ func writeTestAppZIP(t *testing.T, destination string) {
 	}
 	archive := zip.NewWriter(file)
 	for _, item := range []struct{ name, payload string }{
-		{"Soha.app/Contents/Info.plist", "plist"},
-		{"Soha.app/Contents/MacOS/soha-app", "binary"},
-		{"Soha.app/Contents/Resources/icon.icns", "icon"},
+		{bundle + "/Contents/Info.plist", "plist"},
+		{bundle + "/Contents/MacOS/soha-app", "binary"},
+		{bundle + "/Contents/Resources/icon.icns", "icon"},
 	} {
 		entry, createErr := archive.Create(item.name)
 		if createErr != nil {

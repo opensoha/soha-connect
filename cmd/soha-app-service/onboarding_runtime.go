@@ -9,7 +9,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
 func runEndpointOnboardingWithListener(ctx context.Context, onboarding *endpointservice.OnboardingService, logger *slog.Logger, listen func() (net.Listener, error), cleanups ...*endpointservice.EndpointLocalCleanup) error {

@@ -11,7 +11,7 @@ export interface ResolvedBranding {
 }
 
 export function applyBranding(branding: Branding) {
-  document.title = branding.appTitle?.trim() || 'Soha'
+  document.title = branding.appTitle?.trim() || 'Soha Connect'
   if (!branding.faviconUrl || !isSafeImageURL(branding.faviconUrl)) return
   let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
   if (!icon) {
@@ -24,7 +24,7 @@ export function applyBranding(branding: Branding) {
 
 export function resolveBranding(
   branding?: Branding | null,
-  fallbackName = 'Soha',
+  fallbackName = 'Soha Connect',
 ): ResolvedBranding {
   const appTitle = branding?.appTitle?.trim() || fallbackName
   const sidebarTitle = branding?.sidebarTitle?.trim() || appTitle

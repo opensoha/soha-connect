@@ -1,0 +1,57 @@
+.connection-surface .vpn-connection-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+}
+
+@media (min-width: 760px) and (max-width: 1100px) {
+  .vpn-connection-facts:has(> :nth-child(5)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.vpn-connection-server {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vpn-panel .connection-detail {
+  gap: 8px;
+}
+
+.vpn-node,
+.vpn-switch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vpn-node-info {
+  display: grid;
+  min-width: 0;
+}
+
+.vpn-profile-name,
+.vpn-node-info > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vpn-node-info small {
+  color: var(--text-secondary);
+  font-size: var(--text-size-meta);
+}
+
+@media (max-height: 680px) {
+  .network-hub:has(.ant-alert) .vpn-panel .connection-stage,
+  .vpn-panel:has(.vpn-switch-actions) .connection-stage {
+    --symbol-size: 62px;
+    gap: 8px;
+    padding-block: 4px;
+  }
+
+  .vpn-panel .connection-symbol {
+    margin-block: 16px;
+  }
+}

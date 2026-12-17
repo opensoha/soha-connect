@@ -39,7 +39,7 @@ export default tseslint.config(
             },
             {
               group: ['**/soha-web/**'],
-              message: 'Soha App must not import soha-web source.',
+              message: 'Soha Connect must not import soha-web source.',
             },
           ],
         },
@@ -82,7 +82,7 @@ export default tseslint.config(
           patterns: [
             {
               group: ['**/soha-web/**'],
-              message: 'Soha App must not import soha-web source.',
+              message: 'Soha Connect must not import soha-web source.',
             },
           ],
         },

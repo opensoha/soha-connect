@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { EditOutlined, KeyOutlined, LogoutOutlined, UserOutlined } from '@ant-design/icons'
 import { Alert, App, Avatar, Button, Form, Input, Modal, Result, Select, Skeleton, Tag } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useOutletContext } from 'react-router-dom'
+import { useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { changePassword, getProfile, logoutServer, updateProfile } from '@/api'
 import { useText } from '@/i18n'
 import { clearHostSession } from '@/native/host'
@@ -53,6 +53,12 @@ export function ProfilePage() {
     queryFn: getProfile,
   })
   const profile = profileQuery.data
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (profile && hash === '#security') {
+      document.getElementById('security')?.scrollIntoView({ block: 'start' })
+    }
+  }, [hash, profile])
   const updateMutation = useMutation({
     mutationFn: updateProfile,
     onSuccess: (updated) => {

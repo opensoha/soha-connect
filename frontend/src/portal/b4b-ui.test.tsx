@@ -2,18 +2,14 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App as AntdApp } from 'antd'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api'
 import * as host from '@/native/host'
 import { useAppStore } from '@/store'
-import type { Bootstrap, HostState, HostedApp, Session } from '@/types'
+import type { Bootstrap, HostState, Session } from '@/types'
 import { AccountSecuritySection } from './account-security-section'
 import { mfaApi } from './mfa-api'
-import { myAppsApi } from './my-apps-api'
-import { MyHostedAppsSection } from './my-apps-section'
-import { onboardingApi, type PortalOnboardingChecklist } from './onboarding-api'
-import { OnboardingChecklistCard } from './onboarding-checklist-card'
 
 vi.mock('@/native/host', async () => {
   const actual = await vi.importActual<typeof import('@/native/host')>('@/native/host')
@@ -28,7 +24,7 @@ const testHost: HostState = {
   configurationSource: 'saved',
   managedByEnvironment: false,
   app: {
-    name: 'Soha App',
+    name: 'Soha Connect',
     version: '0.2.0',
     platform: 'darwin',
     arch: 'arm64',
@@ -55,68 +51,13 @@ const testBootstrap: Bootstrap = {
   user: testSession.user,
   currentUser: testSession.user,
   permissionSnapshot: {
-    permissionKeys: ['identity.portal.view', 'apphosting.apps.view', 'apphosting.apps.publish'],
+    permissionKeys: ['identity.portal.view'],
   },
   branding: {},
 }
 
-const sampleApp: HostedApp = {
-  id: 'app-99',
-  name: '值班排班助手',
-  description: '团队排班与告警值守工具',
-  kind: 'dynamic',
-  dnsLabel: 'oncall',
-  host: 'oncall.soha.example.com',
-  url: 'https://oncall.soha.example.com/',
-  spaFallback: true,
-  ownerUserId: 'u-owner',
-  maintainerUserIds: ['u-owner'],
-  visibility: { mode: 'private' },
-  status: 'online',
-  activeRevisionId: 'rev-2',
-  activeRevisionNumber: 2,
-  routeGeneration: 1,
-  createdAt: '2026-12-01T08:00:00Z',
-  updatedAt: '2026-12-11T09:00:00Z',
-}
-
-const sampleChecklist: PortalOnboardingChecklist = {
-  dismissed: false,
-  completedCount: 1,
-  totalCount: 2,
-  allCompleted: false,
-  updatedAt: '2026-12-11T09:00:00Z',
-  steps: [
-    {
-      key: 'desktop_client',
-      title: 'Desktop',
-      description: 'Desktop',
-      completed: true,
-      verificationSource: 'system',
-      actionLabel: 'Open',
-      actionPath: '/network',
-      optional: false,
-    },
-    {
-      key: 'meet_heya',
-      title: 'Heya',
-      description: 'Heya',
-      completed: false,
-      verificationSource: 'manual',
-      actionLabel: 'Chat',
-      actionPath: '/assistant',
-      optional: false,
-    },
-  ],
-}
-
 let container: HTMLDivElement
 let root: Root | null = null
-
-function LocationEcho() {
-  const loc = useLocation()
-  return <div data-testid="loc">{`${loc.pathname}${loc.search}`}</div>
-}
 
 function renderTree(element: React.ReactNode, initialEntries = ['/']) {
   const queryClient = new QueryClient({
@@ -166,124 +107,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('B4b Personal Closure UI', () => {
-  it('manages My Hosted Apps natively: lists apps, opens detail drawer, views revision logs, toggles offline, and gates delete on confirmation name', async () => {
-    vi.spyOn(myAppsApi, 'listMyApps').mockResolvedValue({ items: [sampleApp], total: 1 })
-    vi.spyOn(myAppsApi, 'getApp').mockResolvedValue(sampleApp)
-    vi.spyOn(myAppsApi, 'listRevisions').mockResolvedValue({
-      items: [
-        {
-          id: 'rev-2',
-          appId: 'app-99',
-          revisionNumber: 2,
-          kind: 'dynamic',
-          status: 'ready',
-          bundleSha256: 'abc123',
-          fileCount: 4,
-          totalBytes: 2048,
-          spaFallback: true,
-          createdBy: 'u-owner',
-          createdAt: '2026-12-11T09:00:00Z',
-        },
-      ],
-    })
-    vi.spyOn(myAppsApi, 'getRevisionLogs').mockResolvedValue({
-      items: [
-        {
-          source: 'runtime',
-          code: 'started',
-          message: 'Server listening on :8080',
-          at: '2026-12-11T09:01:00Z',
-        },
-      ],
-    })
-    const offlineSpy = vi
-      .spyOn(myAppsApi, 'takeOffline')
-      .mockResolvedValue({ ...sampleApp, status: 'offline' })
-
-    renderTree(<MyHostedAppsSection canPublish canView />)
-    await vi.waitFor(() => expect(container.textContent).toContain('值班排班助手'))
-
-    const detailBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('查看详情'),
-    )
-    await act(async () => detailBtn!.click())
-
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain('https://oncall.soha.example.com/'),
-    )
-
-    // Switch to Revisions & Logs tab
-    const revTab = Array.from(document.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes('版本与日志'),
-    ) as HTMLElement
-    await act(async () => revTab.click())
-
-    await vi.waitFor(() => expect(document.body.textContent).toContain('v2'))
-    const logBtn = Array.from(document.querySelectorAll('.ant-drawer button')).find((b) =>
-      b.textContent?.includes('构建与运行日志'),
-    ) as HTMLButtonElement
-    await act(async () => logBtn.click())
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain('Server listening on :8080'),
-    )
-
-    // Switch to Lifecycle tab & take offline
-    const lifeTab = Array.from(document.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes('生命周期'),
-    ) as HTMLElement
-    await act(async () => lifeTab.click())
-    await vi.waitFor(() => expect(document.body.textContent).toContain('下线作品'))
-    const offlineBtn = Array.from(document.querySelectorAll('.ant-drawer button')).find((b) =>
-      b.textContent?.includes('下线作品'),
-    ) as HTMLButtonElement
-    await act(async () => offlineBtn.click())
-    await vi.waitFor(() => expect(offlineSpy).toHaveBeenCalledWith('app-99'))
-  })
-
-  it('renders Home Onboarding Checklist, supports manual completion, dismiss, and reopen', async () => {
-    vi.spyOn(onboardingApi, 'getChecklist').mockResolvedValue(sampleChecklist)
-    const updateSpy = vi
-      .spyOn(onboardingApi, 'updateState')
-      .mockResolvedValueOnce({
-        ...sampleChecklist,
-        completedCount: 2,
-        allCompleted: true,
-        steps: sampleChecklist.steps.map((s) => ({ ...s, completed: true })),
-      })
-      .mockResolvedValueOnce({
-        ...sampleChecklist,
-        dismissed: true,
-      })
-
-    renderTree(
-      <>
-        <LocationEcho />
-        <Routes>
-          <Route element={<OnboardingChecklistCard enabled />} path="/" />
-          <Route element={<div>Assistant</div>} path="/assistant" />
-        </Routes>
-      </>,
-    )
-
-    await vi.waitFor(() => expect(container.textContent).toContain('新员工引导'))
-    expect(container.textContent).toContain('1/2')
-
-    const markBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('标记为已完成'),
-    ) as HTMLButtonElement
-    await act(async () => markBtn.click())
-    await vi.waitFor(() =>
-      expect(updateSpy).toHaveBeenCalledWith({ markStepCompleted: 'meet_heya' }),
-    )
-
-    const dismissBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('收起引导'),
-    ) as HTMLButtonElement
-    await act(async () => dismissBtn.click())
-    await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ dismissed: true }))
-  })
-
+describe('desktop account security', () => {
   it('renders Account Security MFA: enrolls TOTP, shows one-time recovery codes, opens Passkey browser fallback, and degrades cleanly on 404', async () => {
     vi.spyOn(mfaApi, 'listCredentials').mockResolvedValue([
       {

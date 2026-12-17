@@ -1,85 +1,71 @@
 import { theme, type ThemeConfig } from 'antd'
 
-export interface PaletteTokens {
-  surfaceCanvas: string
-  surfaceElevated: string
-  surfaceSubtle: string
-  surfaceGlass: string
-  surfaceGlassHover: string
-  borderSubtle: string
-  borderStrong: string
-  textPrimary: string
-  textSecondary: string
-  textMuted: string
-  actionPrimaryBg: string
-  actionPrimaryHover: string
-  actionPrimaryActive: string
-  actionPrimaryText: string
-  actionPrimaryMuted: string
-  statusSuccess: string
-  statusSuccessBg: string
-  statusSuccessBorder: string
-  statusSuccessText: string
-  statusWarning: string
-  statusError: string
-  statusInfo: string
+export const LIGHT_PALETTE = {
+  wash: '#f4f4f4',
+  surfaceCanvas: '#ffffff',
+  surfaceElevated: '#fafafa',
+  surfaceSubtle: '#f4f4f4',
+  borderSubtle: '#eaeaea',
+  borderStrong: '#e5e5e5',
+  textPrimary: '#000000',
+  textSecondary: '#444444',
+  textMuted: '#666666',
+  actionPrimaryBg: '#1677ff',
+  actionPrimaryHover: '#4096ff',
+  actionPrimaryActive: '#0958d9',
+  actionPrimaryMuted: '#e6f4ff',
+  actionPrimaryText: '#ffffff',
+  navActiveInk: '#1677ff',
+  statusSuccess: '#16805a',
+  statusWarning: '#ad6400',
+  statusError: '#cf304a',
+  statusInfo: '#1677ff',
+  linkHover: '#69b1ff',
+  tip: '#171717',
 }
 
-export const LIGHT_PALETTE: PaletteTokens = {
-  surfaceCanvas: '#ffffff',
-  surfaceElevated: '#f7f7f8',
-  surfaceSubtle: '#efeff1',
-  surfaceGlass: 'rgba(246, 246, 248, 0.78)',
-  surfaceGlassHover: 'rgba(235, 235, 240, 0.86)',
-  borderSubtle: 'rgba(15, 23, 42, 0.09)',
-  borderStrong: 'rgba(15, 23, 42, 0.16)',
-  textPrimary: '#111214',
-  textSecondary: '#5a5d66',
-  textMuted: '#8a8e99',
-  actionPrimaryBg: '#18181b',
-  actionPrimaryHover: '#27272a',
-  actionPrimaryActive: '#09090b',
-  actionPrimaryText: '#ffffff',
-  actionPrimaryMuted: 'rgba(24, 24, 27, 0.08)',
-  statusSuccess: '#16a34a',
-  statusSuccessBg: '#f0fdf4',
-  statusSuccessBorder: '#bbf7d0',
-  statusSuccessText: '#15803d',
-  statusWarning: '#d97706',
-  statusError: '#dc2626',
-  statusInfo: '#2563eb',
-}
+export type PaletteTokens = typeof LIGHT_PALETTE
 
 export const DARK_PALETTE: PaletteTokens = {
-  surfaceCanvas: '#0f0f11',
-  surfaceElevated: '#17171a',
-  surfaceSubtle: '#222226',
-  surfaceGlass: 'rgba(22, 22, 26, 0.74)',
-  surfaceGlassHover: 'rgba(38, 38, 44, 0.82)',
-  borderSubtle: 'rgba(255, 255, 255, 0.1)',
-  borderStrong: 'rgba(255, 255, 255, 0.18)',
-  textPrimary: '#f4f4f6',
-  textSecondary: '#a1a4ae',
-  textMuted: '#6e727d',
-  actionPrimaryBg: '#f4f4f6',
-  actionPrimaryHover: '#e4e4e7',
-  actionPrimaryActive: '#d4d4d8',
-  actionPrimaryText: '#111214',
-  actionPrimaryMuted: 'rgba(244, 244, 246, 0.12)',
-  statusSuccess: '#22c55e',
-  statusSuccessBg: 'rgba(34, 197, 94, 0.14)',
-  statusSuccessBorder: 'rgba(34, 197, 94, 0.3)',
-  statusSuccessText: '#86efac',
-  statusWarning: '#f59e0b',
-  statusError: '#ef4444',
-  statusInfo: '#60a5fa',
+  wash: '#000000',
+  surfaceCanvas: '#0a0a0a',
+  surfaceElevated: '#161616',
+  surfaceSubtle: '#1f1f1f',
+  borderSubtle: '#222222',
+  borderStrong: '#2e2e2e',
+  textPrimary: '#ededed',
+  textSecondary: '#c2cad5',
+  textMuted: '#a0a9b6',
+  actionPrimaryBg: '#1668dc',
+  actionPrimaryHover: '#3c89e8',
+  actionPrimaryActive: '#1554ad',
+  actionPrimaryMuted: '#112545',
+  actionPrimaryText: '#ffffff',
+  navActiveInk: '#65a9f3',
+  statusSuccess: '#61d6a5',
+  statusWarning: '#f6b955',
+  statusError: '#ff7875',
+  statusInfo: '#3c89e8',
+  linkHover: '#65a9f3',
+  tip: '#1f1f1f',
 }
 
 export const FONT_STACK =
-  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif'
-
+  'Geist, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif'
 export const MONO_FONT_STACK =
-  '"SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
+  '"Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace'
+
+export function applyPalette(root: HTMLElement, dark: boolean) {
+  const palette = dark ? DARK_PALETTE : LIGHT_PALETTE
+  for (const [name, color] of Object.entries(palette)) {
+    root.style.setProperty(
+      '--' + name.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase()),
+      color,
+    )
+  }
+  root.style.setProperty('--font-sans', FONT_STACK)
+  root.style.setProperty('--font-mono', MONO_FONT_STACK)
+}
 
 export function buildAntdTheme(dark: boolean): ThemeConfig {
   const palette = dark ? DARK_PALETTE : LIGHT_PALETTE
@@ -92,66 +78,50 @@ export function buildAntdTheme(dark: boolean): ThemeConfig {
       colorPrimaryBg: palette.actionPrimaryMuted,
       colorTextLightSolid: palette.actionPrimaryText,
       colorLink: palette.statusInfo,
-      colorLinkHover: dark ? '#93c5fd' : '#1d4ed8',
+      colorLinkHover: palette.linkHover,
       colorInfo: palette.statusInfo,
       colorSuccess: palette.statusSuccess,
-      colorSuccessBg: palette.statusSuccessBg,
-      colorSuccessBorder: palette.statusSuccessBorder,
-      colorSuccessText: palette.statusSuccessText,
       colorWarning: palette.statusWarning,
       colorError: palette.statusError,
       colorTextBase: palette.textPrimary,
-      colorText: palette.textPrimary,
-      colorTextSecondary: palette.textSecondary,
+      colorTextHeading: palette.textPrimary,
+      colorText: palette.textSecondary,
+      colorTextSecondary: palette.textMuted,
       colorTextTertiary: palette.textMuted,
       colorBgBase: palette.surfaceCanvas,
-      colorBgLayout: palette.surfaceCanvas,
+      colorBgLayout: palette.wash,
       colorBgContainer: palette.surfaceCanvas,
-      colorBgElevated: palette.surfaceElevated,
-      colorFillAlter: palette.surfaceSubtle,
-      colorBorder: palette.borderSubtle,
+      colorBgElevated: palette.surfaceCanvas,
+      colorFillAlter: palette.surfaceElevated,
+      colorBorder: palette.borderStrong,
       colorBorderSecondary: palette.borderSubtle,
-      borderRadius: 8,
-      borderRadiusXS: 4,
-      borderRadiusSM: 8,
-      borderRadiusLG: 12,
+      colorSplit: palette.borderSubtle,
+      borderRadius: 6,
+      borderRadiusSM: 6,
+      borderRadiusLG: 10,
       fontFamily: FONT_STACK,
       fontFamilyCode: MONO_FONT_STACK,
+      fontSize: 14,
+      controlHeight: 32,
+      controlHeightLG: 44,
     },
     components: {
       Button: {
-        borderRadius: 8,
-        controlHeight: 36,
+        contentFontSize: 13,
         primaryColor: palette.actionPrimaryText,
         defaultShadow: 'none',
-        primaryShadow: 'none',
+        primaryShadow: dark ? '0 2px 0 rgba(0,40,100,0.28)' : '0 2px 0 rgba(5,145,255,0.12)',
       },
-      Descriptions: {
-        labelColor: palette.textSecondary,
-      },
-      Input: {
-        borderRadius: 8,
-        controlHeight: 38,
-      },
-      Select: {
-        borderRadius: 8,
-      },
-      Modal: {
-        borderRadiusLG: 16,
-        contentBg: palette.surfaceElevated,
-        headerBg: palette.surfaceElevated,
-      },
-      Popover: {
-        colorBgElevated: palette.surfaceElevated,
-      },
+      Descriptions: { labelColor: palette.textMuted },
+      Input: { inputFontSize: 13, inputFontSizeLG: 14 },
+      Select: { fontSize: 13 },
+      Tooltip: { colorBgSpotlight: palette.tip },
       Segmented: {
         trackBg: palette.surfaceSubtle,
         itemColor: palette.textSecondary,
         itemHoverColor: palette.textPrimary,
-        itemSelectedBg: dark ? '#2c2c33' : '#ffffff',
+        itemSelectedBg: palette.surfaceCanvas,
         itemSelectedColor: palette.textPrimary,
-        borderRadius: 8,
-        borderRadiusSM: 6,
       },
     },
   }

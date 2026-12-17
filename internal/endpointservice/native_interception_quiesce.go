@@ -28,12 +28,12 @@ type nativeOwnedControllerDialer interface {
 	DialOwnedController(context.Context, nativeSession, nativeOwnedProcessIdentity, netip.AddrPort) (net.Conn, bool, error)
 }
 
-// Fixed v1.19.30 /configs Tun wire shape. Omissions normalize to zero; unknown
-// fields are rejected. Source: github.com/MetaCubeX/mihomo/listener/config/tun.go.
+// Matches the pinned Mihomo /configs Tun response, plus the older recovery format.
 type nativeTunReadback struct {
 	Enable              bool     `yaml:"enable" json:"enable"`
 	Device              string   `yaml:"device" json:"device"`
 	Stack               string   `yaml:"stack" json:"stack"`
+	DNSMode             string   `yaml:"dns-mode" json:"dns-mode,omitempty"`
 	DNSHijack           []string `yaml:"dns-hijack" json:"dns-hijack"`
 	AutoRoute           bool     `yaml:"auto-route" json:"auto-route"`
 	AutoDetectInterface bool     `yaml:"auto-detect-interface" json:"auto-detect-interface"`
@@ -74,7 +74,9 @@ type nativeTunReadback struct {
 	UDPTimeout                            int64          `yaml:"udp-timeout" json:"udp-timeout,omitempty"`
 	ICMPTimeout                           int64          `yaml:"icmp-timeout" json:"icmp-timeout,omitempty"`
 	DisableICMPForwarding                 bool           `yaml:"disable-icmp-forwarding" json:"disable-icmp-forwarding,omitempty"`
+	CongestionController                  string         `yaml:"congestion-controller" json:"congestion-controller,omitempty"`
 	FileDescriptor                        int            `yaml:"file-descriptor" json:"file-descriptor"`
+	ProcessorsPerChannel                  int            `yaml:"processors-per-channel" json:"processors-per-channel,omitempty"`
 
 	Inet4RouteAddress        []netip.Prefix `yaml:"inet4-route-address" json:"inet4-route-address,omitempty"`
 	Inet6RouteAddress        []netip.Prefix `yaml:"inet6-route-address" json:"inet6-route-address,omitempty"`
@@ -125,8 +127,19 @@ func normalizeNativeTun(t nativeTunReadback) nativeTunReadback {
 func nativeTunEqual(a, b nativeTunReadback) bool {
 	return reflect.DeepEqual(normalizeNativeTun(a), normalizeNativeTun(b))
 }
-func nativeQuiesceState(c MihomoConfiguration) nativeDNSQuiesceState {
-	s := nativeDNSQuiesceState{Fake4: "198.18.0.1/16", EnhancedMode: "redir-host", Tun: nativeTunReadback{Stack: "gVisor", DNSHijack: []string{"0.0.0.0:53"}, AutoRoute: true, AutoDetectInterface: true, Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")}, RecvMsgX: true}}
+func nativeTunDefaults(kernel string) nativeTunReadback {
+	tun := nativeTunReadback{
+		Stack: "gVisor", DNSHijack: []string{"0.0.0.0:53"}, AutoRoute: true,
+		AutoDetectInterface: true, Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")}, RecvMsgX: true,
+	}
+	if kernel == nativeMihomoVersion {
+		tun.Stack = "Mips"
+		tun.ProcessorsPerChannel = 1
+	}
+	return tun
+}
+func nativeQuiesceState(kernel string, c MihomoConfiguration) nativeDNSQuiesceState {
+	s := nativeDNSQuiesceState{Fake4: "198.18.0.1/16", EnhancedMode: "redir-host", Tun: nativeTunDefaults(kernel)}
 	if c.DNSMode == "fake_ip" {
 		s.Fake4 = c.FakeIPRange
 		s.EnhancedMode = "fake-ip"
@@ -135,7 +148,7 @@ func nativeQuiesceState(c MihomoConfiguration) nativeDNSQuiesceState {
 		s.Fake4 = netip.PrefixFrom(p.FakeIPPool.Addr().Next(), p.FakeIPPool.Bits()).String()
 		s.Fake6 = netip.PrefixFrom(p.FakeIPv6Pool.Addr().Next(), p.FakeIPv6Pool.Bits()).String()
 		s.EnhancedMode = "fake-ip"
-		s.Tun = nativeTunReadback{Enable: true, Device: p.Device, Stack: "Mixed", Inet6Address: []netip.Prefix{p.TUNAddress6}, RecvMsgX: true}
+		s.Tun = nativeTunReadback{Enable: true, Device: p.Device, Stack: "Mixed", Inet6Address: []netip.Prefix{p.TUNAddress6}, RecvMsgX: true, ProcessorsPerChannel: s.Tun.ProcessorsPerChannel}
 		for _, prefix := range p.RouteExcludes {
 			s.Tun.RouteExcludeAddress = append(s.Tun.RouteExcludeAddress, prefix)
 			if prefix.Addr().Is4() {
@@ -150,39 +163,39 @@ func nativeQuiesceState(c MihomoConfiguration) nativeDNSQuiesceState {
 	}
 	return s
 }
-func validNativeQuiesceState(s nativeDNSQuiesceState, after bool) bool {
+func validNativeQuiesceState(kernel string, s nativeDNSQuiesceState, after bool) bool {
 	p, err := netip.ParsePrefix(s.Fake4)
 	if err != nil || !p.Addr().Is4() || s.EnhancedMode != "redir-host" && s.EnhancedMode != "fake-ip" {
 		return false
 	}
-	expected := nativeDNSQuiesceState{Fake4: s.Fake4, EnhancedMode: s.EnhancedMode, Tun: nativeTunReadback{Stack: "gVisor", DNSHijack: []string{"0.0.0.0:53"}, AutoRoute: true, AutoDetectInterface: true, Inet4Address: []netip.Prefix{netip.PrefixFrom(p.Addr(), 30)}, Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")}, RecvMsgX: true}}
+	expected := nativeTunDefaults(kernel)
+	expected.Inet4Address = []netip.Prefix{netip.PrefixFrom(p.Addr(), 30)}
 	if after {
 		if s.Fake4 != "198.18.0.1/16" && s.Fake4 != "198.19.0.1/16" || s.Fake6 != "fdfe:dcba:9876::1/48" && s.Fake6 != "fdfe:dcba:9875::1/48" || s.EnhancedMode != "fake-ip" || s.Tun.Device != "utun233" && s.Tun.Device != "SohaMihomo" {
 			return false
 		}
 		six, _ := netip.ParsePrefix(s.Fake6)
-		expected.Fake6 = s.Fake6
-		expected.Tun = nativeTunReadback{Enable: true, Device: s.Tun.Device, Stack: "Mixed", Inet4Address: []netip.Prefix{netip.PrefixFrom(p.Addr(), 30)}, Inet6Address: []netip.Prefix{netip.PrefixFrom(six.Addr(), 126)}, RecvMsgX: true}
+		expected = nativeTunReadback{Enable: true, Device: s.Tun.Device, Stack: "Mixed", Inet4Address: expected.Inet4Address, Inet6Address: []netip.Prefix{netip.PrefixFrom(six.Addr(), 126)}, RecvMsgX: true, ProcessorsPerChannel: expected.ProcessorsPerChannel}
 		for _, p := range s.Tun.RouteExcludeAddress {
 			if !p.IsValid() || p.Bits() == 0 || p.Masked() != p || p.Addr().Is4In6() {
 				return false
 			}
-			expected.Tun.RouteExcludeAddress = append(expected.Tun.RouteExcludeAddress, p)
+			expected.RouteExcludeAddress = append(expected.RouteExcludeAddress, p)
 			if p.Addr().Is4() {
-				expected.Tun.Inet4RouteExcludeAddress = append(expected.Tun.Inet4RouteExcludeAddress, p)
+				expected.Inet4RouteExcludeAddress = append(expected.Inet4RouteExcludeAddress, p)
 			} else {
-				expected.Tun.Inet6RouteExcludeAddress = append(expected.Tun.Inet6RouteExcludeAddress, p)
+				expected.Inet6RouteExcludeAddress = append(expected.Inet6RouteExcludeAddress, p)
 			}
 		}
-		if len(expected.Tun.RouteExcludeAddress) > 256 {
+		if len(expected.RouteExcludeAddress) > 256 {
 			return false
 		}
 	} else if s.Fake6 != "" {
 		return false
 	} else if len(s.Tun.Inet6Address) == 0 {
-		expected.Tun.Inet6Address = nil
+		expected.Inet6Address = nil
 	}
-	return nativeTunEqual(s.Tun, expected.Tun)
+	return nativeTunEqual(s.Tun, expected)
 }
 func validNativeQuiescePlan(p *nativeDNSQuiescePlan) bool {
 	if p == nil {
@@ -192,7 +205,7 @@ func validNativeQuiescePlan(p *nativeDNSQuiescePlan) bool {
 	proof := p.Process.Proof
 	digest, hashErr := hex.DecodeString(proof.BinarySHA256)
 	epoch, epochErr := hex.DecodeString(proof.ProcessEpoch)
-	if err != nil || normalized != p.Controller || p.Version != 1 || p.DNS && p.LocalDNS || p.Kernel != "v1.19.30" || !validReadbackHash(p.Binding) || !validReadbackHash(p.ControllerBinding) || hashErr != nil || len(digest) != 32 || epochErr != nil || len(epoch) != 16 || proof.PID < 2 || proof.PID > 2147483647 || len(p.Process.Incarnation) == 0 || len(p.Process.Incarnation) > 1024 || strings.IndexFunc(p.Process.Incarnation, func(r rune) bool { return r < 32 || r == 127 }) >= 0 || !filepath.IsAbs(proof.LaunchDirectory) || len(proof.LaunchDirectory) > 3000 || filepath.Dir(proof.ExecutablePath) != proof.LaunchDirectory || !slices.Equal(proof.Arguments, []string{proof.ExecutablePath, "-d", proof.LaunchDirectory, "-f", filepath.Join(proof.LaunchDirectory, "config.yaml")}) || !p.Upstream.IsValid() || !p.Upstream.Addr().IsLoopback() || p.Upstream.Port() < 1024 || !validNativeQuiesceState(p.Before, false) || p.DNS && (!validNativeQuiesceState(p.After, true) || len(p.Before.Tun.Inet6Address) != 1) || !p.DNS && !reflect.DeepEqual(p.Before, p.After) {
+	if err != nil || normalized != p.Controller || p.Version != 1 || p.DNS && p.LocalDNS || p.Kernel != nativeMihomoVersion && p.Kernel != legacyNativeMihomoVersion || !validReadbackHash(p.Binding) || !validReadbackHash(p.ControllerBinding) || hashErr != nil || len(digest) != 32 || epochErr != nil || len(epoch) != 16 || proof.PID < 2 || proof.PID > 2147483647 || len(p.Process.Incarnation) == 0 || len(p.Process.Incarnation) > 1024 || strings.IndexFunc(p.Process.Incarnation, func(r rune) bool { return r < 32 || r == 127 }) >= 0 || !filepath.IsAbs(proof.LaunchDirectory) || len(proof.LaunchDirectory) > 3000 || filepath.Dir(proof.ExecutablePath) != proof.LaunchDirectory || !slices.Equal(proof.Arguments, []string{proof.ExecutablePath, "-d", proof.LaunchDirectory, "-f", filepath.Join(proof.LaunchDirectory, "config.yaml")}) || !p.Upstream.IsValid() || !p.Upstream.Addr().IsLoopback() || p.Upstream.Port() < 1024 || !validNativeQuiesceState(p.Kernel, p.Before, false) || p.DNS && (!validNativeQuiesceState(p.Kernel, p.After, true) || len(p.Before.Tun.Inet6Address) != 1) || !p.DNS && !reflect.DeepEqual(p.Before, p.After) {
 		return false
 	}
 	raw, err := json.Marshal(p)
@@ -321,7 +334,7 @@ type nativeQuiesceGeneral struct {
 	Tun       json.RawMessage `json:"tun"`
 }
 
-func decodeNativeTun(raw json.RawMessage) (nativeTunReadback, error) {
+func decodeNativeTun(kernel string, raw json.RawMessage) (nativeTunReadback, error) {
 	var t nativeTunReadback
 	if len(raw) == 0 || len(raw) > 16<<10 || decodeStrict(raw, &t) != nil {
 		return t, errors.New("invalid complete native Tun readback")
@@ -335,15 +348,33 @@ func decodeNativeTun(raw json.RawMessage) (nativeTunReadback, error) {
 			return t, errors.New("incomplete native Tun readback")
 		}
 	}
+	_, hasDNSMode := fields["dns-mode"]
+	if hasDNSMode != (kernel == nativeMihomoVersion) {
+		return t, errors.New("native Tun readback does not match the pinned kernel")
+	}
 	return normalizeNativeTun(t), nil
 }
+func verifyNativeKernel(ctx context.Context, client *http.Client, p *nativeDNSQuiescePlan, secret string) error {
+	var version struct {
+		Meta    bool   `json:"meta"`
+		Version string `json:"version"`
+	}
+	if err := nativeQuiesceRequest(ctx, client, p.Controller, secret, http.MethodGet, "/version", nil, http.StatusOK, &version); err != nil {
+		return err
+	}
+	if !version.Meta || version.Version != p.Kernel {
+		return errors.New("owned Mihomo controller version differs from native plan")
+	}
+	return nil
+}
+
 func readNativeQuiesceGeneral(ctx context.Context, client *http.Client, p *nativeDNSQuiescePlan, secret string) (nativeQuiesceGeneral, nativeTunReadback, error) {
 	var general nativeQuiesceGeneral
 	err := nativeQuiesceRequest(ctx, client, p.Controller, secret, http.MethodGet, "/configs", nil, http.StatusOK, &general)
 	if err != nil {
 		return general, nativeTunReadback{}, err
 	}
-	tun, err := decodeNativeTun(general.Tun)
+	tun, err := decodeNativeTun(p.Kernel, general.Tun)
 	origin, _ := url.Parse(p.Controller)
 	if err != nil || !general.IPv6 || general.AllowLAN || general.Mode != "rule" || general.Bind != origin.Hostname() || general.Port != 0 || general.SOCKS != 0 || general.Redirect != 0 || general.TProxy != 0 {
 		return general, tun, errors.Join(err, errors.New("native IPv6/Tun readback unavailable"))
@@ -461,7 +492,7 @@ func (e *CoordinatedExecutor) prepareNativeQuiesce(ctx context.Context, c Mihomo
 	n := e.native
 	status := controller.ProcessStatus()
 	if status.Ownership != "soha_owned" || !nativeKernelSupported(status.Version) {
-		return errors.New("native DNS stop requires the approved v1.19.30 owned engine")
+		return fmt.Errorf("native interception requires the approved %s owned engine", nativeMihomoVersion)
 	}
 	proof, err := controller.nativeOwnedProof()
 	if err != nil {
@@ -483,7 +514,7 @@ func (e *CoordinatedExecutor) prepareNativeQuiesce(ctx context.Context, c Mihomo
 	if !reflect.DeepEqual(record.Proof, proof) {
 		return errors.New("owned native process proof changed")
 	}
-	plan := &nativeDNSQuiescePlan{Version: 1, Kernel: "v1.19.30", Binding: n.journal.Binding, Controller: controller.origin, ControllerBinding: nativeControllerBinding(controller.origin, controller.secret), Process: record, Upstream: c.NativePlan.DNSUpstream, Before: nativeQuiesceState(*n.base), After: nativeQuiesceState(c), DNS: c.NativePlan.TUN, LocalDNS: c.NativePlan.LocalDNS}
+	plan := &nativeDNSQuiescePlan{Version: 1, Kernel: nativeMihomoVersion, Binding: n.journal.Binding, Controller: controller.origin, ControllerBinding: nativeControllerBinding(controller.origin, controller.secret), Process: record, Upstream: c.NativePlan.DNSUpstream, Before: nativeQuiesceState(nativeMihomoVersion, *n.base), After: nativeQuiesceState(nativeMihomoVersion, c), DNS: c.NativePlan.TUN, LocalDNS: c.NativePlan.LocalDNS}
 	n.guard.mu.Lock()
 	binding := n.guard.binding
 	n.guard.mu.Unlock()
@@ -500,12 +531,15 @@ func (e *CoordinatedExecutor) prepareNativeQuiesce(ctx context.Context, c Mihomo
 	controller.mu.Lock()
 	client, closeClient, err := controller.ownedNativeHTTP(n.session, n.platform, plan)
 	if err == nil {
-		var actual nativeTunReadback
-		_, actual, err = readNativeQuiesceGeneral(ctx, client, plan, controller.secret)
-		closeClient()
-		if err == nil && !nativeTunEqual(actual, plan.Before.Tun) {
-			err = errors.New("native before Tun readback mismatch")
+		err = verifyNativeKernel(ctx, client, plan, controller.secret)
+		if err == nil {
+			var actual nativeTunReadback
+			_, actual, err = readNativeQuiesceGeneral(ctx, client, plan, controller.secret)
+			if err == nil && !nativeTunEqual(actual, plan.Before.Tun) {
+				err = errors.New("native before Tun readback mismatch")
+			}
 		}
+		closeClient()
 	}
 	controller.mu.Unlock()
 	if err != nil {
@@ -565,7 +599,7 @@ func (e *CoordinatedExecutor) nativeRestoreOwnerLock() (func(), error) {
 	if hasCommand {
 		return func() {}, nil
 	}
-	unlock, err := controller.nativeRecoveryLock(*proof)
+	unlock, err := controller.nativeRecoveryLock(*proof, n.journal.Quiesce)
 	if err != nil {
 		return nil, err
 	}

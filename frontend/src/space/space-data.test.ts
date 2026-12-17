@@ -9,16 +9,8 @@ import {
   SPACE_ACTIVITY_THROTTLE_MS,
   useSpaceActivityBeacon,
 } from "./use-space-activity-beacon";
-import {
-  clearSpaceReturnContext,
-  consumeSpaceReturnContext,
-  isSafeReturnPath,
-  peekSpaceReturnContext,
-  saveSpaceReturnContext,
-} from "./space-return-context";
-
 const apiMocks = vi.hoisted(() => ({
-  assistantRequest: vi.fn(),
+  apiRequest: vi.fn(),
   requestResponse: vi.fn(),
   invalidateServerRequests: vi.fn(),
   setAccessToken: vi.fn(),
@@ -28,9 +20,8 @@ vi.mock("@/api", () => apiMocks);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  apiMocks.assistantRequest.mockResolvedValue({});
+  apiMocks.apiRequest.mockResolvedValue({});
   apiMocks.requestResponse.mockResolvedValue(undefined);
-  clearSpaceReturnContext();
 });
 
 afterEach(async () => {
@@ -49,13 +40,11 @@ describe("spaceApi", () => {
   it("uses the approved floor and activity routes with encoded identifiers", async () => {
     await spaceApi.listFloors();
     await spaceApi.getFloor("12f / west");
-    await spaceApi.getSeatShowcase("12f / west", "seat 1");
     await spaceApi.recordActivity();
 
-    expect(apiMocks.assistantRequest.mock.calls).toEqual([
+    expect(apiMocks.apiRequest.mock.calls).toEqual([
       ["/space-map/floors"],
       ["/space-map/floors/12f%20%2F%20west"],
-      ["/space-map/floors/12f%20%2F%20west/seats/seat%201/showcase"],
     ]);
     expect(apiMocks.requestResponse).toHaveBeenCalledWith(
       "/space-map/activity",
@@ -66,17 +55,15 @@ describe("spaceApi", () => {
   it("never requests people or resource directories", async () => {
     await spaceApi.listFloors();
     await spaceApi.getFloor("1f");
-    await spaceApi.getSeatShowcase("1f", "seat-1");
     await spaceApi.recordActivity();
 
     const requestedPaths = [
-      ...apiMocks.assistantRequest.mock.calls.map(([path]) => path as string),
+      ...apiMocks.apiRequest.mock.calls.map(([path]) => path as string),
       ...apiMocks.requestResponse.mock.calls.map(([path]) => path as string),
     ];
     expect(requestedPaths).toEqual([
       "/space-map/floors",
       "/space-map/floors/1f",
-      "/space-map/floors/1f/seats/seat-1/showcase",
       "/space-map/activity",
     ]);
     for (const path of requestedPaths) {
@@ -270,61 +257,6 @@ describe("useSpaceActivityBeacon", () => {
     await dispatchWindowEvent("keydown");
     await dispatchWindowEvent("pointerdown");
     expect(record).not.toHaveBeenCalled();
-  });
-});
-
-describe("space-return-context", () => {
-  it("round-trips a context and consumes it exactly once", () => {
-    const context = {
-      fromPath: "/portal/apps",
-      label: "返回应用",
-      scrollTop: 120,
-      meta: { source: "portal" },
-    };
-    saveSpaceReturnContext(context);
-
-    expect(peekSpaceReturnContext()).toEqual(context);
-    expect(peekSpaceReturnContext()).toEqual(context);
-    expect(consumeSpaceReturnContext()).toEqual(context);
-    expect(peekSpaceReturnContext()).toBeNull();
-  });
-
-  it("validates return paths", () => {
-    expect(isSafeReturnPath("/")).toBe(true);
-    expect(isSafeReturnPath("/home?tab=colleague_works")).toBe(true);
-    expect(isSafeReturnPath("/portal")).toBe(true);
-    expect(isSafeReturnPath("/portal/apps/42?tab=activity")).toBe(true);
-    expect(isSafeReturnPath("/inbox")).toBe(true);
-    expect(isSafeReturnPath("/assistant/threads/1")).toBe(true);
-
-    expect(isSafeReturnPath("portal/apps")).toBe(false);
-    expect(isSafeReturnPath("https://evil.example/portal")).toBe(false);
-    expect(isSafeReturnPath("//evil.example/portal")).toBe(false);
-    expect(isSafeReturnPath("/portal//apps")).toBe(false);
-    expect(isSafeReturnPath("/portalx")).toBe(false);
-    expect(isSafeReturnPath("/other")).toBe(false);
-    expect(isSafeReturnPath("/portal/\napps")).toBe(false);
-    expect(isSafeReturnPath("")).toBe(false);
-  });
-
-  it("rejects unsafe contexts and keeps a memory fallback when storage throws", () => {
-    saveSpaceReturnContext({ fromPath: "https://evil.example", label: "Evil" });
-    expect(peekSpaceReturnContext()).toBeNull();
-
-    const setItem = vi
-      .spyOn(Storage.prototype, "setItem")
-      .mockImplementation(() => {
-        throw new Error("quota exceeded");
-      });
-    saveSpaceReturnContext({ fromPath: "/inbox", label: "Inbox" });
-    expect(peekSpaceReturnContext()).toEqual({
-      fromPath: "/inbox",
-      label: "Inbox",
-    });
-    setItem.mockRestore();
-
-    clearSpaceReturnContext();
-    expect(peekSpaceReturnContext()).toBeNull();
   });
 });
 

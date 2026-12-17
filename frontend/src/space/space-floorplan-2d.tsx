@@ -431,7 +431,7 @@ export function SpaceFloorplan2D({
       </div>
 
       {/* Bottom-right Liquid Glass zoom toolbar */}
-      <div className="space-canvas-controls soha-glass-chrome">
+      <div className="space-canvas-controls soha-solid-surface">
         <Tooltip title={labels.zoomOut}>
           <Button
             aria-label={labels.zoomOut}

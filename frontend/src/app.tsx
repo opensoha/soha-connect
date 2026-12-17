@@ -9,24 +9,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import {
-  ApiOutlined,
-  CloudDownloadOutlined,
-  CloseOutlined,
-  CompassOutlined,
-  GlobalOutlined,
-  HomeOutlined,
-  InboxOutlined,
-  MessageOutlined,
-  ReloadOutlined,
-  RobotOutlined,
-  SafetyCertificateOutlined,
-  SearchOutlined,
-  SettingOutlined,
-  SwapOutlined,
-  UserOutlined,
-  WifiOutlined,
-} from '@ant-design/icons'
+import { ConnectIcon } from '@/components/connect-icon'
 import { Alert, App, Avatar, Badge, Button, Popover, Result, Spin, Tooltip } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -43,14 +26,13 @@ import {
   ApiError,
   buildWebSpaceURL,
   getBootstrap,
-  listPortalInboxItems,
+  invalidateServerRequests,
   logoutServer,
   registerEndpointDevice,
   restoreSession,
   setSessionListener,
 } from '@/api'
 import { applyBranding } from '@/branding'
-import { AssistantPage } from '@/assistant'
 import { ConnectionPage, LoginPage } from '@/auth-pages'
 import {
   CommandPalette,
@@ -61,8 +43,7 @@ import { useGlobalSearch } from '@/components/use-global-search'
 import { WindowControls, WindowDragStrip } from '@/components/window-controls'
 import { HomePage } from '@/home-page'
 import { useText } from '@/i18n'
-import { InboxPage } from '@/inbox-page'
-import { MeshCompanion } from '@/mesh-companion'
+import { isMobilePlatform, MobileSettingsPage, MobileShell } from '@/mobile-shell'
 import {
   checkServer,
   clearHostSession,
@@ -71,11 +52,9 @@ import {
   getUpdateStatus,
   installUpdate,
   openBrowserURL,
-  sendHostNotification,
   toggleMaximizeMainWindow,
   updateHostTrayState,
 } from '@/native/host'
-import { useNotificationPreferences } from '@/notification-preferences'
 import {
   NetworkPage,
   ProfilePage,
@@ -92,10 +71,10 @@ import { useSpaceActivityBeacon } from '@/space/use-space-activity-beacon'
 import { useSpacePeopleIndex } from '@/space/use-space-people-index'
 import { useAppStore } from '@/store'
 import { avatarURL, displayName } from '@/types'
-import { useHeyaAccess } from '@/use-heya-access'
 
 export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {}) {
   const text = useText()
+  const mobile = useAppStore((state) => isMobilePlatform(state.host?.app.platform))
   return (
     <ErrorBoundary
       reloadLabel={text.reload}
@@ -104,30 +83,27 @@ export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {
     >
       <MemoryRouter initialEntries={initialEntries}>
         <SessionBridge />
-        <TrayStateSync />
-        <DesktopNotificationBridge />
-        <MeshInboxNavigation />
+        {!mobile ? <TrayStateSync /> : null}
         <Routes>
-          <Route path="/companion" element={<MeshCompanion />} />
           <Route path="/" element={<StartupPage />} />
           <Route path="/connect" element={<ConnectionPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route element={<AuthGuard />}>
-            <Route element={<DesktopShell />}>
+            <Route element={mobile ? <MobileShell /> : <DesktopShell />}>
               <Route path="/home" element={<HomePage />} />
-              <Route path="/space" element={<SpacePage />} />
+              <Route path="/space" element={mobile ? <Navigate to="/home" replace /> : <SpacePage />} />
               <Route path="/portal" element={<PortalRedirect />} />
-              <Route path="/inbox" element={<InboxPage />} />
-              <Route path="/chat" element={<AssistantPage ordinary />} />
-              <Route path="/assistant" element={<HeyaRoute />} />
-              <Route path="/portal/applications/:applicationId" element={<PortalApplicationPage />} />
-              <Route path="/network" element={<NetworkPage />} />
-              <Route path="/vpn" element={<VPNPage />} />
-              <Route path="/proxy" element={<ProxyPage />} />
-              <Route path="/security" element={<SecurityPage />} />
+              <Route
+                path="/portal/applications/:applicationId"
+                element={<PortalApplicationPage />}
+              />
+              <Route path="/network" element={mobile ? <Navigate to="/home" replace /> : <NetworkPage />} />
+              <Route path="/vpn" element={mobile ? <Navigate to="/home" replace /> : <VPNPage />} />
+              <Route path="/proxy" element={mobile ? <Navigate to="/home" replace /> : <ProxyPage />} />
+              <Route path="/security" element={mobile ? <Navigate to="/home" replace /> : <SecurityPage />} />
               <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/software" element={<SoftwarePage />} />
-              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/software" element={mobile ? <Navigate to="/home" replace /> : <SoftwarePage />} />
+              <Route path="/settings" element={mobile ? <MobileSettingsPage /> : <SettingsPage />} />
             </Route>
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -142,21 +118,6 @@ function PortalRedirect() {
   return <Navigate replace to={`/home${search}`} />
 }
 
-function HeyaRoute() {
-  const { heyaEnabled, isLoading } = useHeyaAccess()
-  if (isLoading) {
-    return (
-      <div className="startup-state" role="status">
-        <Spin />
-      </div>
-    )
-  }
-  if (!heyaEnabled) {
-    return <Navigate replace to="/chat" />
-  }
-  return <AssistantPage />
-}
-
 function shortHostLabel(serverUrl?: string | null): string {
   if (!serverUrl) return ''
   try {
@@ -167,122 +128,20 @@ function shortHostLabel(serverUrl?: string | null): string {
 }
 
 function TrayStateSync() {
-  const location = useLocation()
   const locale = useAppStore((state) => state.locale)
   const connectionStatus = useAppStore((state) => state.connection?.status ?? 'checking')
   const serverUrl = useAppStore((state) => state.host?.serverUrl ?? '')
   const hostedAlias = useAppStore((state) => state.host?.hostedAllocation?.alias ?? '')
-  const session = useAppStore((state) => state.session)
-  const canAccessPortal = useAppStore((state) =>
-    Boolean(state.bootstrap?.permissionSnapshot.permissionKeys?.includes('identity.portal.view')),
-  )
-
-  const inboxSummary = useQuery({
-    queryKey: ['portal', 'inbox', 'summary'],
-    queryFn: () => listPortalInboxItems({ view: 'actionable', limit: 1 }),
-    enabled: location.pathname !== '/companion' && Boolean(session && canAccessPortal),
-    staleTime: 60_000,
-    retry: false,
-  })
-  const pendingCount = session ? (inboxSummary.data?.counts.totalActionable ?? 0) : 0
   const serverLabel = hostedAlias || shortHostLabel(serverUrl)
 
   useEffect(() => {
-    if (location.pathname === '/companion') return
     void updateHostTrayState({
       locale,
       connectionStatus,
       serverLabel,
-      pendingCount,
     }).catch(() => undefined)
-  }, [connectionStatus, locale, location.pathname, pendingCount, serverLabel])
+  }, [connectionStatus, locale, serverLabel])
 
-  return null
-}
-
-function DesktopNotificationBridge() {
-  const navigate = useNavigate()
-  const location = useLocation()
-  const text = useText()
-  const session = useAppStore((state) => state.session)
-  const canAccessPortal = useAppStore((state) =>
-    Boolean(state.bootstrap?.permissionSnapshot.permissionKeys?.includes('identity.portal.view')),
-  )
-  const prefs = useNotificationPreferences()
-  const seenIdsRef = useRef<Set<string> | null>(null)
-
-  useEffect(() => {
-    if (location.pathname === '/companion') return
-    const onNavigateTarget = (event: Event) => {
-      const detail = (event as CustomEvent<{ path?: string }>).detail
-      const path = detail?.path?.trim()
-      if (!path) return
-      if (
-        path.startsWith('/inbox') ||
-        path.startsWith('/assistant') ||
-        path.startsWith('/space')
-      ) {
-        navigate(path)
-      }
-    }
-    window.addEventListener('soha-navigate-target', onNavigateTarget)
-    return () => window.removeEventListener('soha-navigate-target', onNavigateTarget)
-  }, [location.pathname, navigate])
-
-  const inboxSummary = useQuery({
-    queryKey: ['portal', 'inbox', 'summary'],
-    queryFn: () => listPortalInboxItems({ view: 'actionable', limit: 1 }),
-    enabled: location.pathname !== '/companion' && Boolean(session && canAccessPortal),
-    staleTime: 60_000,
-    retry: false,
-  })
-
-  useEffect(() => {
-    if (!session) {
-      seenIdsRef.current = null
-      return
-    }
-    const items = inboxSummary.data?.items
-    if (!items) return
-    if (seenIdsRef.current === null) {
-      seenIdsRef.current = new Set(items.map((item) => item.id))
-      return
-    }
-    const seen = seenIdsRef.current
-    const focusedOnInbox =
-      typeof document !== 'undefined' &&
-      document.hasFocus() &&
-      location.pathname === '/inbox'
-    for (const item of items) {
-      if (seen.has(item.id)) continue
-      seen.add(item.id)
-      if (!prefs.enabled || !prefs.approvals || focusedOnInbox) continue
-      void sendHostNotification({
-        id: `inbox:${item.id}`,
-        category: 'approval',
-        title: text.inbox,
-        body: item.title,
-        targetPath: `/inbox?id=${encodeURIComponent(item.id)}`,
-      }).catch(() => undefined)
-    }
-  }, [inboxSummary.data?.items, location.pathname, prefs.approvals, prefs.enabled, session, text.inbox])
-
-  return null
-}
-
-function MeshInboxNavigation() {
-  const navigate = useNavigate()
-  const location = useLocation()
-  useEffect(() => {
-    if (location.pathname === '/companion') return
-    const openInbox = () => {
-      const params = new URLSearchParams(location.pathname === '/assistant' ? location.search : '')
-      params.set('mesh', 'inbox')
-      navigate(`/assistant?${params}`)
-    }
-    window.addEventListener('soha-mesh-open-inbox', openInbox)
-    return () => window.removeEventListener('soha-mesh-open-inbox', openInbox)
-  }, [navigate, location.pathname, location.search])
   return null
 }
 
@@ -305,10 +164,7 @@ function StartupPage() {
         const host = await getHostState()
         if (!active) return
         setHost(host)
-        if (
-          host.configurationSource === 'hosted' &&
-          host.hostedAllocation?.status !== 'resolved'
-        ) {
+        if (host.configurationSource === 'hosted' && host.hostedAllocation?.status !== 'resolved') {
           setConnection({
             status: 'unconfigured',
             serverUrl: host.serverUrl,
@@ -371,7 +227,7 @@ function StartupPage() {
           <Result
             extra={
               <Button
-                icon={<ReloadOutlined />}
+                icon={<ConnectIcon name="refresh-cw" />}
                 onClick={() => setAttempt((current) => current + 1)}
                 type="primary"
               >
@@ -421,10 +277,10 @@ function SessionBridge() {
 
 function AuthGuard() {
   const session = useAppStore((state) => state.session)
+  const mobile = useAppStore((state) => isMobilePlatform(state.host?.app.platform))
   return session ? (
     <>
-      <VPNRecovery />
-      <AdmissionContinuity />
+      {!mobile ? <><VPNRecovery /><AdmissionContinuity /></> : null}
       <Outlet />
     </>
   ) : (
@@ -474,7 +330,6 @@ function DesktopShellInner() {
   const workspace = useRef<HTMLElement>(null)
   const user = bootstrap?.currentUser || session?.user
   const name = displayName(user) || text.account
-  const { canChat, heyaEnabled } = useHeyaAccess()
 
   const updateQuery = useQuery({
     queryKey: ['update-status'],
@@ -483,9 +338,16 @@ function DesktopShellInner() {
     refetchInterval: 60_000,
     retry: false,
   })
-  const nativeOnboardingSupported = ['windows', 'darwin', 'linux'].includes(host?.app.platform ?? '')
+  const nativeOnboardingSupported = ['windows', 'darwin', 'linux'].includes(
+    host?.app.platform ?? '',
+  )
   const deviceRegistration = useQuery({
-    queryKey: ['endpoint-device-registration', host?.serverUrl, host?.app.deviceId, session?.user.userId],
+    queryKey: [
+      'endpoint-device-registration',
+      host?.serverUrl,
+      host?.app.deviceId,
+      session?.user.userId,
+    ],
     queryFn: async ({ signal }) => {
       const deviceId = host!.app.deviceId!
       const hostname = host!.app.hostname || ''
@@ -499,7 +361,12 @@ function DesktopShellInner() {
       try {
         await registerEndpointDevice(deviceId, registration)
       } catch (error) {
-        if (!nativeOnboardingSupported || !session?.accessToken || !(error instanceof ApiError) || error.status !== 409) {
+        if (
+          !nativeOnboardingSupported ||
+          !session?.accessToken ||
+          !(error instanceof ApiError) ||
+          error.status !== 409
+        ) {
           throw error
         }
         const handoff = await endpointOnboarding('handoff', session.accessToken, signal)
@@ -512,14 +379,22 @@ function DesktopShellInner() {
     staleTime: Infinity,
     retry: 1,
   })
-  const enrollmentKey = ['endpoint-onboarding', host?.serverUrl, host?.app.deviceId, session?.user.userId]
+  const enrollmentKey = [
+    'endpoint-onboarding',
+    host?.serverUrl,
+    host?.app.deviceId,
+    session?.user.userId,
+  ]
   const onboarding = useQuery({
     queryKey: enrollmentKey,
     queryFn: ({ signal }) => endpointOnboarding('sync', session!.accessToken, signal),
-    enabled: nativeOnboardingSupported && deviceRegistration.isSuccess && Boolean(session?.accessToken),
+    enabled:
+      nativeOnboardingSupported && deviceRegistration.isSuccess && Boolean(session?.accessToken),
     retry: false,
     refetchInterval: (query) =>
-      ['removed', 'expired', 'rejected', 'conflict', 'revoked'].includes(query.state.data?.state || '')
+      ['removed', 'expired', 'rejected', 'conflict', 'revoked'].includes(
+        query.state.data?.state || '',
+      )
         ? false
         : 15_000,
     refetchIntervalInBackground: true,
@@ -537,7 +412,11 @@ function DesktopShellInner() {
   })
   const onboardingState = onboarding.data?.state
   useEffect(() => {
-    if (onboardingState === 'enrolled' || onboardingState === 'revoked' || onboardingState === 'removed') {
+    if (
+      onboardingState === 'enrolled' ||
+      onboardingState === 'revoked' ||
+      onboardingState === 'removed'
+    ) {
       void queryClient.invalidateQueries({ queryKey: ['network-status'] })
     }
   }, [onboardingState, queryClient])
@@ -577,9 +456,7 @@ function DesktopShellInner() {
   const routeDefaultScope = useCallback((pathname: string): CommandScope => {
     if (pathname.startsWith('/home') || pathname.startsWith('/portal')) return 'apps'
     if (pathname.startsWith('/software')) return 'software'
-    if (pathname.startsWith('/inbox')) return 'inbox'
     if (pathname.startsWith('/space')) return 'people'
-    if (pathname.startsWith('/chat') || pathname.startsWith('/assistant')) return 'chat'
     return 'all'
   }, [])
 
@@ -602,9 +479,7 @@ function DesktopShellInner() {
         const active = document.activeElement as HTMLElement | null
         const inEditable = Boolean(
           active &&
-            (active.tagName === 'INPUT' ||
-              active.tagName === 'TEXTAREA' ||
-              active.isContentEditable),
+          (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable),
         )
         if (inEditable) return
         event.preventDefault()
@@ -628,6 +503,8 @@ function DesktopShellInner() {
   }, [location.pathname, routeDefaultScope])
 
   const logout = async () => {
+    useAppStore.getState().setVPNRecovery(null)
+    invalidateServerRequests()
     await queryClient.cancelQueries()
     let remoteFailed = false
     try {
@@ -648,14 +525,6 @@ function DesktopShellInner() {
 
   const permissionKeys = bootstrap?.permissionSnapshot.permissionKeys ?? []
   const canAccessPortal = permissionKeys.includes('identity.portal.view')
-  const inboxSummary = useQuery({
-    queryKey: ['portal', 'inbox', 'summary'],
-    queryFn: () => listPortalInboxItems({ view: 'actionable', limit: 1 }),
-    enabled: Boolean(session && canAccessPortal),
-    staleTime: 60_000,
-    retry: false,
-  })
-  const actionableInboxCount = inboxSummary.data?.counts.totalActionable ?? 0
   useSpaceActivityBeacon(Boolean(session && canAccessPortal))
   const spacePeople = useSpacePeopleIndex(Boolean(session && canAccessPortal && commandOpen))
 
@@ -692,63 +561,39 @@ function DesktopShellInner() {
     icon: ReactNode
   }
 
-  // Group 1: Daily Work & Collaboration (Home includes merged Portal applications & works)
   const workNavigation: PrimaryNavEntry[] = [
-    { path: '/home', label: text.home, icon: <HomeOutlined /> },
-    ...(canChat
-      ? [{ path: '/chat', label: text.navChat, icon: <MessageOutlined /> }]
-      : []),
-    ...(heyaEnabled
-      ? [{ path: '/assistant', label: text.navHeya, icon: <RobotOutlined /> }]
-      : []),
+    { path: '/home', label: text.home, icon: <ConnectIcon name="home" /> },
     ...(canAccessPortal
-      ? [
-          {
-            path: '/inbox',
-            label: text.navInbox,
-            icon: (
-              <Badge
-                className="nav-inbox-badge"
-                count={actionableInboxCount}
-                overflowCount={99}
-                size="small"
-              >
-                <InboxOutlined />
-              </Badge>
-            ),
-          },
-        ]
-      : []),
-    ...(canAccessPortal
-      ? [{ path: '/space', label: text.navSpace, icon: <CompassOutlined /> }]
+      ? [{ path: '/space', label: text.navSpace, icon: <ConnectIcon name="map" /> }]
       : []),
   ]
 
-  // Group 2: Endpoint Network, Security, Software & Settings
   const endpointNavigation: PrimaryNavEntry[] = [
-    { path: '/network', label: text.navNetwork, icon: <WifiOutlined /> },
-    { path: '/vpn', label: text.navVPN, icon: <GlobalOutlined /> },
-    { path: '/proxy', label: text.navProxy, icon: <ApiOutlined /> },
-    { path: '/security', label: text.navSecurity, icon: <SafetyCertificateOutlined /> },
-    { path: '/software', label: text.navSoftware, icon: <CloudDownloadOutlined /> },
+    { path: '/network', label: text.navNetwork, icon: <ConnectIcon name="wifi" /> },
+    { path: '/vpn', label: text.navVPN, icon: <ConnectIcon name="globe" /> },
+    { path: '/proxy', label: text.navProxy, icon: <ConnectIcon name="network" /> },
+    { path: '/security', label: text.navSecurity, icon: <ConnectIcon name="shield" /> },
+    { path: '/software', label: text.navSoftware, icon: <ConnectIcon name="cloud-download" /> },
     {
       path: '/settings',
       label: text.settings,
       icon: (
         <Badge className="nav-update-badge" dot={Boolean(availableUpdate)}>
-          <SettingOutlined />
+          <ConnectIcon name="settings" />
         </Badge>
       ),
     },
   ]
 
-  const { items: commandItems, scopes: commandScopes, loading: commandLoading } = useGlobalSearch({
+  const {
+    items: commandItems,
+    scopes: commandScopes,
+    loading: commandLoading,
+  } = useGlobalSearch({
     open: commandOpen,
     activeScope: commandScope,
     query: commandQuery,
     canAccessPortal,
-    canChat,
-    heyaEnabled,
     spacePeople,
     navigate,
     openSpaceMapInBrowser,
@@ -757,14 +602,13 @@ function DesktopShellInner() {
   const connectionCopy = connection
     ? connectionMessage(connection, text)
     : { title: text.checking, description: text.offlineHelp }
-  const connectionClass = checkingConnection ? 'checking' : (connection?.status || 'checking')
+  const connectionClass = checkingConnection ? 'checking' : connection?.status || 'checking'
   const showUpdatePill = Boolean(
     availableUpdate?.availableVersion &&
-      dismissedUpdateVersion !== availableUpdate.availableVersion,
+    dismissedUpdateVersion !== availableUpdate.availableVersion,
   )
   const isMac = host?.app.platform === 'darwin'
-  const isCustomFrame =
-    host?.app.platform === 'windows' || host?.app.platform === 'linux'
+  const isCustomFrame = host?.app.platform === 'windows' || host?.app.platform === 'linux'
 
   const connectionPopoverContent = (
     <div className="connection-popover">
@@ -780,7 +624,7 @@ function DesktopShellInner() {
       <p className="connection-popover-desc">{connectionCopy.description}</p>
       <div className="connection-popover-actions">
         <Button
-          icon={<ReloadOutlined />}
+          icon={<ConnectIcon name="refresh-cw" />}
           loading={checkingConnection}
           onClick={() => void refreshConnection()}
           size="small"
@@ -788,7 +632,7 @@ function DesktopShellInner() {
           {text.retry}
         </Button>
         <Button
-          icon={<SwapOutlined />}
+          icon={<ConnectIcon name="arrow-left-right" />}
           onClick={() => {
             setConnectionPopoverOpen(false)
             navigate('/settings')
@@ -802,10 +646,7 @@ function DesktopShellInner() {
   )
 
   return (
-    <div
-      className="desktop-shell rail-shell"
-      data-platform={host?.app.platform}
-    >
+    <div className="desktop-shell rail-shell" data-platform={host?.app.platform}>
       <NavLink
         className="skip-link"
         onClick={(event) => {
@@ -821,57 +662,73 @@ function DesktopShellInner() {
 
       <div className="shell-body">
         <aside className="sidebar rail-sidebar">
-          <Tooltip placement="right" title={`${text.commandPaletteTrigger} (${isMac ? '⌘K' : 'Ctrl+K'})`}>
-            <button
-              aria-label={text.commandPaletteTrigger}
-              className="rail-search-btn"
-              onClick={() => {
-                setCommandScope('all')
-                setCommandQuery('')
-                setCommandOpen(true)
-              }}
-              type="button"
+          <NavLink className="rail-brand" to="/home" aria-label={text.appName} title={text.appName}>
+            <img src="/logo.svg" alt="" width="32" height="32" />
+          </NavLink>
+          <div className="rail-middle">
+            <Tooltip
+              placement="right"
+              title={`${text.commandPaletteTrigger} (${isMac ? '⌘K' : 'Ctrl+K'})`}
             >
-              <span className="rail-nav-icon">
-                <SearchOutlined />
-              </span>
-              <span className="rail-search-kbd">{isMac ? '⌘K' : text.railSearchLabel}</span>
-            </button>
-          </Tooltip>
-
-          <div aria-hidden="true" className="rail-divider" />
-
-          <nav aria-label={text.desktopNavigation} className="rail-nav">
-            {workNavigation.map((item) => (
-              <NavLink
-                className={({ isActive }) =>
-                  `nav-item rail-nav-item${isActive ? ' active' : ''}`
-                }
-                key={item.path}
-                title={item.label}
-                to={item.path}
+              <button
+                aria-label={text.commandPaletteTrigger}
+                className="rail-search-btn"
+                onClick={() => {
+                  setCommandScope('all')
+                  setCommandQuery('')
+                  setCommandOpen(true)
+                }}
+                type="button"
               >
-                <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
-                <span className="nav-item-label rail-nav-label">{item.label}</span>
-              </NavLink>
-            ))}
+                <span className="rail-nav-icon">
+                  <ConnectIcon name="search" />
+                </span>
+                <span className="rail-search-kbd visually-hidden">
+                  {isMac ? '⌘K' : text.railSearchLabel}
+                </span>
+              </button>
+            </Tooltip>
 
             <div aria-hidden="true" className="rail-divider" />
 
-            {endpointNavigation.map((item) => (
-              <NavLink
-                className={({ isActive }) =>
-                  `nav-item rail-nav-item${isActive ? ' active' : ''}`
-                }
-                key={item.path}
-                title={item.label}
-                to={item.path}
-              >
-                <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
-                <span className="nav-item-label rail-nav-label">{item.label}</span>
-              </NavLink>
-            ))}
-          </nav>
+            <nav aria-label={text.desktopNavigation} className="rail-nav">
+              {workNavigation.map((item) => (
+                <Tooltip key={item.path} placement="right" title={item.label}>
+                  <NavLink
+                    className={({ isActive }) =>
+                      `nav-item rail-nav-item${isActive ? ' active' : ''}`
+                    }
+                    aria-label={item.label}
+                    to={item.path}
+                  >
+                    <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
+                    <span className="nav-item-label rail-nav-label visually-hidden">
+                      {item.label}
+                    </span>
+                  </NavLink>
+                </Tooltip>
+              ))}
+
+              <div aria-hidden="true" className="rail-divider" />
+
+              {endpointNavigation.map((item) => (
+                <Tooltip key={item.path} placement="right" title={item.label}>
+                  <NavLink
+                    className={({ isActive }) =>
+                      `nav-item rail-nav-item${isActive ? ' active' : ''}`
+                    }
+                    aria-label={item.label}
+                    to={item.path}
+                  >
+                    <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
+                    <span className="nav-item-label rail-nav-label visually-hidden">
+                      {item.label}
+                    </span>
+                  </NavLink>
+                </Tooltip>
+              ))}
+            </nav>
+          </div>
 
           <div className="rail-footer">
             <div className="connection-controls rail-connection-controls">
@@ -886,11 +743,12 @@ function DesktopShellInner() {
                   aria-live="polite"
                   className={`rail-status-btn connection-indicator ${connectionClass}`}
                   role="status"
-                  title={host?.serverUrl || connectionCopy.description}
+                  title={`${connectionCopy.title} · ${host?.serverUrl || connectionCopy.description}`}
                   type="button"
                 >
+                  <ConnectIcon name="desktop" />
                   <span className={`rail-status-dot ${connectionClass}`} />
-                  <span className="rail-status-label">
+                  <span className="rail-status-label visually-hidden">
                     {checkingConnection ? text.checking : connectionCopy.title}
                   </span>
                 </button>
@@ -900,7 +758,7 @@ function DesktopShellInner() {
                   <Button
                     aria-label={text.retry}
                     className="connection-retry-btn"
-                    icon={<ReloadOutlined />}
+                    icon={<ConnectIcon name="refresh-cw" />}
                     loading={checkingConnection}
                     onClick={() => void refreshConnection()}
                     size="small"
@@ -914,11 +772,13 @@ function DesktopShellInner() {
             <Tooltip placement="right" title={`${name} · ${text.profile}`}>
               <NavLink
                 aria-label={text.profile}
-                className={({ isActive }) => `rail-avatar-btn user-summary${isActive ? ' active' : ''}`}
+                className={({ isActive }) =>
+                  `rail-avatar-btn user-summary${isActive ? ' active' : ''}`
+                }
                 title={text.profile}
                 to="/profile"
               >
-                <Avatar icon={<UserOutlined />} size={32} src={avatarURL(user)} />
+                <Avatar icon={<ConnectIcon name="user" />} size={32} src={avatarURL(user)} />
                 <span className="visually-hidden">{text.profile}</span>
               </NavLink>
             </Tooltip>
@@ -946,14 +806,18 @@ function DesktopShellInner() {
                           type="primary"
                         >
                           {availableUpdate.installMode === 'external'
-                            ? (availableUpdate.installerFormat ? text.downloadUpdateInstaller : text.openRelease)
+                            ? availableUpdate.installerFormat
+                              ? text.downloadUpdateInstaller
+                              : text.openRelease
                             : text.installUpdate}
                         </Button>
                       ) : null}
                       <Button
                         aria-label={text.cancel}
-                        icon={<CloseOutlined />}
-                        onClick={() => setDismissedUpdateVersion(availableUpdate.availableVersion || '')}
+                        icon={<ConnectIcon name="x" />}
+                        onClick={() =>
+                          setDismissedUpdateVersion(availableUpdate.availableVersion || '')
+                        }
                         size="small"
                         type="text"
                       />
@@ -1031,7 +895,9 @@ class ErrorBoundary extends Component<
         <WindowDragStrip />
         <div className="startup-shell-body">
           <Result
-            extra={<Button onClick={() => window.location.reload()}>{this.props.reloadLabel}</Button>}
+            extra={
+              <Button onClick={() => window.location.reload()}>{this.props.reloadLabel}</Button>
+            }
             status="error"
             subTitle={this.props.subTitle}
             title={this.props.title}

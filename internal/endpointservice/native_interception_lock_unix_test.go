@@ -76,14 +76,14 @@ func TestNativeInterceptionOwnedProofUsesImmutableLaunchCopy(t *testing.T) {
 	if hex.EncodeToString(hash[:]) != proof.BinarySHA256 {
 		t.Fatal("recovery proof hash did not identify actual launch copy")
 	}
-	if release, err := c.nativeRecoveryLock(proof); err == nil {
+	if release, err := c.nativeRecoveryLock(proof, nil); err == nil {
 		release()
 		t.Fatal("recovery raced an owned live process")
 	}
 	if err = c.Disable(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	release, err := c.nativeRecoveryLock(proof)
+	release, err := c.nativeRecoveryLock(proof, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

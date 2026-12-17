@@ -1,4 +1,4 @@
-import { assistantRequest, requestResponse } from "@/api";
+import { apiRequest, requestResponse } from "@/api";
 
 export type SpaceMapFloorKind = "office" | "machine_room";
 export type SpaceMapPlacementKind =
@@ -8,7 +8,6 @@ export type SpaceMapPlacementKind =
   | "switch"
   | "network_device";
 export type SpaceMapActivityState = "active" | "inactive" | "unknown";
-export type SpaceMapShowcaseSource = "assistant_mesh" | "app_hosting";
 
 export interface SpaceMapFloorSummary {
   id: string;
@@ -62,40 +61,12 @@ export interface SpaceMapFloorEnvelope {
   item: SpaceMapFloor;
 }
 
-export interface SpaceMapKnowledgeItem {
-  id: string;
-  title: string;
-  summary?: string;
-}
-
-export interface SpaceMapDemo {
-  id: string;
-  title: string;
-  accessUrl: string;
-}
-
-export interface SpaceMapSeatShowcaseEnvelope {
-  skills: SpaceMapKnowledgeItem[];
-  experienceCards: SpaceMapKnowledgeItem[];
-  demos: SpaceMapDemo[];
-  unavailableSources: SpaceMapShowcaseSource[];
-}
-
-// The desktop surface intentionally only reads the floor and seat-showcase
-// routes. People and resource directories stay on the console Web surface.
 export const spaceApi = {
   listFloors: (): Promise<SpaceMapFloorListEnvelope> =>
-    assistantRequest<SpaceMapFloorListEnvelope>("/space-map/floors"),
+    apiRequest<SpaceMapFloorListEnvelope>("/space-map/floors"),
   getFloor: (floorId: string): Promise<SpaceMapFloorEnvelope> =>
-    assistantRequest<SpaceMapFloorEnvelope>(
+    apiRequest<SpaceMapFloorEnvelope>(
       `/space-map/floors/${encodeURIComponent(floorId)}`,
-    ),
-  getSeatShowcase: (
-    floorId: string,
-    seatId: string,
-  ): Promise<SpaceMapSeatShowcaseEnvelope> =>
-    assistantRequest<SpaceMapSeatShowcaseEnvelope>(
-      `/space-map/floors/${encodeURIComponent(floorId)}/seats/${encodeURIComponent(seatId)}/showcase`,
     ),
   recordActivity: async (): Promise<void> => {
     await requestResponse("/space-map/activity", { method: "POST" });

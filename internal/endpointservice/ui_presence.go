@@ -47,6 +47,9 @@ func (presence *UIProcessPresence) Snapshot(now time.Time) (string, *time.Time) 
 		return "unknown", nil
 	}
 	presence.mu.Lock()
+	if now.IsZero() {
+		now = time.Now()
+	}
 	last := presence.lastObserved
 	presence.mu.Unlock()
 	if last.IsZero() {
@@ -87,15 +90,4 @@ func RunNativeUIPresenceWithScope(ctx context.Context, current func() NativeUISc
 			return
 		}
 	}
-}
-
-func ReleaseAdmissionUIScope(scope NativeUIScope) {
-	if scope.Generation == ^uint64(0) {
-		return
-	}
-	scope.Authenticated = false
-	scope.Generation++
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = CallAdmissionUIScopeIPC(ctx, scope)
 }

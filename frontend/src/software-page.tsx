@@ -1,20 +1,31 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  AppstoreOutlined,
   CloudDownloadOutlined,
-  CodeOutlined,
   DesktopOutlined,
   DownloadOutlined,
-  HighlightOutlined,
+  CheckOutlined,
+  ArrowUpOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
-  ToolOutlined,
 } from '@ant-design/icons'
-import { Alert, App, Button, Descriptions, Drawer, Modal, Progress, Skeleton, Tag, Tooltip } from 'antd'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import {
+  Alert,
+  App,
+  Button,
+  Descriptions,
+  Drawer,
+  Modal,
+  Progress,
+  Segmented,
+  Skeleton,
+  Tag,
+  Tooltip,
+} from 'antd'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { openGlobalSearch } from '@/components/command-palette'
+import { CatalogSearch, catalogMatcher } from '@/components/catalog-search'
+import { SoftwareAppIcon } from '@/components/software-icon'
 import { useText } from '@/i18n'
 import { getSoftwareTask, installSoftware, listSoftware } from '@/native/host'
 import { Page, readableError } from '@/pages'
@@ -53,45 +64,6 @@ function formatPlatformLabel(platform?: string, arch?: string): string {
   return [os, cpu].filter(Boolean).join(' · ')
 }
 
-function SoftwareAppIcon({
-  software,
-  size = 48,
-}: {
-  software: Pick<SoftwarePackage, 'name' | 'category'>
-  size?: number
-}) {
-  const source = `${software.category || ''} ${software.name}`.toLowerCase()
-  const glyph =
-    source.includes('开发') || source.includes('dev') || source.includes('code') || source.includes('ide')
-      ? <CodeOutlined />
-      : source.includes('设计') || source.includes('design') || source.includes('figma')
-        ? <HighlightOutlined />
-        : source.includes('安全') || source.includes('security') || source.includes('vpn')
-          ? <SafetyCertificateOutlined />
-          : source.includes('工具') || source.includes('tool') || source.includes('agent')
-            ? <ToolOutlined />
-            : <AppstoreOutlined />
-
-  const tone =
-    source.includes('安全') || source.includes('security')
-      ? 'tone-emerald'
-      : source.includes('设计') || source.includes('design')
-        ? 'tone-amber'
-        : source.includes('开发') || source.includes('dev')
-          ? 'tone-indigo'
-          : 'tone-neutral'
-
-  return (
-    <span
-      aria-hidden="true"
-      className={`store-app-icon ${tone}`}
-      style={{ width: size, height: size, fontSize: Math.round(size * 0.44) }}
-    >
-      {glyph}
-    </span>
-  )
-}
-
 export function SoftwarePage() {
   const { message } = App.useApp()
   const text = useText()
@@ -100,13 +72,21 @@ export function SoftwarePage() {
   const session = useAppStore((state) => state.session)
   const [selected, setSelected] = useState<SoftwarePackage | null>(null)
   const [detailApp, setDetailApp] = useState<SoftwarePackage | null>(null)
-  const [taskId, setTaskId] = useState<string | null>(null)
+  const client = useQueryClient()
+  const taskKey = useMemo(
+    () => ['software-active-task', host?.serverUrl, session?.user.userId],
+    [host?.serverUrl, session?.user.userId],
+  )
+  const [taskId, setTaskId] = useState(() => client.getQueryData<string>(taskKey))
+  const [view, setView] = useState<'all' | 'installed' | 'updates'>('all')
   const [category, setCategory] = useState('')
+  const [search, setSearch] = useState('')
 
   const catalogQuery = useQuery({
     queryKey: ['software'],
     queryFn: () => listSoftware(session!.accessToken),
     enabled: Boolean(session),
+    refetchOnWindowFocus: 'always',
   })
   const taskQuery = useQuery({
     queryKey: ['software', 'task', taskId],
@@ -114,47 +94,52 @@ export function SoftwarePage() {
     enabled: Boolean(taskId),
     refetchInterval: (query) => {
       const state = query.state.data?.task.state
-      return query.state.status === 'error' ||
-        state === 'completed' ||
-        state === 'failed'
+      return query.state.status === 'error' || state === 'completed' || state === 'failed'
         ? false
         : 250
     },
   })
   const installMutation = useMutation({
-    mutationFn: (software: SoftwarePackage) =>
-      installSoftware(software.id, session!.accessToken),
+    mutationFn: (software: SoftwarePackage) => installSoftware(software.id, session!.accessToken),
     onSuccess: (result) => {
       setSelected(null)
+      closeDetailDrawer()
+      client.setQueryData(taskKey, result.task.id)
       setTaskId(result.task.id)
     },
     onError: (error) => message.error(readableError(error, text)),
   })
   const task = taskQuery.data?.task || installMutation.data?.task
-  const taskActive = Boolean(
-    task && task.state !== 'completed' && task.state !== 'failed',
-  )
+  const demo = catalogQuery.data?.demo === true
+  const finished = task?.state === 'completed' || task?.state === 'failed'
+  useEffect(() => {
+    if (!finished || client.getQueryData(taskKey) !== task?.id) return
+    client.removeQueries({ queryKey: taskKey, exact: true })
+    if (task?.state === 'completed')
+      void client.invalidateQueries({ queryKey: ['software'], exact: true })
+  }, [client, finished, task?.id, task?.state, taskKey])
+  const taskActive = Boolean(taskId && !finished && !taskQuery.isError)
   const taskLabels: Record<SoftwareTaskState, string> = {
     queued: text.softwareQueued,
     downloading: text.softwareDownloading,
     verifying: text.softwareVerifying,
     opening: text.softwareOpening,
-    completed: text.softwareCompleted,
+    completed: demo ? text.storeDemoComplete : text.softwareCompleted,
     failed: text.softwareFailed,
   }
 
   const allItems = useMemo(() => catalogQuery.data?.items ?? [], [catalogQuery.data?.items])
-  const categories = useMemo(
-    () =>
-      Array.from(
-        new Set(allItems.map((item) => item.category?.trim()).filter(Boolean) as string[]),
-      ),
-    [allItems],
+  const installed = allItems.filter((item) => item.installedVersion)
+  const updates = installed.filter((item) => item.updateAvailable)
+  const source = view === 'installed' ? installed : view === 'updates' ? updates : allItems
+  const categories = Array.from(new Set(source.flatMap((item) => item.category?.trim() || [])))
+  const activeCategory = categories.includes(category) ? category : ''
+  const searching = Boolean(search.trim())
+  const matches = catalogMatcher(search)
+  const filteredItems = source.filter((item) =>
+    (!activeCategory || item.category?.trim() === activeCategory) &&
+    matches(item.name, item.publisher, item.description, item.category, item.version, item.installedVersion),
   )
-  const filteredItems = useMemo(() => {
-    if (!category) return allItems
-    return allItems.filter((item) => item.category === category)
-  }, [allItems, category])
 
   const highlightId = searchParams.get('highlight')
   useEffect(() => {
@@ -173,36 +158,40 @@ export function SoftwarePage() {
   }
 
   const deviceLabel = formatPlatformLabel(host?.app.platform, host?.app.arch)
-  const spotlightItem = !category && filteredItems.length >= 2 ? filteredItems[0] : null
+  const spotlightItem =
+    view === 'all' && !activeCategory && !searching && filteredItems.length >= 2 ? filteredItems[0] : null
   const gridItems = spotlightItem ? filteredItems.slice(1) : filteredItems
 
-  const renderInstallButton = (software: SoftwarePackage) => {
-    const isTaskForItem = task?.softwareId === software.id
-    const isInstallingThis =
-      (installMutation.isPending && installMutation.variables?.id === software.id) ||
-      (isTaskForItem && taskActive)
-    const isDoneThis = isTaskForItem && task?.state === 'completed'
+  const versionLabel = (item: SoftwarePackage) =>
+    item.installedVersion && item.updateAvailable
+      ? item.installedVersion + ' → ' + item.version
+      : item.version
 
+  const renderInstallButton = (software: SoftwarePackage, detail = false) => {
+    const active =
+      (installMutation.isPending && installMutation.variables?.id === software.id) ||
+      (task?.softwareId === software.id && taskActive)
+    const installed = Boolean(software.installedVersion) && software.updateAvailable === false
+    const update = Boolean(software.installedVersion) && software.updateAvailable === true
+    const label = update ? text.storeUpdate : installed ? text.storeInstalled : text.install
+    const icon = update ? <ArrowUpOutlined /> : installed ? <CheckOutlined /> : <DownloadOutlined />
     return (
       <Button
-        aria-label={`${text.install} ${software.name}`}
+        aria-label={label + ' ' + software.name}
+        block={detail}
         className="store-install-btn"
-        disabled={taskActive || installMutation.isPending}
-        icon={!isInstallingThis ? <DownloadOutlined /> : undefined}
+        disabled={(installed && !update) || taskActive || installMutation.isPending}
+        icon={active ? undefined : icon}
         loading={installMutation.isPending && installMutation.variables?.id === software.id}
         onClick={(event) => {
           event.stopPropagation()
           setSelected(software)
         }}
         shape="round"
-        size="small"
-        type={isDoneThis ? 'default' : 'primary'}
+        size={detail ? 'large' : 'small'}
+        type={update || (detail && !installed) ? 'primary' : 'default'}
       >
-        {isInstallingThis && task
-          ? `${task.progress}%`
-          : isDoneThis
-            ? text.softwareCompleted
-            : text.install}
+        {active && task?.softwareId === software.id ? task.progress + '%' : label}
       </Button>
     )
   }
@@ -211,47 +200,33 @@ export function SoftwarePage() {
     <Page hideHeader title={text.software}>
       <section className="software-workbench">
         <div className="store-header-bar">
-          <div aria-label={text.category} className="software-categories" role="group">
-            <Button
-              aria-pressed={category === ''}
-              className="store-cat-pill"
-              onClick={() => setCategory('')}
-              shape="round"
-              size="small"
-              type={category === '' ? 'primary' : 'default'}
-            >
-              {text.portalAll}
-            </Button>
-            {categories.map((cat) => (
-              <Button
-                aria-pressed={category === cat}
-                className="store-cat-pill"
-                key={cat}
-                onClick={() => setCategory(cat)}
-                shape="round"
-                size="small"
-                type={category === cat ? 'primary' : 'default'}
-              >
-                {cat}
-              </Button>
-            ))}
-          </div>
-
+          <Segmented<typeof view>
+            aria-label={text.software}
+            value={view}
+            onChange={(next) => {
+              setView(next)
+              setCategory('')
+            }}
+            options={[
+              { label: text.storeBrowse, value: 'all' },
+              { label: text.storeInstalled + ' ' + installed.length, value: 'installed' },
+              { label: text.storeUpdates + ' ' + updates.length, value: 'updates' },
+            ]}
+          />
           <div className="store-header-meta">
+            {demo && (
+              <Tooltip title={text.storeDemoNote}>
+                <Tag color="gold">{text.storeDemo}</Tag>
+              </Tooltip>
+            )}
             {deviceLabel ? (
               <Tag className="store-platform-tag" icon={<DesktopOutlined />}>
                 {deviceLabel}
               </Tag>
             ) : null}
-            <Tooltip title={`${text.searchInModule} (${text.software})`}>
-              <Button
-                aria-label={text.softwareSearch}
-                icon={<SearchOutlined />}
-                onClick={() => openGlobalSearch({ scope: 'software' })}
-                shape="round"
-                size="small"
-              />
-            </Tooltip>
+          </div>
+          <div className="store-search-actions">
+            <CatalogSearch scope="software" value={search} onChange={setSearch} />
             <Tooltip title={text.softwareRefresh}>
               <Button
                 aria-label={text.softwareRefresh}
@@ -265,6 +240,44 @@ export function SoftwarePage() {
           </div>
         </div>
 
+        <div aria-label={text.category} className="software-categories" role="group">
+          <Button
+            aria-pressed={activeCategory === ''}
+            className="store-cat-pill"
+            onClick={() => setCategory('')}
+            shape="round"
+            size="small"
+            type={activeCategory === '' ? 'primary' : 'default'}
+          >
+            {text.portalAll}
+          </Button>
+          {categories.map((cat) => (
+            <Button
+              aria-pressed={activeCategory === cat}
+              className="store-cat-pill"
+              key={cat}
+              onClick={() => setCategory(cat)}
+              shape="round"
+              size="small"
+              type={activeCategory === cat ? 'primary' : 'default'}
+            >
+              {cat}
+            </Button>
+          ))}
+        </div>
+
+        {taskQuery.isError && !task && (
+          <Alert
+            showIcon
+            type="warning"
+            title={readableError(taskQuery.error, text)}
+            action={
+              <Button size="small" onClick={() => void taskQuery.refetch()}>
+                {text.retry}
+              </Button>
+            }
+          />
+        )}
         {task ? (
           <section aria-live="polite" className="workspace-card store-task-banner">
             <div className="store-task-top">
@@ -355,13 +368,6 @@ export function SoftwarePage() {
                 >
                   {text.softwareRefresh}
                 </Button>
-                <Button
-                  icon={<SearchOutlined />}
-                  onClick={() => openGlobalSearch({ scope: 'apps' })}
-                  shape="round"
-                >
-                  {text.storeBrowseGlobal}
-                </Button>
               </div>
             </div>
           </div>
@@ -371,22 +377,42 @@ export function SoftwarePage() {
               <span className="store-empty-emblem">
                 <SearchOutlined />
               </span>
-              <h2>{text.softwareNoMatches}</h2>
+              <h2>
+                {searching || activeCategory || view === 'all'
+                  ? text.softwareNoMatches
+                  : view === 'updates'
+                    ? text.storeNoUpdates
+                    : text.storeNoneInstalled}
+              </h2>
               <div className="store-empty-actions">
-                <Button onClick={() => setCategory('')} shape="round" type="primary">
-                  {text.portalAll}
+                <Button
+                  onClick={() => {
+                    if (searching) setSearch('')
+                    else {
+                      setCategory('')
+                      setView('all')
+                    }
+                  }}
+                  shape="round"
+                  type="primary"
+                >
+                  {searching ? text.searchClearFilter : text.portalAll}
                 </Button>
               </div>
             </div>
           </div>
         ) : (
           <div className="store-catalog-content">
+            <span className="visually-hidden">{text.softwareCompatible}</span>
             {spotlightItem ? (
               <div
                 className="store-spotlight"
                 onClick={() => setDetailApp(spotlightItem)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
+                  if (
+                    event.target === event.currentTarget &&
+                    (event.key === 'Enter' || event.key === ' ')
+                  ) {
                     event.preventDefault()
                     setDetailApp(spotlightItem)
                   }
@@ -405,9 +431,10 @@ export function SoftwarePage() {
                     {spotlightItem.description ? <p>{spotlightItem.description}</p> : null}
                     <div className="store-app-meta">
                       <span>{spotlightItem.publisher}</span>
-                      <span>· v{spotlightItem.version}</span>
-                      <span className="tabular-nums">· {formatPackageSize(spotlightItem.size)}</span>
-                      <span>· {text.softwareCompatible}</span>
+                      <span>· {versionLabel(spotlightItem)}</span>
+                      <span className="tabular-nums">
+                        · {formatPackageSize(spotlightItem.size)}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -422,7 +449,10 @@ export function SoftwarePage() {
                   key={software.id}
                   onClick={() => setDetailApp(software)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
+                    if (
+                      event.target === event.currentTarget &&
+                      (event.key === 'Enter' || event.key === ' ')
+                    ) {
                       event.preventDefault()
                       setDetailApp(software)
                     }
@@ -442,9 +472,8 @@ export function SoftwarePage() {
                   </div>
                   <div className="store-app-meta">
                     <span>{software.publisher}</span>
-                    <span>· v{software.version}</span>
+                    <span>· {versionLabel(software)}</span>
                     <span className="tabular-nums">· {formatPackageSize(software.size)}</span>
-                    <span>· {text.softwareCompatible}</span>
                   </div>
                 </div>
               ))}
@@ -473,26 +502,11 @@ export function SoftwarePage() {
               </div>
             </div>
 
-            <div className="store-drawer-cta">
-              <Button
-                block
-                disabled={taskActive || installMutation.isPending}
-                icon={<DownloadOutlined />}
-                loading={
-                  installMutation.isPending && installMutation.variables?.id === detailApp.id
-                }
-                onClick={() => setSelected(detailApp)}
-                shape="round"
-                size="large"
-                type="primary"
-              >
-                {text.install}
-              </Button>
-            </div>
+            <div className="store-drawer-cta">{renderInstallButton(detailApp, true)}</div>
 
             <div className="store-spec-strip">
               <div className="store-spec-cell">
-                <small>{text.version}</small>
+                <small>{text.storeCatalogVersion}</small>
                 <strong className="tabular-nums">{detailApp.version}</strong>
               </div>
               <div className="store-spec-cell">
@@ -505,15 +519,20 @@ export function SoftwarePage() {
               </div>
             </div>
 
+            {detailApp.installedVersion && (
+              <span>
+                {text.storeCurrent} · {detailApp.installedVersion}
+              </span>
+            )}
             {detailApp.description ? (
               <p className="store-drawer-desc">{detailApp.description}</p>
             ) : null}
 
             <Alert
-              description={text.storeSecurityNote}
+              description={demo ? text.storeDemoNote : text.storeSecurityNote}
               icon={<SafetyCertificateOutlined />}
               showIcon
-              title={text.storeSecurityBadge}
+              title={demo ? text.storeDemo : text.storeSecurityBadge}
               type="info"
             />
           </div>
@@ -526,7 +545,7 @@ export function SoftwarePage() {
         confirmLoading={installMutation.isPending}
         destroyOnHidden
         mask={{ closable: false }}
-        okText={text.installAndOpen}
+        okText={demo ? text.storeDemoConfirm : text.installAndOpen}
         onCancel={() => {
           if (!installMutation.isPending) setSelected(null)
         }}
@@ -534,7 +553,7 @@ export function SoftwarePage() {
           if (selected) installMutation.mutate(selected)
         }}
         open={Boolean(selected)}
-        title={text.installSoftware}
+        title={selected?.updateAvailable ? text.storeUpdateTitle : text.installSoftware}
       >
         <Descriptions
           column={1}
@@ -543,7 +562,16 @@ export function SoftwarePage() {
               ? [
                   { key: 'name', label: text.software, children: selected.name },
                   { key: 'publisher', label: text.publisher, children: selected.publisher },
-                  { key: 'version', label: text.version, children: selected.version },
+                  ...(selected.installedVersion
+                    ? [
+                        {
+                          key: 'installed',
+                          label: text.storeCurrent,
+                          children: selected.installedVersion,
+                        },
+                      ]
+                    : []),
+                  { key: 'version', label: text.storeCatalogVersion, children: selected.version },
                   {
                     key: 'size',
                     label: text.size,
@@ -554,7 +582,11 @@ export function SoftwarePage() {
           }
           size="small"
         />
-        <Alert description={text.installWarning} showIcon type="warning" />
+        <Alert
+          description={demo ? text.storeDemoNote : text.installWarning}
+          showIcon
+          type="warning"
+        />
       </Modal>
     </Page>
   )

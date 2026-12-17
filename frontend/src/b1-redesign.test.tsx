@@ -1,49 +1,10 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { App as AntApp, ConfigProvider } from 'antd'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resolveBranding } from '@/branding'
+import { applyBranding, resolveBranding } from '@/branding'
 import { CommandPalette, type CommandPaletteItem } from '@/components/command-palette'
-import { MeshCompanion } from '@/mesh-companion'
 import { useAppStore } from '@/store'
-import { buildAntdTheme, DARK_PALETTE, LIGHT_PALETTE } from '@/theme'
-
-vi.mock('@/api', () => ({
-  invalidateServerRequests: vi.fn(),
-  setAccessToken: vi.fn(),
-  getBootstrap: vi.fn().mockResolvedValue({
-    user: { userId: 'u-1', username: 'alice', displayName: 'Alice', email: 'alice@example.com' },
-    currentUser: { userId: 'u-1', username: 'alice', displayName: 'Alice', email: 'alice@example.com' },
-    permissionSnapshot: { permissionKeys: ['identity.portal.view'] },
-    branding: {},
-  }),
-  restoreSession: vi.fn().mockResolvedValue({
-    accessToken: 'tok-1',
-    user: { userId: 'u-1', username: 'alice', displayName: 'Alice', email: 'alice@example.com' },
-  }),
-}))
-
-const mockHideCompanion = vi.fn().mockResolvedValue({ status: 'hidden' })
-const mockOpenMeshInbox = vi.fn().mockResolvedValue({ status: 'opened' })
-
-vi.mock('@/native/host', () => ({
-  getHostState: vi.fn().mockResolvedValue({
-    serverUrl: 'https://soha.example.com',
-    configurationSource: 'saved',
-    managedByEnvironment: false,
-    app: { name: 'Soha', version: 'test', platform: 'darwin', arch: 'arm64' },
-  }),
-  openMeshInboxWindow: () => mockOpenMeshInbox(),
-  hideCompanionWindow: () => mockHideCompanion(),
-}))
-
-const mockMeshInquiries = vi.fn()
-vi.mock('@/assistant-mesh-api', () => ({
-  meshApi: {
-    inquiries: (...args: unknown[]) => mockMeshInquiries(...args),
-  },
-}))
+import { applyPalette, buildAntdTheme, DARK_PALETTE, LIGHT_PALETTE } from '@/theme'
 
 describe('Task150 B1 redesign primitives', () => {
   let container: HTMLDivElement
@@ -68,21 +29,35 @@ describe('Task150 B1 redesign primitives', () => {
   afterEach(async () => {
     await act(async () => root.unmount())
     container.remove()
-    delete document.documentElement.dataset.surface
   })
 
-  it('builds single-source neutral graphite dark and monochrome light themes without legacy blues', () => {
-    const light = buildAntdTheme(false)
-    const dark = buildAntdTheme(true)
+  it('shares Task151-B paper, canvas and action colors between Ant Design and the workspace', () => {
+    const root = document.createElement('div')
+    for (const dark of [false, true]) {
+      const palette = dark ? DARK_PALETTE : LIGHT_PALETTE
+      const config = buildAntdTheme(dark)
+      applyPalette(root, dark)
+      expect(palette.actionPrimaryBg).toBe(dark ? '#1668dc' : '#1677ff')
+      expect(config.token?.colorBgLayout).toBe(dark ? '#000000' : '#f4f4f4')
+      expect(config.token?.colorBgContainer).toBe(dark ? '#0a0a0a' : '#ffffff')
+      expect(config.components?.Button?.primaryColor).toBe('#ffffff')
+      expect(root.style.getPropertyValue('--action-primary-bg')).toBe(config.token?.colorPrimary)
+      expect(root.style.getPropertyValue('--surface-canvas')).toBe(config.token?.colorBgContainer)
+      expect(root.style.getPropertyValue('--font-sans')).toBe(config.token?.fontFamily)
+    }
+  })
 
-    expect(LIGHT_PALETTE.actionPrimaryBg).toBe('#18181b')
-    expect(DARK_PALETTE.surfaceCanvas).toBe('#0f0f11')
-    expect(DARK_PALETTE.surfaceElevated).toBe('#17171a')
-    expect(DARK_PALETTE.actionPrimaryBg).toBe('#f4f4f6')
-    expect(DARK_PALETTE.actionPrimaryText).toBe('#111214')
-    expect(light.token?.colorPrimary).not.toBe('#1677ff')
-    expect(dark.token?.colorBgBase).not.toBe('#07111f')
-    expect(dark.components?.Button?.primaryColor).toBe('#111214')
+  it('uses Soha Connect as the default title and preserves organization branding', () => {
+    const previous = document.title
+    try {
+      applyBranding({})
+      expect(document.title).toBe('Soha Connect')
+      expect(resolveBranding().sidebarTitle).toBe('Soha Connect')
+      applyBranding({ appTitle: 'Acme Workspace' })
+      expect(document.title).toBe('Acme Workspace')
+    } finally {
+      document.title = previous
+    }
   })
 
   it('resolves Branding fields safely and drops unsafe image schemes', () => {
@@ -106,10 +81,10 @@ describe('Task150 B1 redesign primitives', () => {
   it('filters and executes commands via keyboard in CommandPalette', async () => {
     const onClose = vi.fn()
     const onSelectHome = vi.fn()
-    const onSelectInbox = vi.fn()
+    const onSelectNetwork = vi.fn()
     const items: CommandPaletteItem[] = [
       { id: 'home', group: '前往页面', label: '首页', keywords: ['home'], onSelect: onSelectHome },
-      { id: 'inbox', group: '前往页面', label: '收件箱', keywords: ['inbox'], onSelect: onSelectInbox },
+      { id: 'network', group: '前往页面', label: '网络', keywords: ['network'], onSelect: onSelectNetwork },
     ]
 
     await act(async () => {
@@ -134,60 +109,7 @@ describe('Task150 B1 redesign primitives', () => {
     })
 
     expect(onClose).toHaveBeenCalledOnce()
-    expect(onSelectInbox).toHaveBeenCalledOnce()
+    expect(onSelectNetwork).toHaveBeenCalledOnce()
     expect(onSelectHome).not.toHaveBeenCalled()
-  })
-
-  it('renders Liquid Glass MeshCompanion with localized drag header, hide action, and pending items', async () => {
-    mockMeshInquiries.mockResolvedValue([
-      {
-        id: 'inq-1',
-        callerId: 'u-2',
-        ownerId: 'u-1',
-        callerName: 'Bob',
-        ownerName: 'Alice',
-        question: '线上配置如何回滚？',
-        status: 'pending',
-        createdAt: '2026-12-11T10:00:00Z',
-        dueAt: '2026-12-11T12:00:00Z',
-      },
-    ])
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
-
-    await act(async () => {
-      root.render(
-        <ConfigProvider>
-          <AntApp>
-            <QueryClientProvider client={queryClient}>
-              <MeshCompanion />
-            </QueryClientProvider>
-          </AntApp>
-        </ConfigProvider>,
-      )
-    })
-
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Bob')
-      expect(container.textContent).toContain('线上配置如何回滚？')
-    })
-
-    expect(document.documentElement.dataset.surface).toBe('companion')
-    expect(container.querySelector('.companion-card.soha-glass-chrome')).not.toBeNull()
-    expect(container.querySelector('.companion-header')).not.toBeNull()
-
-    const hideBtn = container.querySelector<HTMLButtonElement>('button[aria-label="隐藏伴随窗"]')
-    expect(hideBtn).not.toBeNull()
-    await act(async () => hideBtn?.click())
-    expect(mockHideCompanion).toHaveBeenCalledOnce()
-
-    // Switch to English and verify zero hardcoded Chinese in companion chrome
-    await act(async () => useAppStore.getState().setLocale('en_US'))
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Soha Companion')
-      expect(container.textContent).toContain('Open inbox')
-      expect(container.querySelector('button[aria-label="Hide companion"]')).not.toBeNull()
-    })
   })
 })

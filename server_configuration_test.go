@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/opensoha/soha-app/internal/privatefile/privatefiletest"
+	"github.com/opensoha/soha-connect/internal/privatefile/privatefiletest"
 )
 
 func TestLoadMachineServerPreset(t *testing.T) {

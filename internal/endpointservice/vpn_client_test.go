@@ -60,6 +60,28 @@ func TestVPNProbeFailuresNeverBecomeZeroLatency(t *testing.T) {
 	}
 }
 
+func TestVPNProbeIgnoresRedirectedTargets(t *testing.T) {
+	t.Parallel()
+	var redirected atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/vpn/probe" {
+			http.Redirect(w, r, "/redirected", http.StatusFound)
+			return
+		}
+		redirected.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewControlClient(server.URL, "endpoint-1", server.Client(), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := VPNProbeDescriptor{URL: server.URL + "/vpn/probe", Token: "probe-token"}
+	if _, ok := client.probeVPNOnce(t.Context(), descriptor, time.Second); ok || redirected.Load() != 0 {
+		t.Fatalf("redirected location was treated as an approved target: success=%t followed=%d", ok, redirected.Load())
+	}
+}
+
 func TestVPNHandshakeRequiresFreshObservation(t *testing.T) {
 	now := time.Now()
 	for _, at := range []time.Time{time.Time{}, now.Add(-4 * time.Minute), now.Add(time.Minute)} {

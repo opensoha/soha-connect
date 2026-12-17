@@ -740,51 +740,61 @@ public class WailsBridge {
         });
     }
 
-    /**
-     * Backing store for secure storage. Uses EncryptedSharedPreferences (AES via
-     * the Android Keystore) on API 23+, falling back to plain prefs below that.
-     */
-    private SharedPreferences securePrefs() {
+    private SharedPreferences cachedSecurePrefs;
+
+    private synchronized SharedPreferences securePrefs() throws Exception {
+        if (cachedSecurePrefs == null) {
+            MasterKey key = new MasterKey.Builder(activity)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build();
+            cachedSecurePrefs = EncryptedSharedPreferences.create(activity, "wails_secure", key,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
+        }
+        return cachedSecurePrefs;
+    }
+
+    public String secureSet(final String json) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                MasterKey key = new MasterKey.Builder(activity)
-                        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                        .build();
-                return EncryptedSharedPreferences.create(activity, "wails_secure", key,
-                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
+            JSONObject input = new JSONObject(json);
+            String key = input.getString("key");
+            if (key.isEmpty()) {
+                return "{\"ok\":false,\"error\":\"empty key\"}";
             }
+            return securePrefs().edit().putString(key, input.getString("value")).commit()
+                    ? "{\"ok\":true}"
+                    : "{\"ok\":false,\"error\":\"write failed\"}";
         } catch (Exception e) {
-            Log.e(TAG, "securePrefs failed, using plain prefs", e);
-        }
-        return activity.getSharedPreferences("wails_secure_plain", Context.MODE_PRIVATE);
-    }
-
-    /** Store a value in secure storage. json: {"key","value"}. */
-    public void secureSet(final String json) {
-        try {
-            JSONObject o = new JSONObject(json);
-            securePrefs().edit().putString(o.optString("key"), o.optString("value")).apply();
-        } catch (Exception e) {
-            Log.e(TAG, "secureSet failed", e);
+            return "{\"ok\":false,\"error\":\"secure storage unavailable\"}";
         }
     }
 
-    /** Read a value from secure storage (empty if absent). */
     public String secureGet(final String key) {
         try {
-            return securePrefs().getString(key, "");
+            if (key == null || key.isEmpty()) {
+                return "{\"ok\":false,\"error\":\"empty key\"}";
+            }
+            String value = securePrefs().getString(key, null);
+            JSONObject result = new JSONObject().put("ok", true).put("found", value != null);
+            if (value != null) {
+                result.put("value", value);
+            }
+            return result.toString();
         } catch (Exception e) {
-            return "";
+            return "{\"ok\":false,\"error\":\"secure storage unavailable\"}";
         }
     }
 
-    /** Remove a value from secure storage. */
-    public void secureDelete(final String key) {
+    public String secureDelete(final String key) {
         try {
-            securePrefs().edit().remove(key).apply();
+            if (key == null || key.isEmpty()) {
+                return "{\"ok\":false,\"error\":\"empty key\"}";
+            }
+            return securePrefs().edit().remove(key).commit()
+                    ? "{\"ok\":true}"
+                    : "{\"ok\":false,\"error\":\"delete failed\"}";
         } catch (Exception e) {
-            Log.e(TAG, "secureDelete failed", e);
+            return "{\"ok\":false,\"error\":\"secure storage unavailable\"}";
         }
     }
 

@@ -94,3 +94,47 @@ it("keeps a link that comes up after authorization", async () => {
   await vi.waitFor(() => expect(getNetworkLinkStatus).toHaveBeenCalledTimes(2));
   expect(runAdmissionAction).not.toHaveBeenCalled();
 });
+
+it("automatically authenticates an opted-in non-strict TLS network without visiting the Network page", async () => {
+  const ordinary = choices();
+  vi.mocked(getNetworkAdmissionChoices).mockResolvedValue({
+    ...ordinary, items: [{ ...ordinary.items[0], strictOnline: undefined }],
+  });
+  await startContinuity();
+  await vi.waitFor(() => expect(runAdmissionAction).toHaveBeenCalledExactlyOnceWith("connect", { profileId }));
+});
+
+it.each(["withdrawn approval", "user disables automatic connection"])("honors %s during the final link check", async (change) => {
+  const ordinary = { ...choices().items[0], strictOnline: undefined };
+  const authorization = { items: [ordinary], bootstrapNetworks: [] };
+  vi.mocked(getNetworkAdmissionChoices).mockResolvedValue(authorization);
+  let finishLinkRead!: (value: typeof disconnected) => void;
+  vi.mocked(getNetworkLinkStatus)
+    .mockResolvedValueOnce(disconnected)
+    .mockImplementationOnce(() => new Promise((resolve) => { finishLinkRead = resolve; }));
+  await startContinuity();
+  await vi.waitFor(() => expect(finishLinkRead).toBeTypeOf("function"));
+  await act(async () => {
+    if (change === "withdrawn approval") {
+      client.setQueryData(["network-connection-options", networkChoiceScope(server, deviceId, userId)], { ...authorization, items: [] });
+    } else {
+      writeNetworkChoicePreferences(networkChoiceScope(server, deviceId, userId), { preferred: profileId, autoConnect: [] });
+    }
+    finishLinkRead(disconnected);
+  });
+  expect(runAdmissionAction).not.toHaveBeenCalled();
+});
+
+it("never prompts for a TTLS password in background recovery", async () => {
+  const ordinary = choices();
+  vi.mocked(getNetworkAdmissionChoices).mockResolvedValue({
+    ...ordinary, items: [{ ...ordinary.items[0], strictOnline: undefined }],
+  });
+  vi.mocked(getAdmissionStatus).mockResolvedValue({
+    ...installed,
+    profiles: [{ ...installed.profiles[0], eapMethod: "ttls", innerMethod: "pap", credentialInteraction: "system-prompt" }],
+  });
+  await startContinuity();
+  await vi.waitFor(() => expect(getAdmissionStatus).toHaveBeenCalledTimes(1));
+  expect(runAdmissionAction).not.toHaveBeenCalled();
+});

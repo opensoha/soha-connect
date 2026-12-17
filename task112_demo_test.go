@@ -58,3 +58,33 @@ func TestTask112DemoIsolation(t *testing.T) {
 		t.Fatal("non-network request did not reach runtime")
 	}
 }
+
+func TestTask112DemoSoftwareAuthorizationRemainsOnLoopback(t *testing.T) {
+	t.Setenv("SOHA_TASK112_DEMO_KEY", "123456789012345678901234")
+	const path = "/app/v1/software/figma/install"
+	handler := wrapTask112Demo(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("demo software reached the machine runtime")
+	})).(*task112DemoHandler)
+	handler.proxy.Transport = task112Transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != task112DemoServer+path {
+			t.Errorf("target: %s", r.URL)
+		}
+		if r.Header.Get("Authorization") != "Bearer demo-access" ||
+			r.Header.Get("X-Soha-Demo-Key") != "123456789012345678901234" ||
+			r.Header.Get("Content-Type") != "application/json" ||
+			r.Header.Get("Cookie") != "" || r.Header.Get("X-Other") != "" {
+			t.Errorf("unexpected demo software headers: %v", r.Header)
+		}
+		return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: http.NoBody}, nil
+	})
+	req := httptest.NewRequest(http.MethodPost, "http://untrusted"+path, strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer demo-access")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", "secret")
+	req.Header.Set("X-Other", "secret")
+	out := httptest.NewRecorder()
+	handler.ServeHTTP(out, req)
+	if out.Code != http.StatusAccepted {
+		t.Fatalf("software install status: %d", out.Code)
+	}
+}

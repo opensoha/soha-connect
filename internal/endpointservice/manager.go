@@ -72,40 +72,44 @@ type ManagerOptions struct {
 }
 
 type ConnectInput struct {
-	IntentID         string   `json:"intentId,omitempty"`
-	IntentToken      string   `json:"intentToken,omitempty"`
-	RequestID        string   `json:"requestId,omitempty"`
-	SiteID           string   `json:"siteId"`
-	NetworkSpaceID   string   `json:"networkSpaceId"`
-	GatewayID        string   `json:"gatewayId,omitempty"`
-	Mode             string   `json:"mode"`
-	ResourceIDs      []string `json:"resourceIds"`
-	AccessGrantID    string   `json:"accessGrantId,omitempty"`
-	AccessGrantToken string   `json:"accessGrantToken,omitempty"`
+	RecoverySessionID string   `json:"recoverySessionId,omitempty"`
+	IntentID          string   `json:"intentId,omitempty"`
+	IntentToken       string   `json:"intentToken,omitempty"`
+	RequestID         string   `json:"requestId,omitempty"`
+	SiteID            string   `json:"siteId"`
+	NetworkSpaceID    string   `json:"networkSpaceId"`
+	GatewayID         string   `json:"gatewayId,omitempty"`
+	Mode              string   `json:"mode"`
+	ResourceIDs       []string `json:"resourceIds"`
+	AccessGrantID     string   `json:"accessGrantId,omitempty"`
+	AccessGrantToken  string   `json:"accessGrantToken,omitempty"`
 }
 
 type Status struct {
-	PathMode               string           `json:"pathMode,omitempty"`
-	ActiveRelayID          string           `json:"activeRelayId,omitempty"`
-	RoutingFlavor          string           `json:"routingFlavor,omitempty"`
-	CoexistenceMode        string           `json:"coexistenceMode,omitempty"`
-	ChannelControls        *ChannelStatus   `json:"channelControls,omitempty"`
-	PresenceState          string           `json:"presenceState,omitempty"`
-	PresenceLastReceivedAt *time.Time       `json:"presenceLastReceivedAt,omitempty"`
-	PresenceEpoch          int              `json:"presenceEpoch,omitempty"`
-	ProfileID              string           `json:"profileId,omitempty"`
-	ProfileRevision        int              `json:"profileRevision,omitempty"`
-	Selection              string           `json:"selection,omitempty"`
-	SelectionReason        string           `json:"selectionReason,omitempty"`
-	DecisionID             string           `json:"decisionId,omitempty"`
-	Phase                  string           `json:"phase,omitempty"`
-	ProbeResults           []VPNProbeResult `json:"probeResults,omitempty"`
-	ProbeMeasuredAt        *time.Time       `json:"probeMeasuredAt,omitempty"`
-	FailoverOnDisconnect   bool             `json:"failoverOnDisconnect,omitempty"`
-	RetryCooldownSeconds   int              `json:"retryCooldownSeconds,omitempty"`
-	MaxAttempts            int              `json:"maxAttempts,omitempty"`
-	ConnectedAt            *time.Time       `json:"connectedAt,omitempty"`
-	TunnelIP               string           `json:"tunnelIP,omitempty"`
+	PathMode                  string           `json:"pathMode,omitempty"`
+	ActiveRelayID             string           `json:"activeRelayId,omitempty"`
+	RoutingFlavor             string           `json:"routingFlavor,omitempty"`
+	CoexistenceMode           string           `json:"coexistenceMode,omitempty"`
+	ChannelControls           *ChannelStatus   `json:"channelControls,omitempty"`
+	PresenceState             string           `json:"presenceState,omitempty"`
+	PresenceLastReceivedAt    *time.Time       `json:"presenceLastReceivedAt,omitempty"`
+	PresenceEpoch             int              `json:"presenceEpoch,omitempty"`
+	ProfileID                 string           `json:"profileId,omitempty"`
+	ProfileRevision           int              `json:"profileRevision,omitempty"`
+	Selection                 string           `json:"selection,omitempty"`
+	SelectionReason           string           `json:"selectionReason,omitempty"`
+	DecisionID                string           `json:"decisionId,omitempty"`
+	Phase                     string           `json:"phase,omitempty"`
+	ProbeResults              []VPNProbeResult `json:"probeResults,omitempty"`
+	ProbeMeasuredAt           *time.Time       `json:"probeMeasuredAt,omitempty"`
+	FailoverOnDisconnect      bool             `json:"failoverOnDisconnect,omitempty"`
+	RetryCooldownSeconds      int              `json:"retryCooldownSeconds,omitempty"`
+	MaxAttempts               int              `json:"maxAttempts,omitempty"`
+	ConnectedAt               *time.Time       `json:"connectedAt,omitempty"`
+	RecoverySessionID         string           `json:"recoverySessionId,omitempty"`
+	RecoveryPreviousGatewayID string           `json:"recoveryPreviousGatewayId,omitempty"`
+	RecoveryValidUntil        *time.Time       `json:"recoveryValidUntil,omitempty"`
+	TunnelIP                  string           `json:"tunnelIP,omitempty"`
 
 	State                 string     `json:"state"`
 	RuntimeID             string     `json:"runtimeId"`
@@ -140,6 +144,7 @@ type Manager struct {
 
 	intervalJitter func(time.Duration) time.Duration
 	heartbeatWait  func(context.Context, time.Duration) bool
+	vpnUplink      func() (string, error)
 
 	operationMu                        sync.Mutex
 	stateMu                            sync.RWMutex
@@ -155,6 +160,8 @@ type Manager struct {
 	appliedHash                        string
 	disabled                           bool
 	cleanupReason                      string
+	vpnLoginScope                      NativeUIScope
+	vpnRecovery                        vpnRecoveryCandidate
 	presenceBootID                     string
 	configurationFloor                 configurationFloor
 }
@@ -167,7 +174,7 @@ func NewManager(options ManagerOptions, control RuntimeControl, executor Configu
 		return nil, errors.New("endpoint manager requires protected onboarding and login state")
 	}
 	now := time.Now
-	manager := &Manager{options: options, control: control, executor: executor, telemetry: telemetry, logger: logger, now: now, startedAt: now().UTC(), intervalJitter: runtimeIntervalJitter, heartbeatWait: waitFor, pollInterval: options.PollInterval, heartbeatInterval: options.HeartbeatInterval, presenceBootID: randomID(), disabled: true, status: Status{State: StateDisconnected, RuntimeID: options.RuntimeID, DeviceID: options.DeviceID}}
+	manager := &Manager{options: options, control: control, executor: executor, telemetry: telemetry, logger: logger, now: now, startedAt: now().UTC(), intervalJitter: runtimeIntervalJitter, heartbeatWait: waitFor, vpnUplink: uplinkFingerprint, pollInterval: options.PollInterval, heartbeatInterval: options.HeartbeatInterval, presenceBootID: randomID(), disabled: true, status: Status{State: StateDisconnected, RuntimeID: options.RuntimeID, DeviceID: options.DeviceID}}
 	if err := manager.restoreConfigurationFloor(); err != nil {
 		return nil, err
 	}
@@ -180,6 +187,9 @@ func (manager *Manager) Connect(ctx context.Context, input ConnectInput) (Status
 	}
 	manager.operationMu.Lock()
 	defer manager.operationMu.Unlock()
+	if input.RecoverySessionID != "" {
+		return manager.Status(), errors.New("VPN recovery requires a managed intent")
+	}
 	if input.Mode == "" {
 		input.Mode = "external_vpn"
 	}
@@ -195,6 +205,7 @@ func (manager *Manager) Connect(ctx context.Context, input ConnectInput) (Status
 		return manager.Status(), errors.New("endpoint session must be disconnected before reconnecting")
 	}
 	manager.update(func(status *Status) {
+		manager.vpnRecovery = vpnRecoveryCandidate{}
 		status.State, status.Diagnostic = StateConnecting, ""
 		status.SiteID, status.NetworkSpaceID = input.SiteID, input.NetworkSpaceID
 		status.Mode, status.ResourceIDs = input.Mode, slices.Clone(input.ResourceIDs)
@@ -288,9 +299,10 @@ func (manager *Manager) ClearMihomoApp(ctx context.Context) (MihomoAppStatus, er
 }
 
 func (manager *Manager) disconnectLocked(ctx context.Context, reason string) (Status, error) {
-	manager.stateMu.RLock()
+	manager.stateMu.Lock()
 	sessionID, leaseIDs := manager.status.SessionID, slices.Clone(manager.leaseIDs)
-	manager.stateMu.RUnlock()
+	manager.updateVPNRecoveryLocked(reason)
+	manager.stateMu.Unlock()
 	stateErr := manager.beginVPNCleanup(sessionID, leaseIDs, reason)
 	localErr := manager.executor.Disable(ctx)
 	var remoteErr error
@@ -309,12 +321,12 @@ func (manager *Manager) disconnectLocked(ctx context.Context, reason string) (St
 		manager.cleanupReason = ""
 		manager.leaseIDs = nil
 		manager.sessionUntil, manager.nextRenewAt = time.Time{}, time.Time{}
+		manager.vpnLoginScope = NativeUIScope{}
 		manager.appliedVersion = 0
 		manager.status = Status{State: StateDisconnected, RuntimeID: manager.options.RuntimeID, DeviceID: manager.options.DeviceID}
 	}
-	status := manager.status
 	manager.stateMu.Unlock()
-	return status, errors.Join(localErr, remoteErr, stateErr)
+	return manager.Status(), errors.Join(localErr, remoteErr, stateErr)
 }
 
 func (manager *Manager) Cycle(ctx context.Context) error {
@@ -335,7 +347,14 @@ func (manager *Manager) Cycle(ctx context.Context) error {
 	}
 	if manager.options.RequireManagedLogin && !manager.hasManagedLogin(now) {
 		if active || !disabled {
-			_, err := manager.disconnectLocked(ctx, "endpoint_onboarding_login_required")
+			reason := "endpoint_onboarding_login_required"
+			manager.stateMu.RLock()
+			scope := manager.vpnLoginScope
+			manager.stateMu.RUnlock()
+			if active && scope.Authenticated && manager.sameVPNLogin(scope) && manager.options.ManagedCredentialExpiry().After(now) {
+				reason = "ui_presence_lost"
+			}
+			_, err := manager.disconnectLocked(ctx, reason)
 			return err
 		}
 		return nil
@@ -354,7 +373,6 @@ func (manager *Manager) Cycle(ctx context.Context) error {
 	ctx = cycleCtx
 	if active && renew {
 		if err := manager.renew(ctx, now); err != nil {
-			manager.degrade("lease_renewal_failed")
 			return err
 		}
 	}
@@ -367,7 +385,7 @@ func (manager *Manager) Cycle(ctx context.Context) error {
 	active = manager.status.SessionID != ""
 	manager.stateMu.RUnlock()
 	if active && manager.options.CheckVPNHealth != nil {
-		if err := manager.options.CheckVPNHealth(ctx); err != nil {
+		if err := manager.options.CheckVPNHealth(ctx); err != nil && ctx.Err() == nil {
 			return errors.Join(err, manager.rejectConfiguration(ctx, "vpn_tunnel_unhealthy"))
 		}
 	}
@@ -590,12 +608,22 @@ func waitFor(ctx context.Context, delay time.Duration) bool {
 
 func (manager *Manager) Status() Status {
 	manager.stateMu.RLock()
-	status := manager.status
+	status, recovery := manager.status, manager.vpnRecovery
+	cleanup := manager.cleanupReason != ""
 	if !manager.sessionUntil.IsZero() && status.SessionID != "" {
 		until := manager.sessionUntil
 		status.SessionValidUntil = &until
 	}
 	manager.stateMu.RUnlock()
+	now := manager.now().UTC()
+	if !cleanup && status.SessionID == "" && status.State != StateConnecting && manager.vpnRecoveryValid(recovery, now) {
+		status.State, status.Diagnostic = StateDisconnected, "vpn_recovery_waiting_for_presence"
+		if !manager.options.RequireManagedLogin || manager.hasManagedLogin(now) {
+			status.Diagnostic, status.ProfileID, status.FailoverOnDisconnect = recovery.reason, recovery.profileID, true
+			status.RecoverySessionID, status.RecoveryValidUntil = recovery.sessionID, &recovery.until
+			status.RecoveryPreviousGatewayID = recovery.previousGatewayID
+		}
+	}
 	if runtime, ok := manager.executor.(interface{ PathReadback() *WireGuardPathReadback }); ok {
 		if paths := runtime.PathReadback(); paths != nil && len(paths.Observations) > 0 {
 			status.PathMode = paths.Observations[0].Mode
@@ -617,7 +645,7 @@ func (manager *Manager) Status() Status {
 		s := manager.options.Channels.Status()
 		status.ChannelControls = &s
 	}
-	status.UptimeSeconds = max(0, int64(manager.now().UTC().Sub(manager.startedAt)/time.Second))
+	status.UptimeSeconds = max(0, int64(now.Sub(manager.startedAt)/time.Second))
 	return status
 }
 
@@ -750,9 +778,12 @@ func (manager *Manager) syncConfiguration(ctx context.Context) error {
 				manager.stateMu.Lock()
 				manager.appliedVersion = 0
 				manager.stateMu.Unlock()
-				manager.degrade(fallback(outcome.ReasonCode, "endpoint_readback_mismatch"))
+				reason := fallback(outcome.ReasonCode, "endpoint_configuration_failed")
+				if authorizationRevoked {
+					reason = "authorization_revoked"
+				}
 				report := ConfigurationApplied{ConfigurationVersion: desired.ConfigurationVersion, PolicyVersion: desired.PolicyVersion, Status: outcome.Status, ReadbackHash: outcome.ReadbackHash, ReasonCode: outcome.ReasonCode, VPNConnectivity: outcome.VPNConnectivity}
-				return errors.Join(errors.New("endpoint configuration drifted"), manager.control.Report(ctx, report), manager.rejectConfiguration(ctx, "endpoint_readback_mismatch"))
+				return errors.Join(errors.New("endpoint configuration drifted"), manager.control.Report(ctx, report), manager.rejectConfiguration(ctx, reason))
 			}
 			if outcome.VPNConnectivity != nil {
 				report := ConfigurationApplied{ConfigurationVersion: desired.ConfigurationVersion, PolicyVersion: desired.PolicyVersion, Status: outcome.Status, ReadbackHash: outcome.ReadbackHash, VPNConnectivity: outcome.VPNConnectivity}
@@ -787,8 +818,11 @@ func (manager *Manager) syncConfiguration(ctx context.Context) error {
 
 	reportErr := manager.control.Report(ctx, report)
 	if outcome.Status != "applied" && outcome.ReasonCode != mihomoLocalStopReason {
-		manager.degrade(fallback(outcome.ReasonCode, "endpoint_apply_failed"))
-		return errors.Join(fmt.Errorf("endpoint configuration was %s", outcome.Status), reportErr, manager.rejectConfiguration(ctx, "endpoint_apply_failed"))
+		reason := fallback(outcome.ReasonCode, "endpoint_configuration_failed")
+		if authorizationRevoked {
+			reason = "authorization_revoked"
+		}
+		return errors.Join(fmt.Errorf("endpoint configuration was %s", outcome.Status), reportErr, manager.rejectConfiguration(ctx, reason))
 	}
 	var revokeErr error
 	if authorizationRevoked {
@@ -819,6 +853,7 @@ func (manager *Manager) syncConfiguration(ctx context.Context) error {
 	if authorizationRevoked && revokeErr == nil {
 		manager.sessionUntil, manager.nextRenewAt = time.Time{}, time.Time{}
 		manager.status.SessionID, manager.status.GatewayID, manager.status.TunnelIP = "", "", ""
+		manager.vpnLoginScope, manager.vpnRecovery = NativeUIScope{}, vpnRecoveryCandidate{}
 		manager.status.ConnectedAt = nil
 		manager.status.Phase, manager.status.Diagnostic = "", "authorization_revoked"
 	}
@@ -839,6 +874,11 @@ func (manager *Manager) renew(ctx context.Context, now time.Time) error {
 	}
 	result, err := manager.control.Renew(ctx, request)
 	if err != nil {
+		var response *RuntimeHTTPError
+		if errors.As(err, &response) && (response.StatusCode == 401 || response.StatusCode == 403 || response.StatusCode == 404 || response.StatusCode == 410) {
+			return errors.Join(err, manager.rejectConfiguration(ctx, "lease_revoked"))
+		}
+		manager.degrade("lease_renewal_failed")
 		return fmt.Errorf("renew endpoint leases: %w", err)
 	}
 	leaseIDs := leaseIDs(result.NetworkLeases, result.ResourceLeases)
@@ -855,7 +895,6 @@ func (manager *Manager) renew(ctx context.Context, now time.Time) error {
 }
 
 func applyDesiredStatus(status *Status, desired ConfigurationDesired) {
-	previousDiagnostic := status.Diagnostic
 	status.RoutingFlavor, status.CoexistenceMode = "", ""
 	if wg := desired.WireGuard; wg != nil {
 		status.RoutingFlavor = fallback(wg.RoutingFlavor, "split")
@@ -896,15 +935,6 @@ func applyDesiredStatus(status *Status, desired ConfigurationDesired) {
 	if desired.WireGuard != nil && len(desired.WireGuard.Addresses) > 0 {
 		status.TunnelIP = desired.WireGuard.Addresses[0]
 	}
-	if desired.WireGuard == nil && status.SessionID == "" && recoverableVPNFailure(previousDiagnostic) {
-		// Keep the failure observable after cleanup while the UI requests a
-		// fresh authorized intent. A proxy-only config is not VPN recovery.
-		status.State, status.Diagnostic = StateDegraded, previousDiagnostic
-	}
-}
-
-func recoverableVPNFailure(reason string) bool {
-	return reason == "vpn_tunnel_unhealthy" || reason == "endpoint_readback_mismatch" || reason == "endpoint_apply_failed"
 }
 
 func (manager *Manager) update(change func(*Status)) {
@@ -917,7 +947,13 @@ func (manager *Manager) rejectConfiguration(ctx context.Context, reason string) 
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	_, err := manager.disconnectLocked(cleanupCtx, reason)
-	manager.degrade(reason)
+	if err == nil {
+		manager.update(func(status *Status) {
+			if manager.vpnRecovery.sessionID == "" {
+				status.State, status.Diagnostic = StateDegraded, reason
+			}
+		})
+	}
 	return errors.Join(errors.New(reason), err)
 }
 

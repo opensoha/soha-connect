@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useMemo, useState } from 'react'
+import { StrictMode, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App as AntApp, ConfigProvider } from 'antd'
 import enUS from 'antd/locale/en_US'
@@ -6,10 +6,11 @@ import zhCN from 'antd/locale/zh_CN'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { DesktopApp } from '@/app'
 import { useAppStore } from '@/store'
-import { buildAntdTheme } from '@/theme'
+import { applyPalette, buildAntdTheme } from '@/theme'
 import './styles/tokens.css'
 import './styles.css'
 import './styles/workspace.css'
+import './styles/home.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -24,11 +25,11 @@ function Providers() {
   const platform = useAppStore((state) => state.host?.app.platform ?? '')
   const systemDark = useSystemDarkMode()
   const dark = themeMode === 'dark' || (themeMode === 'system' && systemDark)
-  const isCompanion = window.location.pathname === '/companion'
   const antdTheme = useMemo(() => buildAntdTheme(dark), [dark])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const rootElement = document.documentElement
+    applyPalette(rootElement, dark)
     rootElement.dataset.theme = dark ? 'dark' : 'light'
     rootElement.lang = locale === 'en_US' ? 'en' : 'zh-CN'
     rootElement.style.colorScheme = dark ? 'dark' : 'light'
@@ -37,18 +38,13 @@ function Providers() {
     } else {
       delete rootElement.dataset.platform
     }
-    if (isCompanion) {
-      rootElement.dataset.surface = 'companion'
-    } else {
-      delete rootElement.dataset.surface
-    }
-  }, [dark, isCompanion, locale, platform])
+  }, [dark, locale, platform])
 
   return (
     <ConfigProvider locale={locale === 'en_US' ? enUS : zhCN} theme={antdTheme}>
       <AntApp>
         <QueryClientProvider client={queryClient}>
-          <DesktopApp initialEntries={isCompanion ? ['/companion'] : undefined} />
+          <DesktopApp />
         </QueryClientProvider>
       </AntApp>
     </ConfigProvider>

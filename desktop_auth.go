@@ -318,7 +318,7 @@ func newDesktopCallbackHandler(path, attemptID string, callbacks chan<- desktopA
 		select {
 		case callbacks <- callback:
 			writer.WriteHeader(http.StatusOK)
-			_, _ = io.WriteString(writer, "Authentication complete. You may return to Soha.")
+			_, _ = io.WriteString(writer, "Authentication complete. You may return to Soha Connect.")
 		default:
 			http.Error(writer, "Desktop login callback was already received", http.StatusConflict)
 		}

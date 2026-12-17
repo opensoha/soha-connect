@@ -32,7 +32,7 @@ import (
 func TestMihomoRealEngineIntegration(t *testing.T) {
 	binary := os.Getenv("SOHA_REAL_MIHOMO_BINARY")
 	if binary == "" {
-		t.Skip("owned Mihomo v1.19.30 binary is not configured")
+		t.Skipf("owned Mihomo %s binary is not configured", nativeMihomoVersion)
 	}
 	raw, err := os.ReadFile(binary)
 	if err != nil {
@@ -44,8 +44,8 @@ func TestMihomoRealEngineIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := strings.Split(strings.TrimSpace(string(output)), "\n")[0]
-	if !strings.Contains(version, "v1.19.30") {
-		t.Fatal("requires pinned v1.19.30")
+	if !nativeKernelSupported(version) {
+		t.Fatalf("requires pinned %s", nativeMihomoVersion)
 	}
 	t.Logf("portable owned engine sha256=%s version=%s", digest, version)
 	for _, mode := range []string{"mapped_nodes", "direct_subscription", "direct_bad_relay"} {

@@ -377,9 +377,14 @@ func (d *splitDNSCoordinator) rewriteRoutes(ctx context.Context, rule *SplitDNSR
 			}
 		}
 		p := netip.PrefixFrom(ip, ip.BitLen())
-		if rule.Kind != "wildcard_domain" || !ip.IsGlobalUnicast() || ip.Is4In6() ||
-			prefixWithinAny(p, d.static) || overlapsVPNPrefix(p, protected) || overlapsVPNPrefix(p, vpnFakeIPPools) {
+		if !ip.IsGlobalUnicast() || ip.Is4In6() || overlapsVPNPrefix(p, protected) || overlapsVPNPrefix(p, vpnFakeIPPools) {
+			return errors.New("VPN DNS answer conflicts with protected network addresses")
+		}
+		if prefixWithinAny(p, d.static) {
 			continue
+		}
+		if rule.Kind != "wildcard_domain" {
+			return errors.New("VPN DNS answer is outside authorized routes")
 		}
 		old, exists := pending[p]
 		if exists && old.SiteID != rule.SiteID {

@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -109,5 +109,33 @@ func TestAppRuntimeInterceptionRequiresCurrentHostAndRechecksAfterSync(t *testin
 	stop := endpointservice.InterceptionIntent{RequestID: "stop"}
 	if _, err := r.localInterception(context.Background(), &stop); err != nil || calls != 1 {
 		t.Fatal("logout prevented safe stop", err)
+	}
+}
+
+func TestShutdownRetiresBothNativeUIScopes(t *testing.T) {
+	previous := nativeUIScope{ServerURL: "https://control.example.test", UserID: "member", SessionID: "session", Epoch: "fixture-runtime-epoch", Generation: 4, Authenticated: true}
+	host := &appHost{nativeScope: previous}
+	want := nativeUIScope{ServerURL: previous.ServerURL, Epoch: previous.Epoch, Generation: previous.Generation + 1}
+	var admission, interception int
+	r := &appRuntime{nativeScopeKnown: true, nativeScope: previous, nativeKnownInterception: true}
+	r.networkAdmissionScopeCall = func(ctx context.Context, scope nativeUIScope) error {
+		admission++
+		if _, ok := ctx.Deadline(); !ok || scope != want || host.nativeUIScopeSnapshot() != want {
+			t.Fatal("admission did not receive a bounded, retired scope")
+		}
+		return errors.New("admission unavailable")
+	}
+	r.networkUIScopeCall = func(ctx context.Context, scope nativeUIScope) (endpointservice.InterceptionStatus, error) {
+		interception++
+		if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil || scope != want {
+			t.Fatal("no independent cleanup budget for interception")
+		}
+		return endpointservice.InterceptionStatus{CleanupPending: true}, nil
+	}
+	if err := host.releaseNativeUIScope(r); err == nil || !r.nativeKnownInterception {
+		t.Fatal("cleanup still pending must be reported")
+	}
+	if err := r.setNativeUIScope(context.Background(), previous); err == nil || admission != 1 || interception != 1 {
+		t.Fatal("stale authenticated scope restored after shutdown")
 	}
 }

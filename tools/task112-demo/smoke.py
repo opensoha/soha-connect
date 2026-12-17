@@ -8,9 +8,9 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
-from time import sleep
+from time import monotonic, sleep
 
-from server import API, COOKIE, GROUP, HOST, LOGIN, NATIVE, PASSWORD, PORT
+from server import API, COOKIE, GROUP, HOST, LOGIN, NATIVE, PASSWORD, PORT, SOFTWARE
 
 
 def run(key):
@@ -56,6 +56,38 @@ def run(key):
     authorization = {"Authorization": "Bearer " + rotated["data"]["tokens"]["accessToken"]}
     assert request(API + "/auth/bootstrap", headers=authorization)[0]["data"]["permissionSnapshot"]["permissionKeys"] == ["identity.portal.view"]
     assert request(API + "/announcements/inbox?limit=5", headers=authorization)[0]["data"] == {"items": [], "unreadCount": 0}
+
+    demo_key = {"X-Soha-Demo-Key": key}
+    software_headers = {**authorization, **demo_key}
+    request(SOFTWARE, 403, headers=authorization)
+    request(SOFTWARE, 401, headers=demo_key)
+    catalog, _ = request(SOFTWARE, headers=software_headers)
+    entries = {item["id"]: item for item in catalog["items"]}
+    assert catalog["demo"] and len(entries) == 24
+    assert sum(bool(item.get("installedVersion")) for item in entries.values()) == 9
+    assert sum(bool(item.get("updateAvailable")) for item in entries.values()) == 4
+    post(SOFTWARE + "/unknown/install", {}, software_headers, expected=404)
+    post(SOFTWARE + "/vscode/install", {}, software_headers, expected=409)
+    post(SOFTWARE + "/figma/install", {"url": "https://example.invalid"}, software_headers, expected=400)
+
+    for software_id, action in (("figma", "安装"), ("chrome", "更新")):
+        install_path = f"{SOFTWARE}/{software_id}/install"
+        pending, _ = post(install_path, {}, software_headers, expected=202)
+        task = pending["task"]
+        assert task["softwareId"] == software_id and task["state"] == "queued" and task["demo"]
+        task_path = f"{SOFTWARE}/tasks/{task['id']}"
+        request(task_path, 403)
+        post(install_path, {}, software_headers, expected=409)
+        deadline = monotonic() + 4
+        while task["state"] != "completed" and monotonic() < deadline:
+            sleep(0.15)
+            task = request(task_path, headers=demo_key)[0]["task"]
+        assert task["state"] == "completed" and task["progress"] == 100 and action in task["message"]
+        refreshed, _ = request(SOFTWARE, headers=software_headers)
+        installed = next(item for item in refreshed["items"] if item["id"] == software_id)
+        assert installed["installedVersion"] == entries[software_id]["version"]
+        assert installed["updateAvailable"] is False
+
     request(API + "/network-access/devices/smoke-device/registration", 200, method="PUT", body={}, headers=authorization)
     assert request("/status", native=True)[0]["deviceId"] == "smoke-device"
     options = request(API + "/network-access/connection-options?deviceId=smoke-device", headers=authorization)[0]["items"]
@@ -77,6 +109,7 @@ def run(key):
         request(handoff, 410)
     post(API + "/auth/logout", headers={"Cookie": current_cookie}, expected=204)
     request(API + "/portal/bootstrap", 401, headers=authorization)
+    request(task_path, 401, headers=demo_key)
 
     request(NATIVE + "/admission", 403)
     request("/admission", 403, headers={"X-Soha-Demo-Key": "wrong"}, native=True)
@@ -100,9 +133,26 @@ def run(key):
         assert link["connected"] and link["medium"] == profile["accessMedium"] and link["dnsServers"]
         assert link["demo"] == observed
 
+    draft = {"expectedOrgRevision": 1, "expectedPersonalRevision": 0, "rules": [
+        {"ruleId": "one", "source": "personal", "order": 0, "enabled": True,
+         "matcher": {"type": "domain_suffix", "value": "example.org"}, "action": {"type": "reject"}}]}
+    saved = request("/proxy/rules", method="PUT", body=draft, native=True)[0]
+    assert saved["rules"]["effectiveRules"] == draft["rules"] and saved["personalRevision"] == 1
+    request("/proxy/rules", 409, method="PUT", body=draft, native=True)
+    draft["expectedPersonalRevision"] = 1
+    draft["rules"][0]["source"] = "protection"
+    request("/proxy/rules", 400, method="PUT", body=draft, native=True)
     select_node = {"kind": "select", "groupId": GROUP, "nodeId": "demo-node-b"}
     post("/proxy/actions", select_node, expected=409, native=True)
+    probe = {"kind": "probe", "nodeId": "demo-node-b", "probeProfileId": "demo-office"}
+    post("/proxy/actions", probe, expected=409, native=True)
     started = post("/proxy/actions", {"kind": "start"}, native=True)[0]
+    assert started["probeProfiles"] == ["demo-office"]
+    post("/proxy/actions", {**probe, "probeProfileId": "unknown"}, expected=400, native=True)
+    measured = post("/proxy/actions", probe, native=True)[0]
+    assert measured["probe"] == {"nodeId": "demo-node-b", "latencyMilliseconds": 58}
+    synced = post("/proxy/actions", {"kind": "refresh_subscription"}, native=True)[0]
+    assert synced["revision"] == started["revision"] + 1 and "probe" not in synced
     assert started["process"]["state"] == "running" and started["traffic"]["state"] == "fresh"
     assert {"name": "connections", "state": "available"} in started["capabilities"]
     post("/proxy/actions", select_node, native=True)

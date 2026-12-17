@@ -8,11 +8,13 @@ export type LocaleCode = 'zh_CN' | 'en_US'
 export type PortalCardSize = 'standard' | 'compact'
 
 export interface VPNRecoveryPlan {
+  scope: string
+  deviceId: string
+  sessionId: string
   profileId: string
   selection: string
   max: number
   cooldown: number
-  failures: number
   attempts: number
   nextAt: number
 }
@@ -62,9 +64,11 @@ export const useAppStore = create<AppState>()(
       },
       setConnection: (connection) => set({ connection }),
       commitSession: (session, bootstrap = null) => {
-        if (get().session && get().session?.user.userId !== session.user.userId) invalidateServerRequests()
+        const current = get().session
+        const changedUser = current && current.user.userId !== session.user.userId
+        if (changedUser) invalidateServerRequests()
         setAccessToken(session.accessToken)
-        set({ session, bootstrap })
+        set({ session, bootstrap, ...(changedUser ? { vpnRecovery: null } : {}) })
       },
       setBootstrap: (bootstrap) => set({ bootstrap }),
       updateProfileSummary: (profile) =>
@@ -112,13 +116,6 @@ export const useAppStore = create<AppState>()(
     },
   ),
 )
-
-// User IDs are only unique within a server. Keep assistant caches and drafts
-// attached to that service even when a late component callback still runs.
-export function selectAssistantOwner(state: AppState): string | undefined {
-  const userId = state.bootstrap?.currentUser.userId
-  return userId ? JSON.stringify([state.host?.serverUrl || '', userId]) : undefined
-}
 
 function patchPrincipal(user: Principal, profile: UserProfile): Principal {
   return {

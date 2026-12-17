@@ -103,7 +103,7 @@ func (e *CoordinatedExecutor) recoverNativeOwnedProcess(ctx context.Context, rec
 		return errors.New("owned controller recovery unavailable")
 	}
 	if !e.native.recoveryLockHeld {
-		unlock, err := controller.nativeRecoveryLock(record.Proof)
+		unlock, err := controller.nativeRecoveryLock(record.Proof, e.native.journal.Quiesce)
 		if err != nil {
 			return err
 		}

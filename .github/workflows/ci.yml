@@ -125,7 +125,7 @@ jobs:
             package_command: wails3 task darwin:package:dmg
             artifact_path: |
               bin/soha-app
-              bin/Soha.app/**
+              bin/Soha Connect.app/**
               bin/*.dmg
               bin/SHA256SUMS-macos.txt
     env:
@@ -262,6 +262,8 @@ jobs:
 
           sudo dpkg --install "${debs[0]}"
           test -x /usr/local/bin/soha-app
+          grep -Fxq 'Name=Soha Connect' /usr/share/applications/soha-app.desktop
+          grep -Fxq 'Exec=soha-app' /usr/share/applications/soha-app.desktop
           sudo grep -q '^soha-app (' /sys/kernel/security/apparmor/profiles
           set +e
           LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
@@ -478,12 +480,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          app_path='bin/Soha.app'
+          app_path='bin/Soha Connect.app'
           test -x bin/soha-app
           file bin/soha-app | grep -Fq 'Mach-O'
           test -x "${app_path}/Contents/MacOS/soha-app"
           test -f "${app_path}/Contents/Resources/icons.icns"
           plutil -lint "${app_path}/Contents/Info.plist"
+          test "$(plutil -extract CFBundleName raw "${app_path}/Contents/Info.plist").app" = "${app_path##*/}"
+          test "$(plutil -extract CFBundleIdentifier raw "${app_path}/Contents/Info.plist")" = 'com.opensoha.app'
           codesign --verify --deep --strict "${app_path}"
           signature_details="$(codesign -dv --verbose=4 "${app_path}" 2>&1)"
           [[ "${signature_details}" == *'Signature=adhoc'* ]]
@@ -526,7 +530,7 @@ jobs:
           trap cleanup EXIT
           hdiutil attach -nobrowse -readonly -mountpoint "${mount_dir}" "${dmgs[0]}"
           mounted=1
-          mounted_app="${mount_dir}/Soha.app"
+          mounted_app="${mount_dir}/${app_path##*/}"
           test -x "${mounted_app}/Contents/MacOS/soha-app"
           plutil -lint "${mounted_app}/Contents/Info.plist"
           codesign --verify --deep --strict "${mounted_app}"

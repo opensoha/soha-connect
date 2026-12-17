@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { FolderOpenOutlined, MedicineBoxOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Alert, App, Button, Descriptions, Drawer, Form, Input, Modal, Segmented, Space, Switch, Tag } from 'antd'
+import { FolderOpenOutlined } from '@ant-design/icons'
+import { ConnectIcon } from '@/components/connect-icon'
+import { Alert, App, Button, Descriptions, Drawer, Form, Input, Modal, Segmented, Space, Tag } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useText } from '@/i18n'
@@ -10,7 +11,6 @@ import {
   checkForUpdates,
   checkServer,
   configureServer,
-  getNotificationCapability,
   getUpdateStatus,
   installUpdate,
   openBrowserURL,
@@ -18,10 +18,6 @@ import {
   prepareServerSwitch,
   retryHostedAllocation,
 } from '@/native/host'
-import {
-  updateNotificationPreferences,
-  useNotificationPreferences,
-} from '@/notification-preferences'
 import { Page, SettingRow, connectionMessage, readableError, recoverHostAfterSwitch } from '@/pages'
 import {
   type LocaleCode,
@@ -56,7 +52,6 @@ export function SettingsPage() {
   const setHost = useAppStore((state) => state.setHost)
   const setConnection = useAppStore((state) => state.setConnection)
   const clearSession = useAppStore((state) => state.clearSession)
-  const notifPrefs = useNotificationPreferences()
 
   useEffect(() => {
     if (searchParams.get('doctor') !== '1') return
@@ -72,13 +67,6 @@ export function SettingsPage() {
     enabled: Boolean(host?.app.updateSupported),
     retry: false,
   })
-  const notifCapQuery = useQuery({
-    queryKey: ['host-notification-capability'],
-    queryFn: getNotificationCapability,
-    retry: false,
-    staleTime: 60_000,
-  })
-
   const updateMutation = useMutation({
     mutationFn: checkForUpdates,
     onSuccess: (result) => {
@@ -190,7 +178,6 @@ export function SettingsPage() {
           ? text.updateFailed
           : text.updateReady
 
-  const notifCap = notifCapQuery.data
 
   return (
     <Page hideHeader title={text.settings}>
@@ -267,69 +254,10 @@ export function SettingsPage() {
             description={text.networkDoctorSubtitle}
             label={text.networkDoctorTitle}
           >
-            <Button icon={<MedicineBoxOutlined />} onClick={() => setDoctorOpen(true)}>
+            <Button icon={<ConnectIcon name="activity" />} onClick={() => setDoctorOpen(true)}>
               {text.networkOpenDoctor}
             </Button>
           </SettingRow>
-        </section>
-        </div>
-
-        <div className="settings-group">
-          <div className="settings-group-label">{text.settingsSectionNotifications}</div>
-          <section className="settings-section settings-group-card soha-elevated-surface">
-            <SettingRow
-            description={text.notificationsMasterDesc}
-            label={text.notificationsMasterLabel}
-          >
-            <Switch
-              aria-label={text.notificationsMasterLabel}
-              checked={notifPrefs.enabled}
-              onChange={(enabled) => updateNotificationPreferences({ enabled })}
-            />
-          </SettingRow>
-          {notifPrefs.enabled ? (
-            <>
-              <SettingRow label={text.notificationsApprovals}>
-                <Switch
-                  aria-label={text.notificationsApprovals}
-                  checked={notifPrefs.approvals}
-                  onChange={(approvals) => updateNotificationPreferences({ approvals })}
-                />
-              </SettingRow>
-              <SettingRow label={text.notificationsMesh}>
-                <Switch
-                  aria-label={text.notificationsMesh}
-                  checked={notifPrefs.meshInquiries}
-                  onChange={(meshInquiries) => updateNotificationPreferences({ meshInquiries })}
-                />
-              </SettingRow>
-              <SettingRow label={text.notificationsDelegations}>
-                <Switch
-                  aria-label={text.notificationsDelegations}
-                  checked={notifPrefs.delegations}
-                  onChange={(delegations) => updateNotificationPreferences({ delegations })}
-                />
-              </SettingRow>
-            </>
-          ) : null}
-          {notifCap ? (
-            <Alert
-              description={
-                notifCap.supported
-                  ? notifCap.platform === 'linux' && !notifCap.clickNavigationSupported
-                    ? text.notificationsLinuxHint
-                    : undefined
-                  : notifCap.reason
-              }
-              showIcon
-              title={
-                notifCap.supported
-                  ? text.notificationsStatusSupported
-                  : text.notificationsStatusUnsupported
-              }
-              type={notifCap.supported ? 'info' : 'warning'}
-            />
-          ) : null}
         </section>
         </div>
 
@@ -372,7 +300,7 @@ export function SettingsPage() {
           <Space wrap>
             <Button
               disabled={!app?.updateSupported || updateMutation.isPending}
-              icon={<ReloadOutlined />}
+              icon={<ConnectIcon name="refresh-cw" />}
               loading={updateMutation.isPending}
               onClick={() => updateMutation.mutate()}
             >

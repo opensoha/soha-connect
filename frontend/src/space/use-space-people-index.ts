@@ -172,14 +172,6 @@ export function useSpacePeopleIndex(enabled: boolean) {
     return index;
   }, [officeFloors, floorDataById]);
 
-  const byUserId = useMemo(() => {
-    const grouped: Record<string, SpaceSeatIndexEntry> = {};
-    for (const entry of entries) {
-      if (!grouped[entry.userId]) grouped[entry.userId] = entry;
-    }
-    return grouped;
-  }, [entries]);
-
   const search = useCallback(
     (rawQuery: string, limit = 20): SpaceSeatIndexEntry[] => {
       const query = rawQuery.trim().toLowerCase();
@@ -203,8 +195,6 @@ export function useSpacePeopleIndex(enabled: boolean) {
     (officeFloors.length > 0 && indexQuery.isLoading);
   const isRefreshing =
     !isLoading && (floorsQuery.isFetching || indexQuery.isFetching);
-  const loadedFloorCount = Object.keys(floorDataById).length;
-  const totalOfficeFloorCount = officeFloors.length;
   const error: Error | null = floorsQuery.error ?? indexQuery.error ?? null;
 
   const { refetch: refetchFloors } = floorsQuery;
@@ -232,11 +222,8 @@ export function useSpacePeopleIndex(enabled: boolean) {
     canViewMachineRoom: floorsQuery.data?.canViewMachineRoom ?? false,
     floorDataById,
     entries,
-    byUserId,
     isLoading,
     isRefreshing,
-    loadedFloorCount,
-    totalOfficeFloorCount,
     error,
     search,
     refetchAll,

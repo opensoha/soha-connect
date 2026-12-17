@@ -1,4 +1,4 @@
-import { ApiError, assistantRequest, requestResponse } from "@/api";
+import { ApiError, apiRequest, requestResponse } from "@/api";
 
 export type MFACredentialType =
   | "totp"
@@ -113,7 +113,7 @@ export const mfaApi = {
   },
 
   beginTOTPEnrollment(): Promise<MFAEnrollmentChallenge> {
-    return assistantRequest<MFAEnrollmentChallenge>(
+    return apiRequest<MFAEnrollmentChallenge>(
       "/identity/mfa/totp/enroll",
       { method: "POST" },
     );
@@ -131,7 +131,7 @@ export const mfaApi = {
     if (!code || code.length > 64) {
       throw new ApiError(400, "invalid_argument", "Invalid MFA challenge response");
     }
-    return assistantRequest<MFAChallengeResult>(
+    return apiRequest<MFAChallengeResult>(
       `/identity/mfa/challenges/${encodeURIComponent(trimmed)}/verify`,
       {
         method: "POST",
@@ -142,7 +142,7 @@ export const mfaApi = {
   },
 
   regenerateRecoveryCodes(): Promise<MFARecoveryCodeSet> {
-    return assistantRequest<MFARecoveryCodeSet>(
+    return apiRequest<MFARecoveryCodeSet>(
       "/identity/mfa/recovery-codes/regenerate",
       { method: "POST" },
     );

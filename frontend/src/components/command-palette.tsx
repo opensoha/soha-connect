@@ -1,13 +1,12 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { LoadingOutlined, SearchOutlined } from '@ant-design/icons'
+import { LoadingOutlined } from '@ant-design/icons'
+import { ConnectIcon } from '@/components/connect-icon'
 
 export type CommandScope =
   | 'all'
   | 'apps'
   | 'people'
-  | 'inbox'
   | 'software'
-  | 'chat'
   | 'commands'
 
 export interface CommandScopeTab {
@@ -26,11 +25,6 @@ export interface CommandPaletteItem {
   keywords?: string[]
   icon?: ReactNode
   shortcut?: string
-  secondaryAction?: {
-    label: string
-    icon?: ReactNode
-    onSelect: () => void
-  }
   onSelect: () => void
 }
 
@@ -178,9 +172,9 @@ export function CommandPalette({
       onKeyDown={handleKeyDown}
       role="dialog"
     >
-      <div className="command-palette soha-glass-chrome">
+      <div className="command-palette soha-solid-surface">
         <div className="command-palette-input-row">
-          <SearchOutlined className="command-palette-search-icon" />
+          <ConnectIcon name="search" className="command-palette-search-icon" />
           <input
             aria-label={placeholder}
             autoComplete="off"
@@ -250,20 +244,6 @@ export function CommandPalette({
                       {item.badge ? <span className="command-item-badge">{item.badge}</span> : null}
                       {item.shortcut ? <kbd className="command-kbd">{item.shortcut}</kbd> : null}
                     </button>
-                    {item.secondaryAction ? (
-                      <button
-                        className="command-item-secondary-btn"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          onClose()
-                          item.secondaryAction?.onSelect()
-                        }}
-                        type="button"
-                      >
-                        {item.secondaryAction.icon}
-                        <span>{item.secondaryAction.label}</span>
-                      </button>
-                    ) : null}
                   </div>
                 ))}
               </div>

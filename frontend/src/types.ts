@@ -329,7 +329,12 @@ export interface NetworkLinkStatus {
   demo?: { nasSession: 'pending' | 'observed' }
 }
 
-export type NetworkConnectInput = { intentId: string; intentToken: string; requestId: string } | LegacyNetworkConnectInput
+export type NetworkConnectInput = {
+  intentId: string
+  intentToken: string
+  requestId: string
+  recoverySessionId?: string
+} | LegacyNetworkConnectInput
 
 export interface LegacyNetworkConnectInput {
 	siteId: string
@@ -357,6 +362,9 @@ export interface NetworkServiceStatus {
   probeResults?: { gatewayId: string; sentCount: number; rttSamplesMs: number[] }[]
   probeMeasuredAt?: string
   failoverOnDisconnect?: boolean
+  recoverySessionId?: string
+  recoveryValidUntil?: string
+  recoveryPreviousGatewayId?: string
   retryCooldownSeconds?: number
   maxAttempts?: number
   connectedAt?: string
@@ -411,6 +419,8 @@ export interface UpdateStatus {
 }
 
 export interface SoftwarePackage {
+  installedVersion?: string
+  updateAvailable?: boolean
   id: string
   name: string
   description?: string
@@ -438,6 +448,7 @@ export interface SoftwareInstallTask {
 }
 
 export interface SoftwareListResponse {
+  demo?: boolean
   items: SoftwarePackage[]
 }
 
@@ -474,6 +485,7 @@ export interface ProxyWorkbench {
  traffic: {processEpoch: string; observedAt: string; uploadTotal: number; downloadTotal: number; uploadBytesPerSecond: number | null; downloadBytesPerSecond: number | null; state: string};
  connections: {processEpoch: string; observedAt: string; totalActive: number; returnedCount: number; truncated: boolean; items: {connectionId: string; destination?: string; network?: string; upload: number; download: number; startedAt?: string}[]};
  logs: {sequence: number; occurredAt: string; level: string; message: string}[]; diagnostics: {code: string; state: string; message: string}[]; dns: {name: string; addresses: string[]; expiresAt: string}[];
+ probeProfiles?: string[];
  probe?: {nodeId: string; latencyMilliseconds: number};
 }
 
@@ -540,249 +552,4 @@ export interface NetworkDoctorExportResult {
   filePath: string;
   fileName: string;
   bundle: Record<string, unknown>;
-}
-
-export type HostedAppKind = 'static' | 'dynamic'
-export type HostedAppStatus = 'draft' | 'online' | 'offline' | 'suspended_by_admin'
-export type HostedAppRevisionStatus = 'uploading' | 'validating' | 'ready' | 'failed' | 'evicted'
-export type HostedAppVisibilityMode = 'private' | 'selected' | 'organization'
-export type HostedAppVisibilityApprovalStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'invalidated'
-
-export interface HostedAppVisibilityScope {
-  mode: HostedAppVisibilityMode
-  userIds?: string[]
-  teamIds?: string[]
-}
-
-export interface HostedAppVisibilityInput {
-  mode: HostedAppVisibilityMode
-  userIds?: string[]
-  teamIds?: string[]
-}
-
-export interface HostedAppUserSummary {
-  userId: string
-  displayName: string
-  avatarUrl?: string
-  teamNames: string[]
-}
-
-export interface HostedAppVisibilityApproval {
-  id: string
-  appId: string
-  appName: string
-  appDnsLabel: string
-  requesterUserId: string
-  requesterProfile?: HostedAppUserSummary
-  currentVisibility: HostedAppVisibilityScope
-  requestedVisibility: HostedAppVisibilityScope
-  baseRouteGeneration: number
-  policyVersion: number
-  status: HostedAppVisibilityApprovalStatus
-  reason?: string
-  reviewerUserId?: string
-  reviewComment?: string
-  invalidationReason?: string
-  createdAt: string
-  updatedAt: string
-  decidedAt?: string
-}
-
-export interface PortalHostedAppItem {
-  id: string
-  name: string
-  description: string
-  kind: HostedAppKind
-  dnsLabel: string
-  host: string
-  url: string
-  author: HostedAppUserSummary
-  updatedAt: string
-}
-
-export interface PortalHostedAppAuthorSummary {
-  userId: string
-  displayName: string
-  avatarUrl?: string
-  teamNames: string[]
-  visibleAppCount: number
-}
-
-export interface PortalHostedAppCatalog {
-  items: PortalHostedAppItem[]
-  authors: PortalHostedAppAuthorSummary[]
-  selectedAuthor?: PortalHostedAppAuthorSummary
-  myAppsCount: number
-  total: number
-}
-
-export interface AppHostingAudienceUser {
-  id: string
-  username: string
-  displayName: string
-  department?: string
-}
-
-export interface AppHostingAudienceTeam {
-  id: string
-  name: string
-  slug?: string
-}
-
-export interface AppHostingAudienceCandidates {
-  users: AppHostingAudienceUser[]
-  teams: AppHostingAudienceTeam[]
-}
-
-export interface HostedApp {
-  id: string
-  name: string
-  description?: string
-  kind: HostedAppKind
-  dnsLabel: string
-  host: string
-  url: string
-  spaFallback: boolean
-  ownerUserId: string
-  ownerProfile?: HostedAppUserSummary
-  maintainerUserIds: string[]
-  maintainers?: HostedAppUserSummary[]
-  visibility: HostedAppVisibilityScope
-  pendingVisibilityApproval?: HostedAppVisibilityApproval
-  status: HostedAppStatus
-  suspendedReason?: string
-  activeRevisionId?: string
-  activeRevisionNumber?: number
-  totalBytes?: number
-  routeGeneration: number
-  createdAt: string
-  updatedAt: string
-}
-
-export interface HostedAppRevision {
-  id: string
-  appId: string
-  revisionNumber: number
-  description?: string
-  kind: HostedAppKind
-  status: HostedAppRevisionStatus
-  bundleSha256: string
-  fileCount: number
-  totalBytes: number
-  spaFallback: boolean
-  storageIntegrationId?: string
-  storagePrefix?: string
-  failureStage?: string
-  failureReason?: string
-  idempotencyKey?: string
-  createdBy: string
-  createdAt: string
-  activatedAt?: string
-}
-
-export type WorkspaceHostedAppSourceKind = 'personal_environment' | 'conversation_artifact'
-
-export interface WorkspaceHostedAppSource {
-  kind: WorkspaceHostedAppSourceKind
-  sourcePath?: string
-  assistantId?: string
-  environmentVersion?: number
-  sessionId?: string
-  artifactId?: string
-  entryFileName?: string
-}
-
-export interface WorkspaceHostedAppDeploymentRequest {
-  appId?: string
-  kind?: HostedAppKind
-  name?: string
-  slug?: string
-  description?: string
-  spaFallback?: boolean
-  visibility?: HostedAppVisibilityInput
-  visibilityReason?: string
-  source: WorkspaceHostedAppSource
-  idempotencyKey: string
-}
-
-export interface WorkspaceHostedAppDeploymentResult {
-  app: HostedApp
-  revision: HostedAppRevision
-  created: boolean
-}
-
-export type PortalInboxCategory = 'delivery' | 'app_hosting' | 'network_access' | 'heya' | 'ai_gateway'
-export type PortalInboxView = 'actionable' | 'submitted' | 'all'
-export type PortalInboxItemStatus = 'pending' | 'approved' | 'rejected' | 'replied' | 'invalidated' | 'expired'
-export type PortalInboxItemPriority = 'normal' | 'high' | 'urgent'
-export type PortalInboxItemRiskLevel = 'low' | 'medium' | 'high' | 'critical'
-export type PortalInboxDecisionAction = 'approve' | 'reject' | 'reply'
-
-export interface PortalInboxMetadataEntry {
-  key: string
-  label: string
-  value: string
-}
-
-export interface PortalInboxItem {
-  id: string
-  sourceId: string
-  category: PortalInboxCategory
-  subKind: string
-  title: string
-  summary: string
-  status: PortalInboxItemStatus
-  priority: PortalInboxItemPriority
-  canApprove: boolean
-  canReject: boolean
-  requiresReasonOnReject: boolean
-  targetPath: string
-  createdAt: string
-  requesterId?: string
-  requesterName?: string
-  requesterDepartment?: string
-  resourceName?: string
-  environmentOrScope?: string
-  riskLevel?: PortalInboxItemRiskLevel
-  canReply?: boolean
-  expectedDigest?: string
-  metadata?: PortalInboxMetadataEntry[]
-  expiresAt?: string
-}
-
-export interface PortalInboxCounts {
-  totalActionable: number
-  submittedPending: number
-  delivery: number
-  appHosting: number
-  networkAccess: number
-  heya: number
-  aiGateway: number
-}
-
-export interface PortalInboxDegradedSource {
-  category: PortalInboxCategory
-  reason: string
-}
-
-export interface PortalInboxList {
-  items: PortalInboxItem[]
-  counts: PortalInboxCounts
-  degradedSources: PortalInboxDegradedSource[]
-}
-
-export interface PortalInboxDecisionInput {
-  decision: PortalInboxDecisionAction
-  reason?: string
-  replyContent?: string
-  expectedDigest?: string
-}
-
-export interface PortalInboxDecisionResult {
-  id: string
-  category: PortalInboxCategory
-  decision: PortalInboxDecisionAction
-  status: PortalInboxItemStatus
-  decidedAt: string
-  message?: string
 }

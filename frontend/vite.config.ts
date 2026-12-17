@@ -9,7 +9,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
-    dedupe: ['react', 'react-dom', '@base-ui/react'],
+    dedupe: ['react', 'react-dom'],
   },
   server: {
     host: '127.0.0.1',

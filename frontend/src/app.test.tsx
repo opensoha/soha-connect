@@ -26,8 +26,6 @@ import {
   createVPNIntent,
   getPortalBootstrap,
   getProfile,
-  listPortalInboxItems,
-  decidePortalInboxItem,
   loginWithProvider,
   loginWithPassword,
   logoutServer,
@@ -157,16 +155,6 @@ vi.mock("@/native/host", () => ({
   getSoftwareTask: vi.fn(),
   openBrowserURL: vi.fn(),
   updateHostTrayState: vi.fn().mockResolvedValue({ status: "updated" }),
-  showCompanionWindow: vi.fn().mockResolvedValue({ status: "shown" }),
-  hideCompanionWindow: vi.fn().mockResolvedValue({ status: "hidden" }),
-  getNotificationCapability: vi.fn().mockResolvedValue({
-    supported: true,
-    platform: "darwin",
-    permission: "granted",
-    clickNavigationSupported: true,
-  }),
-  sendHostNotification: vi.fn().mockResolvedValue({ status: "sent" }),
-  focusMainWindow: vi.fn().mockResolvedValue({ status: "focused" }),
   getWindowState: vi.fn().mockResolvedValue({
     platform: "darwin",
     customControls: false,
@@ -247,28 +235,6 @@ vi.mock("@/api", async (importOriginal) => {
     changePassword: vi.fn(),
     getPortalApplication: vi.fn(),
     getPortalBootstrap: vi.fn(),
-    listPortalInboxItems: vi.fn().mockResolvedValue({
-      items: [],
-      counts: {
-        totalActionable: 0,
-        submittedPending: 0,
-        delivery: 0,
-        appHosting: 0,
-        networkAccess: 0,
-        heya: 0,
-        aiGateway: 0,
-      },
-      degradedSources: [],
-    }),
-    decidePortalInboxItem: vi.fn(),
-    getPortalColleagueApps: vi
-      .fn()
-      .mockResolvedValue({ items: [], authors: [], myAppsCount: 0, total: 0 }),
-    searchAppHostingAudience: vi
-      .fn()
-      .mockResolvedValue({ users: [], teams: [] }),
-    listMyHostedApps: vi.fn().mockResolvedValue([]),
-    deployWorkspaceHostedApp: vi.fn(),
     launchPortalApplication: vi.fn(),
     setPortalFavorite: vi.fn(),
   };
@@ -375,7 +341,7 @@ const availableUpdateStatus = {
   currentVersion: "0.2.0",
   availableVersion: "0.2.1",
   downloadMode: "delta" as const,
-  releaseURL: "https://github.com/opensoha/soha-app/releases/tag/v0.2.1",
+  releaseURL: "https://github.com/opensoha/soha-connect/releases/tag/v0.2.1",
 };
 
 const proxyWorkbench: ProxyWorkbench = {
@@ -514,20 +480,6 @@ describe("desktop app", () => {
         activeSession: 1,
       },
     });
-    vi.mocked(listPortalInboxItems).mockResolvedValue({
-      items: [],
-      counts: {
-        totalActionable: 0,
-        submittedPending: 0,
-        delivery: 0,
-        appHosting: 0,
-        networkAccess: 0,
-        heya: 0,
-        aiGateway: 0,
-      },
-      degradedSources: [],
-    });
-    vi.mocked(decidePortalInboxItem).mockReset();
     vi.mocked(getLoginOptions).mockResolvedValue({
       localPasswordLoginEnabled: true,
       verification: { sliderEnabled: false },
@@ -599,7 +551,9 @@ describe("desktop app", () => {
       await vi.waitFor(() => expect(container.textContent).toContain("首页"));
     });
 
-    expect(container.textContent).toContain("admin");
+    expect(container.querySelector(".workspace-main .page-bar")).toBeNull();
+    expect(container.textContent).not.toContain("你好");
+    expect(container.textContent).not.toContain("查看当前服务状态和与你相关的组织公告。");
     expect(container.querySelector('a[aria-label="个人资料"]')).not.toBeNull();
     expect(container.textContent).toContain("设置");
     expect(container.textContent).toContain("当前账号没有查看公告的权限");
@@ -863,7 +817,7 @@ describe("desktop app", () => {
   it("redirects direct authenticated routes to login without a session", async () => {
     const queryClient = await renderApp(["/settings"]);
     await waitForLoginQueries(queryClient);
-    await waitForUI(() => expect(container.textContent).toContain("登录 Soha"));
+    await waitForUI(() => expect(container.textContent).toContain("登录 Soha Connect"));
 
     expect(container.textContent).not.toContain("管理这个桌面客户端的外观");
   });
@@ -871,7 +825,7 @@ describe("desktop app", () => {
   it("protects direct portal routes with the existing App session guard", async () => {
     const queryClient = await renderApp(["/portal"]);
     await waitForLoginQueries(queryClient);
-    await waitForUI(() => expect(container.textContent).toContain("登录 Soha"));
+    await waitForUI(() => expect(container.textContent).toContain("登录 Soha Connect"));
 
     expect(getPortalBootstrap).not.toHaveBeenCalled();
   });
@@ -890,20 +844,20 @@ describe("desktop app", () => {
     );
 
     expect(useAppStore.getState().session).toBeNull();
-    expect(container.textContent).toContain("登录 Soha");
+    expect(container.textContent).toContain("登录 Soha Connect");
   });
 
-  it.each([{ permissionKeys: [] }, { permissionKeys: ["observe.ai.chat"] }])("replaces the authority snapshot when a session is renewed (%j)", async ({ permissionKeys }) => {
-    vi.mocked(getBootstrap).mockResolvedValueOnce({ ...bootstrap, permissionSnapshot: { permissionKeys: ["observe.ai.chat"] } });
+  it.each([{ permissionKeys: [] }, { permissionKeys: ["identity.portal.view"] }])("replaces the authority snapshot when a session is renewed (%j)", async ({ permissionKeys }) => {
+    vi.mocked(getBootstrap).mockResolvedValueOnce({ ...bootstrap, permissionSnapshot: { permissionKeys: ["identity.portal.view"] } });
     const queryClient = await renderAppToHome();
-    expect(container.textContent).toContain("对话");
+    expect(container.textContent).toContain("办公区");
     queryClient.setQueryData(["refresh-fixture"], "same-owner-data");
     const listener = vi.mocked(setSessionListener).mock.calls.find(([candidate]) => typeof candidate === "function")?.[0];
     const fresh = { ...bootstrap, permissionSnapshot: { permissionKeys } };
     await act(async () => listener?.({ accessToken: "renewed-fixture", user: principal }, fresh));
     expect(useAppStore.getState().bootstrap).toEqual(fresh);
     expect(queryClient.getQueryData(["refresh-fixture"])).toBe("same-owner-data");
-    expect(container.textContent?.includes("对话")).toBe(permissionKeys.includes("observe.ai.chat"));
+    expect(container.textContent?.includes("办公区")).toBe(permissionKeys.includes("identity.portal.view"));
   });
 
   it("drops the previous user's query cache when refresh changes identity", async () => {
@@ -1172,6 +1126,7 @@ describe("desktop app", () => {
     });
 
     expect(logoutServer).toHaveBeenCalledOnce();
+    expect(invalidateServerRequests).toHaveBeenCalledBefore(vi.mocked(logoutServer));
     expect(clearHostSession).toHaveBeenCalledOnce();
     expect(useAppStore.getState().session).toBeNull();
     expect(useAppStore.getState().bootstrap).toBeNull();
@@ -1228,12 +1183,12 @@ describe("desktop app", () => {
     const linkDetails = container.querySelector('[aria-label="当前系统网络信息"]');
     expect(linkDetails?.closest("details")).toBeNull();
     expect(Array.from(linkDetails?.querySelectorAll("dd") ?? [], (value) => value.textContent))
-      .toEqual(["192.0.2.10", "192.0.2.1", "192.0.2.53"]);
+      .toEqual(["已连接", "192.0.2.10", "192.0.2.1", "192.0.2.53"]);
     expect(container.textContent).not.toContain("诊断详情");
 
     await clickSegmentedOption("有线网络");
     expect(Array.from(container.querySelectorAll('[aria-label="当前系统网络信息"] dd'), (value) => value.textContent))
-      .toEqual(["—", "—", "—"]);
+      .toEqual(["当前链路为 Wi-Fi", "—", "—", "—"]);
     expect(findButton(container, "连接 Wi-Fi")).toBeNull();
     expect(container.textContent).toContain("请将网线接入组织的有线网络");
     expect(runAdmissionAction).not.toHaveBeenCalled();
@@ -1248,7 +1203,8 @@ describe("desktop app", () => {
     expect(container.querySelector(".rail-nav-item.active")?.textContent).toContain("VPN");
 
     await clickNavigation("代理");
-    expect(container.textContent).toContain("macOS 代理执行服务尚未随当前构建交付");
+    await waitForUI(() => expect(container.textContent).toContain("从组织同步"));
+    expect(container.textContent).toContain("代理节点");
     expect(container.querySelector(".rail-nav-item.active")?.textContent).toContain("代理");
   });
 
@@ -1267,6 +1223,7 @@ describe("desktop app", () => {
     await clickNavigation("网络");
     await chooseAdmissionProfile("Staff-A");
     expect(document.body.textContent).not.toContain("Staff-B");
+    await act(async () => container.querySelector<HTMLElement>(".admission-settings > summary")?.click());
     const autoConnect = container.querySelector<HTMLInputElement>('label.ant-checkbox-wrapper input');
     await act(async () => autoConnect?.click());
     expect(runAdmissionAction).not.toHaveBeenCalled();
@@ -1317,7 +1274,7 @@ describe("desktop app", () => {
     expect(localStorage.getItem("soha-app-preferences") ?? "").not.toContain("mobileconfig");
   });
 
-  it("shows the last Core NAS observation independently of an unknown local link", async () => {
+  it("shows the local link alongside IP, gateway and DNS without displaying the enterprise session", async () => {
     const approved = { id: "tls-ssid", siteId: "site-1", accessMedium: "wifi" as const, ssid: "Staff-TLS", adapterId: "wifi-1", state: "installed" as const, eapMethod: "tls" as const };
     const admission = { supported: true, profiles: [approved], adapters: [{ id: "wifi-1", name: "en0", medium: "wifi" as const, macAddress: "02:00:00:00:00:01", enabled: true, linkUp: true }] };
     vi.mocked(getAdmissionStatus).mockResolvedValue(admission);
@@ -1331,28 +1288,58 @@ describe("desktop app", () => {
     const client = await renderAppToHome();
     await clickNavigation("网络");
     await chooseAdmissionProfile("Staff-TLS");
-    await waitForUI(() => expect(container.textContent).toContain("已观测到 NAS 会话"));
-    expect(container.textContent).toContain("本机链路");
-    const observation = container.querySelector('[aria-label="最近 Core/NAS 会话观测"]');
-    expect(observation?.textContent).toContain("已观测到 NAS 会话");
-    expect(observation?.querySelector("time")?.getAttribute("datetime")).toBe(observedAt);
-
-    const admissionKey = client.getQueryCache().findAll({ queryKey: ["network-admission"] })[0]?.queryKey;
-    expect(admissionKey).toBeDefined();
-    await act(async () => client.setQueryData(admissionKey!, { ...admission, profiles: [{ ...approved, eapMethod: "ttls" }] }));
-    await waitForUI(() => expect(observation?.textContent).toContain("TTLS 会话无法核对到本机"));
-    expect(observation?.querySelector("time")).toBeNull();
-    await act(async () => client.setQueryData(admissionKey!, admission));
+    const statuses = container.querySelector(".network-admission-status");
+    expect(Array.from(statuses?.querySelectorAll("dt") ?? [], (item) => item.textContent)).toEqual([
+      "本机链路", "IP", "网关", "DNS",
+    ]);
+    expect(statuses?.querySelector("dd")?.textContent).toBe("未知");
+    expect(container.querySelector(".network-authentication-status")).toBeNull();
+    expect(container.textContent).not.toMatch(/企业认证|NAS 会话|资源可达性/);
+    expect(findButton(container, "检测应用目录")).toBeNull();
 
     const optionsKey = client.getQueryCache().findAll({ queryKey: ["network-connection-options"] })[0]?.queryKey;
     expect(optionsKey).toBeDefined();
     vi.mocked(getNetworkAdmissionChoices).mockResolvedValue({ items: [{ ...option, nasSession: { state: "ended" as const } }], bootstrapNetworks: [] });
     await act(async () => client.setQueryData(optionsKey!, { items: [{ ...option, nasSession: { state: "ended" as const } }], bootstrapNetworks: [] }));
-    await waitForUI(() => expect(observation?.textContent).toContain("会话已结束或授权已失效"));
-    expect(observation?.querySelector("time")).toBeNull();
-    vi.mocked(getNetworkAdmissionChoices).mockResolvedValue({ items: [{ ...option, nasSession: undefined }], bootstrapNetworks: [] });
-    await act(async () => client.setQueryData(optionsKey!, { items: [{ ...option, nasSession: undefined }], bootstrapNetworks: [] }));
-    await waitForUI(() => expect(observation?.textContent).toContain("不可用"));
+    expect(statuses?.querySelector("dd")?.textContent).toBe("未知");
+    expect(container.textContent).not.toContain("会话已结束或授权已失效");
+  });
+
+  it("updates the local link independently of pending authentication after switching networks", async () => {
+    vi.mocked(getBootstrap).mockResolvedValue({
+      ...bootstrap,
+      permissionSnapshot: { permissionKeys: ["identity.portal.view"] },
+    });
+    const approved = { id: "tls-ssid", siteId: "site-1", accessMedium: "wifi" as const, ssid: "Staff-TLS", adapterId: "wifi-1", state: "installed" as const, eapMethod: "tls" as const };
+    vi.mocked(getAdmissionStatus).mockResolvedValue({
+      supported: true, profiles: [approved],
+      adapters: [{ id: "wifi-1", name: "en0", medium: "wifi", macAddress: "02:00:00:00:00:01", enabled: true, linkUp: true }],
+    });
+    vi.mocked(getNetworkAdmissionChoices).mockResolvedValue({
+      items: [{
+        accessNetworkId: approved.id, siteId: approved.siteId, siteName: "总部", accessMedium: approved.accessMedium, ssid: approved.ssid,
+        authentication: "radius_802_1x", // gitleaks:allow -- public protocol enum
+        accessProfile: "full", policyVersion: 1, nasSession: { state: "pending" },
+      }],
+      bootstrapNetworks: [],
+    });
+    const activeWiFi = { known: true, connected: true, medium: "wifi" as const, interfaceName: "en0", dnsServers: [] };
+    vi.mocked(getNetworkLinkStatus).mockResolvedValue(activeWiFi);
+    const client = await renderAppToHome();
+    await clickNavigation("网络");
+    await waitForUI(() => expect(container.querySelector(".network-admission-status dd")?.textContent).toBe("已连接"));
+    const statuses = container.querySelector(".network-admission-status");
+    expect(statuses?.querySelector("dd")?.textContent).toBe("已连接");
+    expect(findButton(container, "检测应用目录")).toBeNull();
+    expect(statuses?.querySelector("time")).toBeNull();
+
+    const wired = { ...activeWiFi, medium: "wired", interfaceName: "en1" } as const;
+    vi.mocked(getNetworkLinkStatus).mockResolvedValue(wired);
+    await act(async () => client.setQueryData(["native-network-link"], wired));
+    await waitForUI(() => expect(statuses?.querySelector("dd")?.textContent).toBe("当前链路为有线网络"));
+    expect(statuses?.textContent).not.toContain("应用目录");
+    expect(container.textContent).not.toMatch(/企业认证|等待 NAS 会话记录/);
+    expect(statuses?.querySelector("time")).toBeNull();
   });
 
   it("uses a transient TTLS admission password without caching it and clears it after failure", async () => {
@@ -1955,7 +1942,7 @@ describe("desktop app", () => {
         .querySelector<HTMLButtonElement>(".ant-modal .ant-btn-primary")
         ?.click(),
     );
-    await waitForUI(() => expect(container.textContent).toContain("登录 Soha"));
+    await waitForUI(() => expect(container.textContent).toContain("登录 Soha Connect"));
 
     expect(getHostState).toHaveBeenCalledTimes(2);
     expect(useAppStore.getState().host?.serverUrl).toBe(hostState.serverUrl);
@@ -2049,10 +2036,10 @@ describe("desktop app", () => {
     expect(container.textContent).not.toContain("外观与语言");
     await clickNavigation("Home");
     await waitForUI(() =>
-      expect(container.textContent).toContain(
-        "Review the current server status",
-      ),
+      expect(container.querySelector(".portal-workbench")?.textContent).toContain("Available apps"),
     );
+    expect(container.textContent).not.toContain("Review the current server status");
+    expect(container.textContent).not.toContain("可用应用");
     expect(container.textContent).not.toContain("查看当前服务状态");
     await clickNavigation("Profile");
     await waitForUI(() =>
@@ -2164,7 +2151,7 @@ describe("desktop app", () => {
     await waitForUI(() => expect(container.textContent).toContain("等待组织连接配置"));
   });
 
-  it("keeps the active VPN profile and inline access point when returning to VPN", async () => {
+  it("keeps the active VPN profile and selected access point when returning to VPN", async () => {
     const profiles = ["office", "engineering"].map((id) => ({
       profileId: id, profileRevision: 1, name: id, siteId: "site-1",
       networkSpaceId: "space-1", mode: "external_vpn_ztna" as const, allowManualSelection: true,
@@ -2182,14 +2169,12 @@ describe("desktop app", () => {
     await clickNavigation("VPN");
     await clickNavigation("网络");
     await clickNavigation("VPN");
-    await waitForUI(() => expect(container.querySelector<HTMLInputElement>('input[value="engineering-gateway"]')?.checked).toBe(true));
-    expect(container.querySelector('input[value="office-gateway"]')).toBeNull();
-    expect(document.querySelector('.ant-modal')).toBeNull();
-    await act(async () => findButton(container, "确认切换")?.click());
-    await waitForUI(() => expect(createVPNIntent).toHaveBeenCalledWith({
-      deviceId: disconnectedNetworkStatus.deviceId, profileId: "engineering",
-      selection: "manual", gatewayId: "engineering-gateway",
-    }));
+    await waitForUI(() => expect(container.querySelector(".vpn-entrance-select")?.textContent).toContain("engineering gateway"));
+    expect(container.querySelector(".vpn-entrance-select")?.textContent).not.toContain("office gateway");
+    expect(container.querySelector('[aria-label="接入点"]')?.getAttribute("aria-expanded")).toBe("false");
+    expect(findButton(container, "确认切换")).toBeFalsy();
+    expect(createVPNIntent).not.toHaveBeenCalled();
+    expect(disconnectNetwork).not.toHaveBeenCalled();
   });
 
   it("keeps VPN cleanup available after a failed disconnect", async () => {
@@ -2236,12 +2221,12 @@ describe("desktop app", () => {
     expect(activeCount()).toBe(count);
   });
 
-  it("configures an App-owned mihomo subscription without retaining its URL", async () => {
+  it.each(["windows", "darwin", "linux"] as const)("configures an App-owned mihomo subscription on %s without retaining its URL", async (platform) => {
     const subscriptionUrl =
       "https://subscriptions.example.test/private?token=secret";
     vi.mocked(getHostState).mockResolvedValueOnce({
       ...hostState,
-      app: { ...hostState.app, platform: "windows", arch: "amd64" },
+      app: { ...hostState.app, platform, arch: "amd64" },
     });
     vi.mocked(getNetworkStatus).mockResolvedValue({
       ...disconnectedNetworkStatus,
@@ -2474,6 +2459,30 @@ describe("desktop app", () => {
     expect(installSoftware).not.toHaveBeenCalled();
   });
 
+  it("confirms an update with both versions and refreshes the local inventory", async () => {
+    const next = { ...softwarePackage, installedVersion: "1.1.0", updateAvailable: true };
+    vi.mocked(listSoftware)
+      .mockResolvedValueOnce({ items: [next], demo: true })
+      .mockResolvedValue({ items: [{ ...next, installedVersion: next.version, updateAvailable: false }], demo: true });
+    vi.mocked(getSoftwareTask).mockResolvedValue({
+      task: { ...queuedSoftwareTask, state: "completed", progress: 100, message: "模拟更新完成" },
+    });
+    await renderAppToHome();
+    await clickNavigation("软件库");
+    await waitForUI(() => expect(container.textContent).toContain("可更新 1"));
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="更新 Soha Agent"]')?.click());
+    await waitForUI(() => expect(document.querySelector(".ant-modal")?.textContent).toContain("更新软件"));
+    const modal = document.querySelector(".ant-modal")!;
+    expect(modal.textContent).toContain("1.1.0");
+    expect(modal.textContent).toContain("1.2.3");
+    expect(modal.textContent).toContain("不下载文件");
+    await act(async () => modal.querySelector<HTMLButtonElement>(".ant-modal .ant-btn-primary")?.click());
+    await waitForUI(() => expect(container.textContent).toContain("可更新 0"));
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="已安装 Soha Agent"]')?.disabled).toBe(true);
+    expect(installSoftware).toHaveBeenCalledOnce();
+    expect(container.textContent).not.toContain("安装器已打开");
+  });
+
   it("shows an empty state when no software matches the current device", async () => {
     await renderAppToHome();
     await clickNavigation("软件库");
@@ -2585,7 +2594,7 @@ describe("desktop app", () => {
     expect(getSoftwareTask).toHaveBeenCalledOnce();
   });
 
-  it("renders split Network/Security, visible ordinary Chat, hidden unprovisioned Heya, and gates Inbox & Space on identity.portal.view", async () => {
+  it("renders split Network/Security, no chat or assistant, and gates Space on identity.portal.view", async () => {
     vi.mocked(getBootstrap).mockResolvedValue({
       user: principal,
       currentUser: principal,
@@ -2600,31 +2609,16 @@ describe("desktop app", () => {
     const navLabels = navLinks.map(
       (link) => link.querySelector(".nav-item-label")?.textContent?.trim() || "",
     );
-    expect(navLabels).toEqual(["首页", "对话", "网络", "VPN", "代理", "安全", "软件", "设置"]);
+    expect(navLabels).toEqual(["首页", "网络", "VPN", "代理", "安全", "软件", "设置"]);
     expect(navLabels.every((label) => !label.includes("与"))).toBe(true);
     expect(navLabels).not.toContain("门户");
     expect(navLabels).not.toContain("Heya");
     expect(navLabels).not.toContain("收件箱");
     expect(navLabels).not.toContain("办公区");
 
-    const iconClassOf = (label: string) => {
-      const link = navLinks.find(
-        (candidate) =>
-          candidate.querySelector(".nav-item-label")?.textContent?.trim() === label,
-      );
-      const icon = link?.querySelector(".anticon");
-      return Array.from(icon?.classList ?? []).find((name) =>
-        name.startsWith("anticon-"),
-      );
-    };
-    expect(iconClassOf("首页")).toBe("anticon-home");
-    expect(iconClassOf("对话")).toBe("anticon-message");
-    expect(iconClassOf("网络")).toBe("anticon-wifi");
-    expect(iconClassOf("VPN")).toBe("anticon-global");
-    expect(iconClassOf("代理")).toBe("anticon-api");
-    expect(iconClassOf("安全")).toBe("anticon-safety-certificate");
-    expect(iconClassOf("软件")).toBe("anticon-cloud-download");
-    expect(iconClassOf("设置")).toBe("anticon-setting");
+    expect(navLinks.map((link) => link.querySelector(".rail-nav-icon [data-icon]")?.getAttribute("data-icon"))).toEqual([
+      "home", "wifi", "globe", "network", "shield", "cloud-download", "settings",
+    ]);
 
     await act(async () => useAppStore.getState().setLocale("en_US"));
     await waitForUI(() => {
@@ -2632,7 +2626,7 @@ describe("desktop app", () => {
         container.querySelectorAll("nav .nav-item .nav-item-label"),
       ).map((item) => item.textContent?.trim());
       expect(enLabels).toContain("Home");
-      expect(enLabels).toContain("Chat");
+      expect(enLabels).not.toContain("Chat");
       expect(enLabels).toContain("Network");
       expect(enLabels).toContain("VPN");
       expect(enLabels).toContain("Proxy");
@@ -2642,29 +2636,7 @@ describe("desktop app", () => {
     });
   });
 
-  it("opens 3D Space Map in external browser and handles Portal Inbox approvals when identity.portal.view is granted", async () => {
-    const actionableItem = {
-      id: "inbox-rel-1",
-      sourceId: "rel-1",
-      category: "delivery" as const,
-      subKind: "delivery_plan",
-      title: "批准生产发布 orders-api",
-      summary: "目标环境 prod-cn-east",
-      status: "pending" as const,
-      priority: "urgent" as const,
-      riskLevel: "high" as const,
-      canApprove: true,
-      canReject: true,
-      requiresReasonOnReject: true,
-      targetPath: "/delivery/releases/rel-1",
-      createdAt: "2026-12-04T09:00:00Z",
-      requesterId: "user-2",
-      requesterName: "Bob",
-      resourceName: "orders-api",
-      environmentOrScope: "prod",
-      expectedDigest: "sha256:digest1",
-    };
-
+  it("opens 3D Space Map in external browser without an inbox when identity.portal.view is granted", async () => {
     vi.mocked(getBootstrap).mockResolvedValue({
       user: principal,
       currentUser: principal,
@@ -2686,34 +2658,10 @@ describe("desktop app", () => {
         activeSession: 1,
       },
     });
-    vi.mocked(listPortalInboxItems).mockResolvedValue({
-      items: [actionableItem],
-      counts: {
-        totalActionable: 3,
-        submittedPending: 1,
-        delivery: 2,
-        appHosting: 1,
-        networkAccess: 0,
-        heya: 0,
-        aiGateway: 0,
-      },
-      degradedSources: [],
-    });
-    vi.mocked(decidePortalInboxItem).mockResolvedValue({
-      id: "inbox-rel-1",
-      category: "delivery",
-      decision: "approve",
-      status: "approved",
-      decidedAt: "2026-12-04T09:10:00Z",
-    });
-
     await renderAppToHome();
 
-    expect(container.querySelectorAll("nav .nav-item").length).toBe(10);
-
-    await waitForUI(() => {
-      expect(container.querySelector(".nav-inbox-badge")?.textContent).toContain("3");
-    });
+    expect(container.querySelectorAll("nav .nav-item")).toHaveLength(8);
+    expect(container.querySelector("nav")?.textContent).not.toContain("收件箱");
 
     const spaceLink = Array.from(
       container.querySelectorAll<HTMLAnchorElement>("nav a.nav-item"),
@@ -2730,87 +2678,6 @@ describe("desktop app", () => {
     await act(async () => findButton(container, "在浏览器打开 3D / 编辑楼层")?.click());
     expect(openBrowserURL).toHaveBeenCalledWith(
       "https://soha.example.com/space/office",
-    );
-
-    const inboxLink = Array.from(
-      container.querySelectorAll<HTMLAnchorElement>("nav a.nav-item"),
-    ).find(
-      (candidate) =>
-        candidate.querySelector(".nav-item-label")?.textContent?.trim() ===
-        "收件箱",
-    );
-    expect(inboxLink).toBeDefined();
-    await act(async () => inboxLink?.click());
-
-    await waitForUI(() =>
-      expect(container.textContent).toContain("批准生产发布 orders-api"),
-    );
-    expect(container.textContent).toContain("Bob");
-
-    await act(async () => findButton(container, "在浏览器查看详情")?.click());
-    expect(openBrowserURL).toHaveBeenCalledWith(
-      "https://soha.example.com/delivery/releases/rel-1",
-    );
-
-    await act(async () => findButton(container, "批准")?.click());
-    await waitForUI(() =>
-      expect(decidePortalInboxItem).toHaveBeenCalledWith("inbox-rel-1", {
-        decision: "approve",
-        expectedDigest: "sha256:digest1",
-      }),
-    );
-  });
-
-  it("renders error retry and empty states for Portal Inbox", async () => {
-    vi.mocked(getBootstrap).mockResolvedValue({
-      user: principal,
-      currentUser: principal,
-      permissionSnapshot: {
-        permissionKeys: ["identity.portal.view"],
-      },
-      branding: {},
-    });
-    const emptyInbox = {
-      items: [],
-      counts: {
-        totalActionable: 0,
-        submittedPending: 0,
-        delivery: 0,
-        appHosting: 0,
-        networkAccess: 0,
-        heya: 0,
-        aiGateway: 0,
-      },
-      degradedSources: [],
-    };
-    let pageCalls = 0;
-    vi.mocked(listPortalInboxItems).mockImplementation(async (params) => {
-      if (params?.limit === 1) return emptyInbox;
-      pageCalls += 1;
-      if (pageCalls === 1) {
-        throw new ApiError(503, "unavailable", "收件箱聚合暂不可用");
-      }
-      return emptyInbox;
-    });
-
-    await renderAppToHome();
-    const inboxLink = Array.from(
-      container.querySelectorAll<HTMLAnchorElement>("nav a.nav-item"),
-    ).find(
-      (candidate) =>
-        candidate.querySelector(".nav-item-label")?.textContent?.trim() ===
-        "收件箱",
-    );
-    expect(inboxLink).toBeDefined();
-    await act(async () => inboxLink?.click());
-    await waitForUI(() =>
-      expect(container.textContent).toContain("无法加载待办收件箱"),
-    );
-    expect(container.textContent).toContain("收件箱聚合暂不可用");
-
-    await act(async () => findButton(container, "重试")?.click());
-    await waitForUI(() =>
-      expect(container.textContent).toContain("当前没有待你处理的审批或协同事项"),
     );
   });
 });

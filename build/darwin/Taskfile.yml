@@ -6,7 +6,7 @@ includes:
 vars:
   # Docker image for cross-compilation (used when building on non-macOS)
   CROSS_IMAGE: wails-cross
-  BUNDLE_NAME: '{{.BUNDLE_NAME | default "Soha"}}'
+  BUNDLE_NAME: '{{.BUNDLE_NAME | default "Soha Connect"}}'
 
 tasks:
   build:

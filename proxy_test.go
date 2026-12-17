@@ -97,6 +97,32 @@ func TestAppHandlerRoutesOnlySohaAPI(t *testing.T) {
 	}
 }
 
+func TestRemovedNativeWorkRoutesAreUnavailable(t *testing.T) {
+	host := &appHost{}
+	host.setRuntimeAPI(&appRuntime{})
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/host/companion/show"},
+		{http.MethodPost, "/host/companion/hide"},
+		{http.MethodPost, "/host/focus-main"},
+		{http.MethodPost, "/personal-data/export"},
+		{http.MethodPost, "/assistant-mesh/workspace-summary"},
+		{http.MethodPost, "/assistant-mesh/open-inbox"},
+		{http.MethodPost, "/assistant-mesh/delegation-register"},
+		{http.MethodGet, "/host/notifications/capability"},
+		{http.MethodPost, "/host/notifications/send"},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			request := newJSONRequest(route.method, hostPrefix+route.path, "{}")
+			request.Header.Set("Origin", "wails://localhost")
+			response := httptest.NewRecorder()
+			host.ServeHTTP(response, request)
+			if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "runtime_not_found") {
+				t.Fatalf("removed route returned %d: %s", response.Code, response.Body)
+			}
+		})
+	}
+}
+
 func TestAppHandlerStreamsSSEWithoutBuffering(t *testing.T) {
 	releaseUpstream := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

@@ -14,11 +14,11 @@
     </Installer>
     <PackageInformation
         PackageName="Soha"
-        PackageDisplayName="Soha"
+        PackageDisplayName="Soha Connect"
         PublisherName="CN=OpenSoha"
         PublisherDisplayName="OpenSoha"
         Version="0.2.0.0"
-        PackageDescription="SohaCrossPlatformClient">
+        PackageDescription="Soha Connect">
         <Capabilities>
             <Capability Name="runFullTrust" />
             
@@ -26,8 +26,8 @@
         <Applications>
             <Application
                 Id="com.opensoha.app"
-                Description="SohaCrossPlatformClient"
-                DisplayName="Soha"
+                Description="Soha Connect"
+                DisplayName="Soha Connect"
                 ExecutableName="soha-app"
                 EntryPoint="Windows.FullTrustApplication">
                 
@@ -41,9 +41,9 @@
         </Dependencies>
         <Properties>
             <Framework>false</Framework>
-            <DisplayName>Soha</DisplayName>
+            <DisplayName>Soha Connect</DisplayName>
             <PublisherDisplayName>OpenSoha</PublisherDisplayName>
-            <Description>SohaCrossPlatformClient</Description>
+            <Description>Soha Connect</Description>
             <Logo>Assets\AppIcon.png</Logo>
         </Properties>
     </PackageInformation>

@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
-	"github.com/opensoha/soha-app/internal/privatefile/privatefiletest"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/privatefile/privatefiletest"
 )
 
 func testInterfaces(t *testing.T, names ...string) []net.Interface {

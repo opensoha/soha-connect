@@ -1,5 +1,3 @@
-/* 2D Office Space Map — Apple Materials + Graphite / Crisp Architectural Floorplan */
-
 .space-page.space-canvas-fullscreen {
   display: flex;
   flex-direction: column;
@@ -18,7 +16,7 @@
   gap: 6px;
   padding: 4px 8px;
   border-radius: 999px;
-  border: 1px solid var(--border-glass);
+  border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-card);
 }
 
@@ -35,13 +33,6 @@
   border-radius: 999px;
 }
 
-.space-return-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 500;
-}
-
 .space-stage {
   position: relative;
   flex: 1 1 auto;
@@ -55,7 +46,7 @@
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--soha-border-subtle);
   background: var(--soha-bg-surface);
   overflow: hidden;
@@ -263,7 +254,7 @@
 .space-person-dock {
   width: 348px;
   flex: 0 0 348px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--soha-border-subtle);
   background: var(--soha-bg-surface);
   overflow-y: auto;
@@ -330,113 +321,4 @@
   color: #4ade80;
   border-color: rgba(74, 222, 128, 0.32);
   background: rgba(74, 222, 128, 0.12);
-}
-
-.space-person-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.space-showcase-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--soha-border-subtle);
-}
-
-.space-showcase-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--soha-text-secondary);
-}
-
-.space-showcase-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.space-showcase-item {
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--soha-border-subtle);
-  background: var(--soha-bg-canvas);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.space-showcase-item-title {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--soha-text-primary);
-}
-
-.space-showcase-item-summary {
-  font-size: 12px;
-  color: var(--soha-text-secondary);
-  line-height: 1.45;
-}
-
-.space-unseated-banner {
-  margin-bottom: 2px;
-}
-
-/* Companion quick-find */
-.companion-quick-find {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 10px;
-}
-
-.companion-quick-results {
-  list-style: none;
-  margin: 0;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--soha-border-subtle);
-  background: var(--soha-bg-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 140px;
-  overflow-y: auto;
-}
-
-.companion-quick-result-btn {
-  width: 100%;
-  border: none;
-  background: transparent;
-  border-radius: 7px;
-  padding: 6px 8px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--soha-text-primary);
-  font-size: 12px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.companion-quick-result-btn:hover,
-.companion-quick-result-btn:focus-visible {
-  background: var(--soha-bg-hover);
-  outline: none;
-}
-
-.companion-quick-result-seat {
-  color: var(--soha-text-secondary);
-  font-size: 11px;
-  white-space: nowrap;
 }

@@ -185,7 +185,7 @@ func TestNativeUIScopeTrustedOriginJoinsControlExclusions(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, platform, _ := nativeTestExecutor(t)
-			captures, exceptions, err := nativePlanCaptures(platform.snap, TunnelReadback{}, addresses)
+			captures, exceptions, err := nativePlanCaptures(platform.snap, TunnelReadback{}, addresses, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

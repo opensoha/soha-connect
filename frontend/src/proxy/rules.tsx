@@ -1,9 +1,14 @@
 import { useState } from 'react'
 import { Alert, Button, Input, Select, Space, Switch } from 'antd'
+import { useText } from '@/i18n'
+import { importRuleScript, ruleScriptExample } from './rule-script'
 import { useNetworkText } from '@/i18n/network-i18n'
 import type { ProxyRule, ProxyRulesInput, ProxyWorkbench } from '@/types'
 export function PersonalRules({data,disabled,save}:{data:ProxyWorkbench;disabled:boolean;save:(input:ProxyRulesInput)=>Promise<ProxyWorkbench>}) {
  const net = useNetworkText()
+ const text = useText()
+ const [script, setScript] = useState('')
+ const [invalidScript, setInvalidScript] = useState(false)
  const [draft,setDraft] = useState<ProxyRule[]>(() => structuredClone(data.rules.rules || []))
  const [base,setBase] = useState({expectedOrgRevision:data.rules.orgRevision,expectedPersonalRevision:data.rules.personalRevision})
  const [pending,setPending] = useState(false)
@@ -18,6 +23,28 @@ export function PersonalRules({data,disabled,save}:{data:ProxyWorkbench;disabled
   finally {setPending(false)}
  }
  return <><p>{net.rulesOrganizationRevision} {data.rules.orgRevision} · {net.rulesPersonalRevision} {data.rules.personalRevision}</p>
+ <details>
+  <summary>{text.proxyRuleScript}</summary>
+  <Space orientation="vertical" style={{width:'100%'}}>
+   <p>{text.proxyRuleScriptHelp}</p>
+   <Input.TextArea aria-label={text.proxyRuleScript} autoComplete="off" spellCheck={false}
+    rows={5} maxLength={32768} placeholder={ruleScriptExample} value={script}
+    onChange={event => { setScript(event.target.value); setInvalidScript(false) }} />
+   {invalidScript && <Alert type="error" title={text.proxyRuleScriptInvalid} />}
+   <Space wrap>
+    <Button disabled={!!script} onClick={() => setScript(ruleScriptExample)}>{text.proxyRuleScriptExample}</Button>
+    <Button disabled={pending || stale || !script.trim() || disabled} onClick={() => {
+      const next = importRuleScript(script, draft, data)
+      setInvalidScript(!next)
+      if (next) {
+        setDraft(next)
+        setScript('')
+        setMessage(text.proxyRuleScriptImported)
+      }
+    }}>{text.proxyRuleScriptImport}</Button>
+   </Space>
+  </Space>
+ </details>
  {stale && <Alert type="warning" title={net.rulesRevisionsChanged} action={<Button onClick={()=>setBase({expectedOrgRevision:data.rules.orgRevision,expectedPersonalRevision:data.rules.personalRevision})}>{net.rulesAcknowledgeRevisions}</Button>}/>}
  {message && <Alert title={message} type="info"/>}
  {draft.map((r,i)=><section key={r.ruleId} style={{padding:'12px 0'}}><Space wrap>

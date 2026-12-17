@@ -1,4 +1,4 @@
-# Soha App 仓库入口
+# Soha Connect 仓库入口
 
 ## 所有权与任务分派
 
