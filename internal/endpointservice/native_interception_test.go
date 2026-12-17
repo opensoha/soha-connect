@@ -178,6 +178,54 @@ func TestNativeInterceptionRejectsMissingOrStaleNativePeer(t *testing.T) {
 		})
 	}
 }
+func TestNativeInterceptionClosesCanceledRequestSession(t *testing.T) {
+	e, p, peer := nativeTestExecutor(t)
+	retained := &nativeTestSession{owner: peer.owner}
+	e.native.session = retained
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requestSession := &cancellableNativeTestSession{nativeTestSession: &nativeTestSession{owner: peer.owner}}
+	peer.session = requestSession
+
+	e.mu.Lock()
+	started, result := make(chan struct{}), make(chan error, 1)
+	go func() {
+		close(started)
+		_, err := e.SetInterception(ctx, peer, InterceptionIntent{RequestID: "enable", SystemProxy: true})
+		result <- err
+	}()
+	<-started
+	cancel()
+	e.mu.Unlock()
+	if err := <-result; err == nil || !requestSession.closed || retained.closed || p.writes != 0 {
+		t.Fatalf("canceled request leaked its session, closed the retained session, or wrote settings: %v", err)
+	}
+}
+
+type cancellableNativeTestSession struct{ *nativeTestSession }
+
+func (s *cancellableNativeTestSession) Validate(ctx context.Context, restore bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.nativeTestSession.Validate(ctx, restore)
+}
+
+func TestNativeInterceptionWithoutConfigurationClosesRequestSessions(t *testing.T) {
+	e := &CoordinatedExecutor{}
+	owner := nativeOwner{UserID: "501", SessionID: "session-a"}
+	session := &nativeTestSession{owner: owner}
+	peer := NativePeer{owner: owner, pid: 42, session: session}
+	if _, err := e.SetInterception(t.Context(), peer, InterceptionIntent{RequestID: "enable", SystemProxy: true}); err == nil || !session.closed {
+		t.Fatalf("interception did not close the request session: %v", err)
+	}
+	session = &nativeTestSession{owner: owner}
+	peer.session = session
+	if _, err := e.SetNativeUIScope(t.Context(), peer, NativeUIScope{}); err == nil || !session.closed {
+		t.Fatalf("UI scope did not close the request session: %v", err)
+	}
+}
+
 func TestNativeInterceptionUnknownWriteAndCancellationRestore(t *testing.T) {
 	for _, kind := range []string{"lost-receipt", "cancel"} {
 		t.Run(kind, func(t *testing.T) {

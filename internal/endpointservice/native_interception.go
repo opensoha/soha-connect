@@ -43,7 +43,7 @@ type nativeInterception struct {
 	uiScope                          NativeUIScope
 	uiPeerPID                        uint32
 	uiOwner                          nativeOwner
-	uiRetired                        map[string]bool
+	uiRetired                        retiredNativeUIEpochs
 	uiLease                          atomic.Int64
 	platform                         nativePlatform
 	guard                            *nativeGuard
@@ -178,6 +178,13 @@ func (e *CoordinatedExecutor) SetInterception(ctx context.Context, peer NativePe
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	n := e.native
+	if peer.session != nil {
+		defer func() {
+			if n == nil || n.session != peer.session {
+				_ = peer.session.Close()
+			}
+		}()
+	}
 	if n == nil {
 		return InterceptionStatus{}, errors.New("native interception not configured")
 	}
@@ -185,11 +192,6 @@ func (e *CoordinatedExecutor) SetInterception(ctx context.Context, peer NativePe
 	if peer.session == nil || peer.pid == 0 || peer.owner != peer.session.Owner() || peer.owner.UserID == "" || peer.owner.SessionID == "" || peer.session.Validate(ctx, false) != nil {
 		return fail(errors.New("trusted current native UI required"))
 	}
-	defer func() {
-		if n.session != peer.session {
-			peer.session.Close()
-		}
-	}()
 	if n.invalidJournal {
 		return fail(errors.New("native recovery journal requires administrator repair"))
 	}

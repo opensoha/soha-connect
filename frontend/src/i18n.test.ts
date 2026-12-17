@@ -83,5 +83,7 @@ describe("main text dictionary", () => {
       Object.fromEntries(zh),
       Object.fromEntries(en),
     );
+    expect(zh.get("renderFailedHelp")).toBe("请重新加载 App。");
+    expect(en.get("renderFailedHelp")).toBe("Reload the app.");
   });
 });

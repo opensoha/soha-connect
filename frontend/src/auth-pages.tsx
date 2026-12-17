@@ -41,7 +41,7 @@ export function MacNetworkAuthorization({
   showSetup?: boolean
 }) {
   const text = useText()
-  const { modal } = App.useApp()
+  const { message, modal } = App.useApp()
   const client = useQueryClient()
   const key = ['mac-network-service-authorization']
   const authorization = useQuery({
@@ -56,6 +56,17 @@ export function MacNetworkAuthorization({
     mutationFn: (action: 'enable' | 'disable') => macNetworkService(action),
     onSuccess: (status) => {
       client.setQueryData(key, status)
+    },
+    onSettled: (_status, error, action) => {
+      if (action === 'disable') {
+        void client.invalidateQueries({ queryKey: ['network-admission'] })
+        if (error) {
+          void message.error(text.networkMacServiceDisableFailed)
+          void client.invalidateQueries({ queryKey: key })
+        }
+      } else if (error) {
+        return
+      }
       void client.invalidateQueries({ queryKey: ['network-status'] })
       void client.invalidateQueries({ queryKey: ['endpoint-onboarding'] })
     },
@@ -72,7 +83,10 @@ export function MacNetworkAuthorization({
             title: text.networkMacServiceDisable,
             content: text.networkMacServiceDisablePrompt,
             okText: text.networkMacServiceDisable,
-            onOk: () => change.mutateAsync('disable'),
+            cancelText: text.cancel,
+            okButtonProps: { danger: true },
+            autoFocusButton: 'cancel',
+            onOk: () => change.mutateAsync('disable').catch(() => undefined),
           })
         }
         size="small"

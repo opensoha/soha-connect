@@ -3,10 +3,12 @@ package endpointservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
 	"net/netip"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 )
@@ -99,6 +101,40 @@ func TestNativeUIScopeLateGenerationAndRetiredEpochDoNotRenew(t *testing.T) {
 		t.Fatal("retired host revived scope")
 	}
 }
+func TestNativeUIScopeProcessesCanRestartAndRejectRetiredEpochs(t *testing.T) {
+	e, _, peer := nativeTestExecutor(t)
+	n := e.native
+	scope := n.uiScope
+	n.uiScope.Epoch = "native-ui-launch-1"
+	for launch := 1; launch <= 67; launch++ {
+		scope.Epoch = fmt.Sprintf("native-ui-launch-%d", launch)
+		next := NativePeer{owner: peer.owner, pid: peer.pid + uint32(launch-1), session: &nativeTestSession{owner: peer.owner}}
+		if _, err := e.SetNativeUIScope(t.Context(), next, scope); err != nil {
+			t.Fatalf("launch %d: %v", launch, err)
+		}
+		if n.uiScope != scope || n.uiPeerPID != next.pid {
+			t.Fatalf("launch %d did not establish its native UI scope", launch)
+		}
+	}
+	lease := n.uiLease.Load()
+	var pending sync.WaitGroup
+	for _, launch := range []int{1, 32, 65, 66} {
+		pending.Go(func() {
+			stale := scope
+			stale.Epoch = fmt.Sprintf("native-ui-launch-%d", launch)
+			stale.Generation++
+			retired := NativePeer{owner: peer.owner, pid: peer.pid + uint32(launch-1), session: &nativeTestSession{owner: peer.owner}}
+			if _, err := e.SetNativeUIScope(t.Context(), retired, stale); err == nil {
+				t.Errorf("retired launch %d renewed the native UI scope", launch)
+			}
+		})
+	}
+	pending.Wait()
+	if n.uiScope != scope || n.uiLease.Load() != lease {
+		t.Fatal("retired processes changed or extended the latest native UI scope")
+	}
+}
+
 func TestNativeUIScopeExpiredAtRPCEntryCannotReviveNative(t *testing.T) {
 	e, p, peer := nativeTestExecutor(t)
 	if _, err := e.SetInterception(context.Background(), peer, InterceptionIntent{RequestID: "enable", SystemProxy: true}); err != nil {

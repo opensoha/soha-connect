@@ -95,10 +95,14 @@ type activeServerSoftwareCatalog struct {
 }
 
 func (catalog activeServerSoftwareCatalog) List(ctx context.Context, authorization string) ([]softwareCatalogItem, error) {
-	if catalog.host == nil || catalog.host.target.Load() == nil {
+	target, _ := ctx.Value(proxyTargetContextKey{}).(*url.URL)
+	if target == nil && catalog.host != nil {
+		target = catalog.host.target.Load()
+	}
+	if target == nil {
 		return nil, errors.New("active server is unavailable")
 	}
-	serverCatalog, err := newServerSoftwareCatalog(catalog.host.target.Load().String())
+	serverCatalog, err := newServerSoftwareCatalog(target.String())
 	if err != nil {
 		return nil, err
 	}
@@ -263,6 +267,7 @@ type softwareTaskResponse struct {
 }
 
 type softwareLibrary struct {
+	host              *appHost
 	catalog           softwareCatalog
 	installedSoftware func(context.Context) installedSoftwareVersions
 	client            *http.Client
@@ -273,12 +278,13 @@ type softwareLibrary struct {
 	tasks             map[string]softwareInstallTask
 }
 
-func newSoftwareLibrary(catalog softwareCatalog) *softwareLibrary {
+func newSoftwareLibrary(host *appHost, catalog softwareCatalog) *softwareLibrary {
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		cacheDir = os.TempDir()
 	}
 	return &softwareLibrary{
+		host:              host,
 		catalog:           catalog,
 		installedSoftware: discoverInstalledSoftware,
 		client: &http.Client{
@@ -358,8 +364,38 @@ func (library *softwareLibrary) list(writer http.ResponseWriter, request *http.R
 	writeJSON(writer, http.StatusOK, softwareListResponse{Items: packages})
 }
 
+func (h *appHost) softwareInstallContext() context.Context {
+	if h == nil {
+		return nil
+	}
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
+	if !h.nativeScope.Authenticated || h.credentialsBlocked.Load() {
+		return nil
+	}
+	if h.softwareInstallCtx == nil {
+		ctx := context.WithValue(context.Background(), proxyTargetContextKey{}, h.target.Load())
+		h.softwareInstallCtx, h.cancelSoftwareInstall = context.WithCancel(ctx)
+	}
+	return h.softwareInstallCtx
+}
+
 func (library *softwareLibrary) install(writer http.ResponseWriter, request *http.Request, id string) {
-	items, err := library.loadCatalog(request.Context(), request.Header.Get("Authorization"))
+	session := library.host.softwareInstallContext()
+	if session == nil {
+		writeError(writer, http.StatusUnauthorized, "session_required", "请登录后安装软件")
+		return
+	}
+	ctx, cancel := context.WithCancel(request.Context())
+	defer cancel()
+	stop := context.AfterFunc(session, cancel)
+	defer stop()
+	ctx = context.WithValue(ctx, proxyTargetContextKey{}, session.Value(proxyTargetContextKey{}))
+	items, err := library.loadCatalog(ctx, request.Header.Get("Authorization"))
+	if session.Err() != nil {
+		writeError(writer, http.StatusConflict, "software_session_changed", "登录状态已变化，安装已取消")
+		return
+	}
 	if err != nil {
 		appLog.Error("software catalog is unavailable", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unavailable", "error_type", logErrorType(err))
 		writeError(writer, http.StatusServiceUnavailable, "catalog_unavailable", "软件目录暂不可用")
@@ -384,7 +420,7 @@ func (library *softwareLibrary) install(writer http.ResponseWriter, request *htt
 	library.setTask(task)
 	go func() {
 		defer library.installMu.Unlock()
-		library.runInstall(task.ID, item, artifact)
+		library.runInstall(session, task.ID, item, artifact)
 	}()
 	writeJSON(writer, http.StatusAccepted, softwareTaskResponse{Task: task})
 }
@@ -411,23 +447,52 @@ func (library *softwareLibrary) getTask(writer http.ResponseWriter, id string) {
 	writeJSON(writer, http.StatusOK, softwareTaskResponse{Task: task})
 }
 
-func (library *softwareLibrary) runInstall(taskID string, item softwareCatalogItem, artifact softwareArtifact) {
+var errSoftwareSessionChanged = errors.New("software install session changed")
+
+func (library *softwareLibrary) runInstall(ctx context.Context, taskID string, item softwareCatalogItem, artifact softwareArtifact) {
 	library.updateTask(taskID, softwareTaskDownloading, 0, "正在下载安装包")
-	path, err := library.download(taskID, item, artifact)
+	path, err := library.download(ctx, taskID, item, artifact)
 	if err != nil {
+		if ctx.Err() != nil {
+			library.updateTask(taskID, softwareTaskFailed, 0, "登录状态已变化，安装已取消")
+			return
+		}
 		appLog.Error("software download failed", "component", "software", "event", "app.software.download_failed", "software_id", item.ID, "task_id", taskID, "error_type", logErrorType(err))
 		library.updateTask(taskID, softwareTaskFailed, 0, "安装包下载或校验失败")
 		return
 	}
-	library.updateTask(taskID, softwareTaskOpening, 100, "正在打开系统安装器")
-	if library.openFile == nil || library.openFile(path) != nil {
+	if err := library.openInstaller(ctx, taskID, path); err != nil {
+		if errors.Is(err, errSoftwareSessionChanged) {
+			if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+				appLog.Warn("cancelled software installer cleanup failed", "component", "software", "event", "app.software.cleanup_failed", "task_id", taskID, "error_type", logErrorType(err))
+			}
+			library.updateTask(taskID, softwareTaskFailed, 0, "登录状态已变化，安装已取消")
+			return
+		}
 		library.updateTask(taskID, softwareTaskFailed, 100, "无法打开系统安装器")
 		return
 	}
 	library.updateTask(taskID, softwareTaskCompleted, 100, "安装器已打开")
 }
 
-func (library *softwareLibrary) download(taskID string, item softwareCatalogItem, artifact softwareArtifact) (string, error) {
+func (library *softwareLibrary) openInstaller(ctx context.Context, taskID, path string) error {
+	// Serialize the process start with changes to the authenticated session.
+	library.host.sessionMu.Lock()
+	defer library.host.sessionMu.Unlock()
+	if library.host.softwareInstallCtx != ctx || ctx.Err() != nil {
+		return errSoftwareSessionChanged
+	}
+	library.updateTask(taskID, softwareTaskOpening, 100, "正在打开系统安装器")
+	if library.openFile == nil {
+		return errors.New("system installer launcher is unavailable")
+	}
+	return library.openFile(path)
+}
+
+func (library *softwareLibrary) download(ctx context.Context, taskID string, item softwareCatalogItem, artifact softwareArtifact) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(library.downloadDir, 0o700); err != nil {
 		return "", err
 	}
@@ -448,7 +513,7 @@ func (library *softwareLibrary) download(taskID string, item softwareCatalogItem
 		return "", err
 	}
 	hash := sha256.New()
-	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, artifact.URL, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, artifact.URL, nil)
 	if err != nil {
 		_ = file.Close()
 		return "", err

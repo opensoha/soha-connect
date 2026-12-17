@@ -792,6 +792,59 @@ describe("desktop app", () => {
     expect(macNetworkService).toHaveBeenCalledWith("enable");
   });
 
+  it("warns that macOS network disable removes credentials and waits for confirmation", async () => {
+    vi.mocked(macNetworkService)
+      .mockResolvedValueOnce({ state: "enabled" })
+      .mockResolvedValueOnce({ state: "not_registered" });
+
+    await renderAppToHome();
+    await clickNavigation("网络");
+    const openConfirmation = async () => {
+      await waitForUI(() => expect(findButton(container, "停用网络服务")).not.toBeNull());
+      await act(async () => findButton(container, "停用网络服务")?.click());
+      await waitForUI(() => expect(document.querySelector(".ant-modal-confirm")).not.toBeNull());
+    };
+
+    await openConfirmation();
+    let dialog = document.querySelector(".ant-modal-confirm");
+    expect(dialog?.textContent).toContain("移除 Soha 管理的入网配置和本地认证凭据");
+    expect(dialog?.textContent).toContain("请启用网络服务并重新配置企业网络");
+    expect(macNetworkService).not.toHaveBeenCalledWith("disable");
+    await act(async () => findButton(dialog!, "取消")?.click());
+    await waitForUI(() => expect(document.querySelector(".ant-modal-confirm")).toBeNull());
+    expect(macNetworkService).not.toHaveBeenCalledWith("disable");
+
+    await openConfirmation();
+    dialog = document.querySelector(".ant-modal-confirm");
+    await act(async () => findButton(dialog!, "停用网络服务")?.click());
+    await waitForUI(() => expect(findButton(container, "启用网络服务")).not.toBeNull());
+    expect(vi.mocked(macNetworkService).mock.calls.filter(([action]) => action === "disable")).toHaveLength(1);
+  });
+
+  it("refreshes macOS network status and warns of possible partial cleanup when disable fails", async () => {
+    vi.mocked(macNetworkService)
+      .mockResolvedValueOnce({ state: "enabled" })
+      .mockRejectedValueOnce(new Error("could not unregister the service"))
+      .mockResolvedValueOnce({ state: "enabled" });
+
+    const queryClient = await renderAppToHome();
+    await clickNavigation("网络");
+    const admissionKey = ["network-admission", "inactive-profile"];
+    queryClient.setQueryData(admissionKey, { supported: true });
+    await waitForUI(() => expect(findButton(container, "停用网络服务")).not.toBeNull());
+    await act(async () => findButton(container, "停用网络服务")?.click());
+    await waitForUI(() => expect(document.querySelector(".ant-modal-confirm")).not.toBeNull());
+    await act(async () => findButton(document.querySelector(".ant-modal-confirm")!, "停用网络服务")?.click());
+
+    await waitForUI(() => {
+      expect(document.body.textContent).toContain("部分入网配置或凭据可能已移除");
+      expect(macNetworkService).toHaveBeenNthCalledWith(3, "status");
+      expect(queryClient.getQueryState(admissionKey)?.isInvalidated).toBe(true);
+    });
+    expect(document.querySelector(".ant-modal-confirm")).toBeNull();
+    expect(findButton(container, "停用网络服务")).not.toBeNull();
+  });
+
   it("keeps an online Server distinct when bootstrap fails and retries startup", async () => {
     vi.mocked(getBootstrap)
       .mockRejectedValueOnce(

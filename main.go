@@ -109,7 +109,7 @@ func main() {
 	runtimeAPI := &appRuntime{
 		networkDisabled:           instance.networkDisabled,
 		version:                   appVersion,
-		software:                  newSoftwareLibrary(catalog),
+		software:                  newSoftwareLibrary(host, catalog),
 		networkCall:               endpointservice.CallIPC,
 		networkMihomoCall:         endpointservice.CallMihomoIPC,
 		networkAdmissionCall:      endpointservice.CallAdmissionIPC,

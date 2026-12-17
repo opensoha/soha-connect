@@ -20,7 +20,7 @@ type uiAdmissionPresence struct {
 	changed         chan struct{}
 	mu              sync.Mutex
 	current         NativeUIScope
-	retired         map[string]struct{}
+	retired         retiredNativeUIEpochs
 	login           endpointUILogin
 	observed        time.Time
 }
@@ -36,7 +36,7 @@ func (presence *UIProcessPresence) ConfigureAdmissionLease(config Config) error 
 	if err != nil {
 		return err
 	}
-	presence.strict = &uiAdmissionPresence{server: server, subject: subject, changed: make(chan struct{}, 1), retired: make(map[string]struct{})}
+	presence.strict = &uiAdmissionPresence{server: server, subject: subject, changed: make(chan struct{}, 1)}
 	return nil
 }
 
@@ -62,33 +62,32 @@ func (presence *uiAdmissionPresence) observe(input NativeUIScope, now time.Time)
 	}
 	presence.mu.Lock()
 	defer presence.mu.Unlock()
-	if _, retired := presence.retired[scope.Epoch]; retired {
+	if presence.retired.has(scope.Epoch) {
 		return errors.New("retired native UI epoch")
 	}
 	old := presence.current
 	if old.Epoch == scope.Epoch && (scope.Generation < old.Generation || scope.Generation == old.Generation && scope != old) {
 		return errors.New("stale native UI login scope")
 	}
-	if old.Epoch != "" && old.Epoch != scope.Epoch {
-		if len(presence.retired) >= 64 {
-			return errors.New("native UI epoch limit")
-		}
-		presence.retired[old.Epoch] = struct{}{}
-	}
 	before := presence.login
-	presence.current = scope
+	login := before
 	switch {
 	case !scope.Authenticated || scope.SessionID == "" || scope.ServerURL != presence.server || scope.UserID != presence.subject:
-		presence.login = endpointUILogin{}
+		login = endpointUILogin{}
 	case old != scope || before.Epoch == "" || now.Before(presence.observed) || now.Sub(presence.observed) >= uiPresenceTTL:
 		var epoch [16]byte
 		if _, err := rand.Read(epoch[:]); err != nil {
 			return err
 		}
-		presence.login = endpointUILogin{SubjectID: scope.UserID, Epoch: hex.EncodeToString(epoch[:]), SessionID: scope.SessionID}
+		login = endpointUILogin{SubjectID: scope.UserID, Epoch: hex.EncodeToString(epoch[:]), SessionID: scope.SessionID}
 	}
+	if old.Epoch != "" && old.Epoch != scope.Epoch {
+		presence.retired.add(old.Epoch)
+	}
+	presence.current = scope
+	presence.login = login
 	presence.observed = now.UTC()
-	if before != presence.login {
+	if before != login {
 		select {
 		case presence.changed <- struct{}{}:
 		default:

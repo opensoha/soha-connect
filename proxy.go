@@ -108,6 +108,9 @@ type appHost struct {
 	machineAllocations   machineAllocationStore
 	hostedMu             sync.Mutex
 	hostedAllocation     *hostedAllocationStatus
+
+	softwareInstallCtx    context.Context
+	cancelSoftwareInstall context.CancelFunc
 }
 
 type proxyTargetContextKey struct{}
@@ -474,7 +477,7 @@ func (h *appHost) handleConnectionActivate(writer http.ResponseWriter, request *
 	h.credentialsBlocked.Store(true)
 	h.target.Store(h.pending)
 	h.nativeScope.ServerURL = h.pending.String()
-	h.nativeScope.Generation++
+	h.advanceNativeUIScopeGenerationLocked()
 	h.pending = nil
 	h.pendingCode = ""
 	h.stateMu.Lock()
@@ -859,7 +862,7 @@ func (h *appHost) markAuthenticated(requestTarget *url.URL, refreshToken string,
 		return false
 	}
 	h.persistAuthenticatedLocked(requestTarget, refreshToken)
-	h.nativeScope.Generation++
+	h.advanceNativeUIScopeGenerationLocked()
 	h.setAuthenticatedNativeUIScopeLocked(requestTarget, scope)
 	h.sessionMu.Unlock()
 	h.publishNativeUIScope()

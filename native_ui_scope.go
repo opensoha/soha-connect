@@ -68,8 +68,17 @@ func verifiedAuthScope(body []byte, generation uint64) authResponseScope {
 }
 
 // sessionMu owns scope and the credential generation as one authentication state.
-func (h *appHost) invalidateNativeUIScopeLocked() {
+func (h *appHost) advanceNativeUIScopeGenerationLocked() {
 	h.nativeScope.Generation++
+	if h.cancelSoftwareInstall != nil {
+		h.cancelSoftwareInstall()
+		h.cancelSoftwareInstall = nil
+		h.softwareInstallCtx = nil
+	}
+}
+
+func (h *appHost) invalidateNativeUIScopeLocked() {
+	h.advanceNativeUIScopeGenerationLocked()
 	h.nativeScope.UserID = ""
 	h.nativeScope.SessionID = ""
 	h.nativeScope.Authenticated = false
