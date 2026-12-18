@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -79,17 +80,17 @@ func TestDesktopAuthResponseErrorDoesNotExposeUpstreamDetails(t *testing.T) {
 }
 
 func TestSanitizeDesktopAuthCookiesRejectsDuplicateSessionCookie(t *testing.T) {
-	_, err := sanitizeDesktopAuthCookies([]string{
+	_, _, err := sanitizeDesktopAuthCookies([]string{
 		"soha_refresh_token=first; Path=/api/v1/auth",
 		"soha_refresh_token=second; Path=/api/v1/auth",
-	}, false)
+	}, false, "access", "")
 	if err == nil {
 		t.Fatal("duplicate desktop auth cookie was accepted")
 	}
 }
 
 func TestSanitizeDesktopAuthCookiesRequiresCompleteSession(t *testing.T) {
-	_, err := sanitizeDesktopAuthCookies([]string{"soha_refresh_token=refresh; Path=/api/v1/auth"}, false)
+	_, _, err := sanitizeDesktopAuthCookies([]string{"soha_refresh_token=refresh; Path=/api/v1/auth"}, false, "access", "")
 	if err == nil {
 		t.Fatal("incomplete desktop auth cookies were accepted")
 	}
@@ -100,13 +101,13 @@ func TestSanitizeDesktopAuthCookiesRequiresSecureHTTPSCookies(t *testing.T) {
 		"soha_refresh_token=refresh; Path=/api/v1/auth; HttpOnly",
 		"soha_protocol_access_token=access; Path=/; HttpOnly",
 	}
-	if _, err := sanitizeDesktopAuthCookies(values, true); err == nil {
+	if _, _, err := sanitizeDesktopAuthCookies(values, true, "access", ""); err == nil {
 		t.Fatal("insecure HTTPS desktop auth cookies were accepted")
 	}
 	for index := range values {
 		values[index] += "; Secure"
 	}
-	cookies, err := sanitizeDesktopAuthCookies(values, true)
+	cookies, _, err := sanitizeDesktopAuthCookies(values, true, "access", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,5 +128,48 @@ func TestDesktopCallbackRejectsNonLoopbackRemote(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest || len(callbacks) != 0 {
 		t.Fatalf("non-loopback callback status=%d callbacks=%d", response.Code, len(callbacks))
+	}
+}
+
+func TestReadDesktopExchangeCredentials(t *testing.T) {
+	const refresh = "soha_refresh_token=private-refresh; Secure"
+	const access = "soha_protocol_access_token=access; Secure"
+	for _, tc := range []struct {
+		name, token string
+		cookies     []string
+		ok          bool
+	}{
+		{"JSON only", "private-refresh", nil, true},
+		{"JSON with unrelated cookie", "private-refresh", []string{"routing=opaque"}, true},
+		{"legacy cookies", "", []string{refresh, access}, true},
+		{"matching credentials", "private-refresh", []string{access, refresh}, true},
+		{"missing credentials", "", nil, false},
+		{"invalid refresh token", "in;valid", nil, false},
+		{"conflicting refresh", "another", []string{refresh, access}, false},
+		{"conflicting access", "private-refresh", []string{refresh, "soha_protocol_access_token=other; Secure"}, false},
+		{"partial cookies", "private-refresh", []string{refresh}, false},
+		{"deleted cookie", "private-refresh", []string{refresh + "; Max-Age=0", access}, false},
+		{"insecure cookie", "private-refresh", []string{refresh, "soha_protocol_access_token=access"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			for _, c := range tc.cookies {
+				response.Header().Add("Set-Cookie", c)
+			}
+			_, _ = response.WriteString(`{"data":{"user":{"userId":"user"},"tokens":{"sessionId":"session","accessToken":"access","refreshToken":"` + tc.token + `"}}}`)
+			exchange, err := ReadDesktopExchange(response.Result(), true, 7)
+			if (err == nil) != tc.ok {
+				t.Fatalf("unexpected exchange result: %v", err)
+			}
+			if !tc.ok {
+				return
+			}
+			if exchange.RefreshToken != "private-refresh" || exchange.Scope != (ResponseScope{Generation: 7, UserID: "user", SessionID: "session"}) {
+				t.Fatal("missing native credentials or scope")
+			}
+			if strings.Contains(string(exchange.Body), "refreshToken") || strings.Contains(string(exchange.Body), "private-refresh") || strings.Contains(string(exchange.Body), "sessionId") {
+				t.Fatal("native data leaked to the renderer")
+			}
+		})
 	}
 }

@@ -814,7 +814,21 @@ func (h *Host) modifyProxyResponse(response *http.Response) error {
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return nil
 	}
-	if isPasswordLogin || isRefresh || isDesktopExchange {
+	if isDesktopExchange {
+		secure := auth.RequiresSecureCookies(requestTarget)
+		exchange, err := auth.ReadDesktopExchange(response, secure, authRequestGeneration(request))
+		if err != nil || !h.markAuthenticated(requestTarget, exchange.RefreshToken, exchange.Scope) {
+			return auth.ErrContractMismatch
+		}
+		_ = response.Body.Close()
+		response.Body = io.NopCloser(bytes.NewReader(exchange.Body))
+		response.ContentLength = int64(len(exchange.Body))
+		response.Header.Set("Content-Length", strconv.Itoa(len(exchange.Body)))
+		response.Header.Set("Cache-Control", "no-store")
+		setDesktopCookies(response.Header, exchange.Cookies, secure)
+		return nil
+	}
+	if isPasswordLogin || isRefresh {
 		refreshToken, err := auth.RefreshTokenFromSetCookies(
 			response.Header.Values("Set-Cookie"),
 			auth.RequiresSecureCookies(requestTarget),

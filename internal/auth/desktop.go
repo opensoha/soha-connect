@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -34,9 +35,11 @@ type Callback struct {
 }
 
 type Exchange struct {
-	Body      []byte
-	Cookies   []string
-	RequestID string
+	RefreshToken string        `json:"-"`
+	Scope        ResponseScope `json:"-"`
+	Body         []byte
+	Cookies      []string `json:"-"`
+	RequestID    string
 }
 
 type DesktopError struct {
@@ -100,6 +103,7 @@ func ExchangeCode(
 	target *url.URL,
 	callback Callback,
 	codeVerifier string,
+	generation uint64,
 ) (Exchange, *DesktopError) {
 	payload, err := json.Marshal(map[string]string{"code": callback.Code, "codeVerifier": codeVerifier})
 	if err != nil {
@@ -119,39 +123,60 @@ func ExchangeCode(
 		return Exchange{}, newDesktopAuthError(http.StatusBadGateway, "upstream_unavailable", "Soha Server is unavailable")
 	}
 	defer cleanup.Close(response.Body)
-	body, err := readDesktopAuthBody(response.Body)
+	if response.StatusCode != http.StatusOK {
+		return Exchange{}, desktopAuthResponseError(response.StatusCode, nil, "desktop_auth_exchange_failed", "Unable to complete desktop login")
+	}
+	exchange, err := ReadDesktopExchange(response, RequiresSecureCookies(target), generation)
 	if err != nil {
 		return Exchange{}, newDesktopAuthError(http.StatusBadGateway, "desktop_auth_contract_mismatch", "Invalid Soha Server desktop login response")
 	}
-	if response.StatusCode != http.StatusOK {
-		return Exchange{}, desktopAuthResponseError(response.StatusCode, body, "desktop_auth_exchange_failed", "Unable to complete desktop login")
+	return exchange, nil
+}
+
+func ReadDesktopExchange(response *http.Response, secure bool, generation uint64) (Exchange, error) {
+	if encoding := response.Header.Get("Content-Encoding"); response.StatusCode != http.StatusOK || (encoding != "" && encoding != "identity") {
+		return Exchange{}, ErrContractMismatch
+	}
+	body, err := readDesktopAuthBody(response.Body)
+	if err != nil {
+		return Exchange{}, ErrContractMismatch
 	}
 	var envelope struct {
 		Data struct {
 			User   json.RawMessage `json:"user"`
 			Tokens struct {
-				AccessToken string `json:"accessToken"`
+				AccessToken  string `json:"accessToken"`
+				RefreshToken string `json:"refreshToken,omitempty"`
 			} `json:"tokens"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(body, &envelope) != nil || len(envelope.Data.User) == 0 || envelope.Data.Tokens.AccessToken == "" {
-		return Exchange{}, newDesktopAuthError(http.StatusBadGateway, "desktop_auth_contract_mismatch", "Invalid Soha Server desktop login response")
+	if json.Unmarshal(body, &envelope) != nil || strings.TrimSpace(envelope.Data.Tokens.AccessToken) == "" {
+		return Exchange{}, ErrContractMismatch
 	}
-	body, err = json.Marshal(envelope)
-	if err != nil {
-		return Exchange{}, newDesktopAuthError(http.StatusBadGateway, "desktop_auth_contract_mismatch", "Invalid Soha Server desktop login response")
+	scope := VerifiedScope(body, generation)
+	if scope.UserID == "" {
+		return Exchange{}, ErrContractMismatch
 	}
-	cookies, err := sanitizeDesktopAuthCookies(
-		response.Header.Values("Set-Cookie"),
-		RequiresSecureCookies(target),
-	)
+	tokens := &envelope.Data.Tokens
+	cookies, refresh, err := sanitizeDesktopAuthCookies(response.Header.Values("Set-Cookie"), secure, tokens.AccessToken, tokens.RefreshToken)
 	if err != nil {
-		return Exchange{}, newDesktopAuthError(http.StatusBadGateway, "desktop_auth_contract_mismatch", "Invalid Soha Server desktop login response")
+		return Exchange{}, ErrContractMismatch
+	}
+	// JSON-only credentials must survive injection into the refresh request as a cookie.
+	if refresh == "" || strings.TrimSpace(refresh) != refresh || (&http.Cookie{Name: RefreshCookieName, Value: refresh}).Valid() != nil {
+		return Exchange{}, ErrContractMismatch
+	}
+	tokens.RefreshToken = ""
+	public, err := json.Marshal(envelope)
+	if err != nil {
+		return Exchange{}, ErrContractMismatch
 	}
 	return Exchange{
-		Body:      body,
-		Cookies:   cookies,
-		RequestID: response.Header.Get("X-Request-ID"),
+		Body:         public,
+		Cookies:      cookies,
+		RequestID:    response.Header.Get("X-Request-ID"),
+		RefreshToken: refresh,
+		Scope:        scope,
 	}, nil
 }
 
@@ -192,7 +217,7 @@ func NewCallbackHandler(path, attemptID string, callbacks chan<- Callback) http.
 	})
 }
 
-func sanitizeDesktopAuthCookies(values []string, requireSecure bool) ([]string, error) {
+func sanitizeDesktopAuthCookies(values []string, requireSecure bool, access, refresh string) ([]string, string, error) {
 	expectedPaths := map[string]string{
 		RefreshCookieName:        "/api/v1/auth",
 		ProtocolAccessCookieName: "/",
@@ -202,17 +227,28 @@ func sanitizeDesktopAuthCookies(values []string, requireSecure bool) ([]string, 
 	for _, value := range values {
 		cookie, err := http.ParseSetCookie(value)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		path, allowed := expectedPaths[cookie.Name]
 		if !allowed {
 			continue
 		}
-		if seen[cookie.Name] || cookie.Value == "" {
-			return nil, errors.New("invalid desktop auth cookie")
+		if seen[cookie.Name] || cookie.Value == "" || cookie.MaxAge < 0 {
+			return nil, "", errors.New("invalid desktop auth cookie")
 		}
 		if requireSecure && !cookie.Secure {
-			return nil, errors.New("insecure desktop auth cookie")
+			return nil, "", errors.New("insecure desktop auth cookie")
+		}
+		switch cookie.Name {
+		case RefreshCookieName:
+			if refresh != "" && !ConstantTimeEqual(refresh, cookie.Value) {
+				return nil, "", ErrContractMismatch
+			}
+			refresh = cookie.Value
+		case ProtocolAccessCookieName:
+			if !ConstantTimeEqual(access, cookie.Value) {
+				return nil, "", ErrContractMismatch
+			}
 		}
 		seen[cookie.Name] = true
 		cookie.Path = path
@@ -224,10 +260,10 @@ func sanitizeDesktopAuthCookies(values []string, requireSecure bool) ([]string, 
 		cookie.Unparsed = nil
 		cookies = append(cookies, cookie.String())
 	}
-	if len(seen) != len(expectedPaths) {
-		return nil, errors.New("missing desktop auth cookie")
+	if len(seen) != 0 && len(seen) != len(expectedPaths) {
+		return nil, "", errors.New("missing desktop auth cookie")
 	}
-	return cookies, nil
+	return cookies, refresh, nil
 }
 
 func ValidateAuthorizationURL(target *url.URL, attemptID, rawURL string) (string, error) {

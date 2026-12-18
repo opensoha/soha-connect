@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,9 +15,15 @@ import (
 	"github.com/opensoha/soha-connect/internal/auth"
 	authtest "github.com/opensoha/soha-connect/internal/auth/authtest"
 	"github.com/opensoha/soha-connect/internal/cleanup"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
 func TestAppHostDesktopAuthCompletesThroughSystemBrowser(t *testing.T) {
+	t.Run("JSON", func(t *testing.T) { testDesktopLogin(t, false) })
+	t.Run("legacy cookies and JSON", func(t *testing.T) { testDesktopLogin(t, true) })
+}
+
+func testDesktopLogin(t *testing.T, legacy bool) {
 	const (
 		attemptID    = "attempt-123"
 		callbackCode = "callback-code"
@@ -58,11 +65,13 @@ func TestAppHostDesktopAuthCompletesThroughSystemBrowser(t *testing.T) {
 			if input.Code != callbackCode || auth.CodeChallenge(input.CodeVerifier) != codeChallenge {
 				t.Fatalf("invalid exchange payload: %#v", input)
 			}
-			writer.Header().Add("Set-Cookie", "soha_refresh_token=refresh; Path=/wrong; Domain=example.com; SameSite=Strict")
-			writer.Header().Add("Set-Cookie", "soha_protocol_access_token=access; Path=/wrong; SameSite=None")
-			writer.Header().Add("Set-Cookie", "untrusted_cookie=must-not-reach-webview; Path=/")
+			if legacy {
+				writer.Header().Add("Set-Cookie", "soha_refresh_token=private-refresh; Path=/wrong; Domain=example.com; SameSite=Strict")
+				writer.Header().Add("Set-Cookie", "soha_protocol_access_token=access-token; Path=/wrong; SameSite=None")
+				writer.Header().Add("Set-Cookie", "untrusted_cookie=must-not-reach-webview; Path=/")
+			}
 			writer.Header().Set("X-Request-ID", "request-1")
-			_, _ = io.WriteString(writer, `{"data":{"user":{"userId":"user-1","userName":"Ada","email":"ada@example.com"},"tokens":{"accessToken":"access-token","refreshToken":"must-not-reach-renderer","tokenType":"Bearer"}}}`)
+			_, _ = io.WriteString(writer, `{"data":{"user":{"userId":"user-1","userName":"Ada","email":"ada@example.com"},"tokens":{"accessToken":"access-token","refreshToken":"private-refresh","sessionId":"session-1","tokenType":"Bearer"}}}`)
 		default:
 			http.NotFound(writer, request)
 		}
@@ -75,6 +84,13 @@ func TestAppHostDesktopAuthCompletesThroughSystemBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.credentialsBlocked.Store(true)
+	var admitted nativeUIScope
+	host.setRuntimeAPI(&appRuntime{
+		networkAdmissionScopeCall: func(_ context.Context, scope nativeUIScope) error { admitted = scope; return nil },
+		networkUIScopeCall: func(context.Context, nativeUIScope) (endpointservice.InterceptionStatus, error) {
+			return endpointservice.InterceptionStatus{}, nil
+		},
+	})
 	var openedURL string
 	host.SetOpenBrowserURL(func(rawURL string) error {
 		openedURL = rawURL
@@ -105,32 +121,46 @@ func TestAppHostDesktopAuthCompletesThroughSystemBrowser(t *testing.T) {
 		t.Fatal("PKCE verifier was not bound to the exchange")
 	}
 	cookies := response.Result().Cookies()
-	if len(cookies) != 2 || response.Header().Get("X-Request-ID") != "request-1" {
-		t.Fatalf("desktop auth cookies/request ID = %d / %q", len(cookies), response.Header().Get("X-Request-ID"))
+	if response.Header().Get("X-Request-ID") != "request-1" {
+		t.Fatal("missing request ID")
 	}
-	wantCookiePaths := map[string]string{
-		"soha_refresh_token":         "/api/v1/auth",
-		"soha_protocol_access_token": "/",
-	}
-	for _, cookie := range cookies {
-		if cookie.Path != wantCookiePaths[cookie.Name] || cookie.Domain != "" || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
-			t.Fatalf("unsanitized desktop auth cookie: %#v", cookie)
+	if legacy {
+		if len(cookies) != 2 {
+			t.Fatal("missing legacy credentials")
 		}
-		delete(wantCookiePaths, cookie.Name)
-	}
-	if len(wantCookiePaths) != 0 {
-		t.Fatalf("missing desktop auth cookies: %#v", wantCookiePaths)
+		wantCookiePaths := map[string]string{
+			"soha_refresh_token":         "/api/v1/auth",
+			"soha_protocol_access_token": "/",
+		}
+		for _, cookie := range cookies {
+			if cookie.Path != wantCookiePaths[cookie.Name] || cookie.Domain != "" || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+				t.Fatalf("unsanitized desktop auth cookie: %#v", cookie)
+			}
+			delete(wantCookiePaths, cookie.Name)
+		}
+		if len(wantCookiePaths) != 0 {
+			t.Fatalf("missing desktop auth cookies: %#v", wantCookiePaths)
+		}
+	} else {
+		if len(cookies) == 0 {
+			t.Fatal("previous browser credentials were not cleared")
+		}
+		for _, cookie := range cookies {
+			if cookie.Value != "" || cookie.MaxAge >= 0 {
+				t.Fatal("JSON login planted a browser credential")
+			}
+		}
 	}
 	if !strings.Contains(response.Body.String(), `"accessToken":"access-token"`) || host.credentialsBlocked.Load() {
 		t.Fatalf("desktop auth response did not establish the session: %s", response.Body.String())
 	}
-	if strings.Contains(response.Body.String(), "refreshToken") || strings.Contains(response.Body.String(), "must-not-reach-renderer") {
+	if strings.Contains(response.Body.String(), "refreshToken") || strings.Contains(response.Body.String(), "private-refresh") || strings.Contains(response.Body.String(), "session-1") {
 		t.Fatalf("desktop auth response exposed the refresh token: %s", response.Body.String())
 	}
-	if scope := host.NativeUIScopeSnapshot(); !scope.Authenticated || scope.UserID != "user-1" || scope.ServerURL != upstream.URL {
+	if scope := host.NativeUIScopeSnapshot(); !scope.Authenticated || scope.UserID != "user-1" || scope.ServerURL != upstream.URL || scope.SessionID != "session-1" || admitted != scope {
 		t.Fatalf("provider scope = %+v", scope)
 	}
-	if stored, err := ring.Get(auth.KeyringService, auth.CredentialAccount(host.target.Load())); err != nil || stored != "refresh" {
+	if stored, err := ring.Get(auth.KeyringService, auth.CredentialAccount(host.target.Load())); err != nil || stored != "private-refresh" {
 		t.Fatal("desktop auth did not persist its refresh credential")
 	}
 }
@@ -261,4 +291,60 @@ func TestAppHostDesktopAuthTimeoutClosesLoopbackListener(t *testing.T) {
 
 func upstreamURL(request *http.Request) string {
 	return "http://" + request.Host
+}
+
+func TestProxiedDesktopExchangeUsesNativeRefresh(t *testing.T) {
+	const path = "/api/v1/auth/desktop/attempts/example/exchange"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case path:
+			if r.Header.Get("X-Fixture") == "conflict" {
+				w.Header().Add("Set-Cookie", auth.RefreshCookieName+"=different; HttpOnly")
+				w.Header().Add("Set-Cookie", auth.ProtocolAccessCookieName+"=access; HttpOnly")
+			}
+			_, _ = io.WriteString(w, `{"data":{"user":{"userId":"member"},"tokens":{"accessToken":"access","refreshToken":"native-only","sessionId":"session-A"}}}`)
+		case "/api/v1/auth/refresh":
+			if auth.RequestRefreshToken(r) != "native-only" {
+				t.Error("refresh did not use the exchanged credential")
+			}
+			w.Header().Add("Set-Cookie", auth.RefreshCookieName+"=rotated; HttpOnly")
+			_, _ = io.WriteString(w, `{"data":{"user":{"userId":"member"},"tokens":{"accessToken":"new-access","sessionId":"session-A"}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	ring := authtest.NewKeyring()
+	host, err := newAppHost(http.NotFoundHandler(), upstream.URL, nil, false, "test", AppInfo{}, ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := host.NativeUIScopeSnapshot()
+	req := newJSONRequest(http.MethodPost, path, "{}")
+	req.Header.Set("X-Fixture", "conflict")
+	rejected := httptest.NewRecorder()
+	host.ServeHTTP(rejected, req)
+	if rejected.Code != http.StatusBadGateway || host.NativeUIScopeSnapshot() != before || len(rejected.Result().Cookies()) != 0 {
+		t.Fatal("conflicting credentials changed the session")
+	}
+	if _, err := ring.Get(auth.KeyringService, upstream.URL); !errors.Is(err, errTestKeyringNotFound) {
+		t.Fatal("conflicting refresh credential was stored")
+	}
+	login := httptest.NewRecorder()
+	host.ServeHTTP(login, newJSONRequest(http.MethodPost, path, "{}"))
+	if login.Code != http.StatusOK || strings.Contains(login.Body.String(), "native-only") || strings.Contains(login.Body.String(), "session-A") || login.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("proxied login did not return a sanitized session")
+	}
+	scope := host.NativeUIScopeSnapshot()
+	if !scope.Authenticated || scope.SessionID != "session-A" || scope.UserID != "member" || scope.Generation != before.Generation+1 {
+		t.Fatal("invalid desktop identity")
+	}
+	refresh := httptest.NewRecorder()
+	host.ServeHTTP(refresh, newJSONRequest(http.MethodPost, "/api/v1/auth/refresh", "{}"))
+	if refresh.Code != http.StatusOK || host.NativeUIScopeSnapshot() != scope {
+		t.Fatal("refresh lost desktop identity")
+	}
+	if value, err := ring.Get(auth.KeyringService, upstream.URL); err != nil || value != "rotated" {
+		t.Fatal("refresh credential did not rotate")
+	}
 }

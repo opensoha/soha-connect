@@ -114,23 +114,16 @@ func (h *Host) handleDesktopAuth(writer http.ResponseWriter, request *http.Reque
 			writeError(writer, http.StatusConflict, "desktop_auth_server_changed", "Soha Server changed during desktop login")
 			return
 		}
-		exchange, actionErr := auth.ExchangeCode(request.Context(), h.client, target, callback, codeVerifier)
+		exchange, actionErr := auth.ExchangeCode(request.Context(), h.client, target, callback, codeVerifier, generation)
 		if actionErr != nil {
 			writeDesktopAuthError(writer, actionErr)
 			return
 		}
-		refreshToken, err := auth.RefreshTokenFromSetCookies(exchange.Cookies, auth.RequiresSecureCookies(target))
-		if err != nil {
-			writeError(writer, http.StatusBadGateway, "desktop_auth_contract_mismatch", "Invalid Soha Server desktop login response")
-			return
-		}
-		if !h.markAuthenticated(target, refreshToken, auth.VerifiedScope(exchange.Body, generation)) {
+		if !h.markAuthenticated(target, exchange.RefreshToken, exchange.Scope) {
 			writeError(writer, http.StatusConflict, "desktop_auth_server_changed", "Soha Server changed during desktop login")
 			return
 		}
-		for _, cookie := range exchange.Cookies {
-			writer.Header().Add("Set-Cookie", cookie)
-		}
+		setDesktopCookies(writer.Header(), exchange.Cookies, auth.RequiresSecureCookies(target))
 		if exchange.RequestID != "" {
 			writer.Header().Set("X-Request-ID", exchange.RequestID)
 		}
@@ -149,4 +142,16 @@ func (h *Host) handleDesktopAuth(writer http.ResponseWriter, request *http.Reque
 
 func writeDesktopAuthError(writer http.ResponseWriter, err *auth.DesktopError) {
 	writeError(writer, err.Status, err.Code, err.Message)
+}
+
+func setDesktopCookies(header http.Header, cookies []string, secure bool) {
+	header.Del("Set-Cookie")
+	if len(cookies) == 0 {
+		// A previous browser cookie would otherwise take precedence over the new keyring entry.
+		clearAuthCookieHeaders(header, secure)
+		return
+	}
+	for _, cookie := range cookies {
+		header.Add("Set-Cookie", cookie)
+	}
 }

@@ -132,6 +132,9 @@ func TestNativeUIScopeLateSameTargetAuthCannotRestoreCredentials(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				close(started)
 				<-release
+				if strings.HasSuffix(r.URL.Path, "/exchange") {
+					w.Header().Add("Set-Cookie", auth.ProtocolAccessCookieName+"=late-access; HttpOnly; Path=/")
+				}
 				w.Header().Add("Set-Cookie", auth.RefreshCookieName+"=late-refresh; HttpOnly; Path=/api/v1/auth")
 				if _, err := io.WriteString(w, `{"data":{"user":{"userId":"old-account"},"tokens":{"accessToken":"late-access"}}}`); err != nil {
 					t.Errorf("fixture io.WriteString: %v", err)
