@@ -15,6 +15,7 @@ import (
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
+	"github.com/opensoha/soha-connect/internal/software"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -105,9 +106,9 @@ func main() {
 	host.setServerResolution(serverConfig.PresetURL, serverConfig.HostedAllocatorURL, serverConfig.MachineAllocations, serverConfig.HostedAllocation)
 
 	catalogPath := strings.TrimSpace(os.Getenv("SOHA_APP_SOFTWARE_CATALOG"))
-	var catalog softwareCatalog
+	var catalog software.Catalog
 	if catalogPath != "" {
-		catalog = fileSoftwareCatalog{path: catalogPath}
+		catalog = software.FileCatalog{Path: catalogPath}
 	} else {
 		catalog = activeServerSoftwareCatalog{host: host}
 	}

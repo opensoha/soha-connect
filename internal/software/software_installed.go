@@ -1,19 +1,22 @@
-package main
+package software
 
 import (
+	"context"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
 type compatibleSoftware struct {
-	item     softwareCatalogItem
-	artifact softwareArtifact
+	item     Item
+	artifact Artifact
 }
 
-func latestCompatibleSoftware(items []softwareCatalogItem, platform, arch string) []compatibleSoftware {
+func latestCompatibleSoftware(items []Item, platform, arch string) []compatibleSoftware {
 	type versionGroup struct {
 		softwareID    string
 		opaqueVersion string
@@ -46,14 +49,14 @@ func latestCompatibleSoftware(items []softwareCatalogItem, platform, arch string
 	return selected
 }
 
-type installedSoftwareKey struct {
+type InstalledKey struct {
 	name      string
 	publisher string
 }
 
-type installedSoftwareVersions map[installedSoftwareKey]string
+type InstalledVersions map[InstalledKey]string
 
-func (inventory installedSoftwareVersions) record(key installedSoftwareKey, version string) {
+func (inventory InstalledVersions) record(key InstalledKey, version string) {
 	version = strings.TrimSpace(version)
 	if key.name == "" || version == "" || len(version) > 64 || strings.IndexFunc(version, unicode.IsControl) >= 0 {
 		return
@@ -66,10 +69,10 @@ func (inventory installedSoftwareVersions) record(key installedSoftwareKey, vers
 	inventory[key] = version
 }
 
-func (inventory installedSoftwareVersions) excludeAmbiguousPackages(packages []compatibleSoftware) {
-	owners := make(map[installedSoftwareKey]string)
+func (inventory InstalledVersions) excludeAmbiguousPackages(packages []compatibleSoftware) {
+	owners := make(map[InstalledKey]string)
 	for _, pkg := range packages {
-		key := installationKey(pkg.item, pkg.artifact)
+		key := InstallationKey(pkg.item, pkg.artifact)
 		if inventory[key] == "" {
 			continue
 		}
@@ -85,7 +88,7 @@ func (inventory installedSoftwareVersions) excludeAmbiguousPackages(packages []c
 	}
 }
 
-func installationKey(item softwareCatalogItem, artifact softwareArtifact) installedSoftwareKey {
+func InstallationKey(item Item, artifact Artifact) InstalledKey {
 	id := item.SoftwareID
 	if id == "" {
 		id = item.ID
@@ -96,9 +99,9 @@ func installationKey(item softwareCatalogItem, artifact softwareArtifact) instal
 			id = "com.opensoha.app"
 		}
 		if !strings.Contains(id, ".") || !validSoftwareID(id) {
-			return installedSoftwareKey{}
+			return InstalledKey{}
 		}
-		return installedSoftwareKey{name: id}
+		return InstalledKey{name: id}
 	case "windows":
 		switch strings.ToLower(filepath.Ext(artifact.FileName)) {
 		case ".exe", ".msi":
@@ -106,19 +109,19 @@ func installationKey(item softwareCatalogItem, artifact softwareArtifact) instal
 		}
 	case "linux":
 		if strings.EqualFold(filepath.Ext(artifact.FileName), ".deb") && validSoftwareID(id) {
-			return installedSoftwareKey{name: id}
+			return InstalledKey{name: id}
 		}
 	}
-	return installedSoftwareKey{}
+	return InstalledKey{}
 }
 
-func windowsInstalledSoftwareKey(name, publisher string) installedSoftwareKey {
+func windowsInstalledSoftwareKey(name, publisher string) InstalledKey {
 	name = normalizedSoftwareIdentity(name)
 	publisher = normalizedSoftwareIdentity(publisher)
 	if name == "" || publisher == "" {
-		return installedSoftwareKey{}
+		return InstalledKey{}
 	}
-	return installedSoftwareKey{name: name, publisher: publisher}
+	return InstalledKey{name: name, publisher: publisher}
 }
 
 func normalizedSoftwareIdentity(value string) string {
@@ -154,4 +157,49 @@ func numericSoftwareVersion(version string) ([4]uint64, bool) {
 		numeric[index] = value
 	}
 	return numeric, true
+}
+
+type Package struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Description      string `json:"description,omitempty"`
+	Publisher        string `json:"publisher"`
+	Category         string `json:"category,omitempty"`
+	Version          string `json:"version"`
+	Size             int64  `json:"size"`
+	InstalledVersion string `json:"installedVersion,omitempty"`
+	UpdateAvailable  *bool  `json:"updateAvailable,omitempty"`
+}
+
+func Packages(ctx context.Context, items []Item, discover func(context.Context) InstalledVersions) []Package {
+	compatible := latestCompatibleSoftware(items, runtime.GOOS, runtime.GOARCH)
+	var installed InstalledVersions
+	if len(compatible) > 0 && discover != nil {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		installed = discover(ctx)
+		cancel()
+		installed.excludeAmbiguousPackages(compatible)
+	}
+	packages := make([]Package, 0, len(compatible))
+	for _, selection := range compatible {
+		item, artifact := selection.item, selection.artifact
+		entry := Package{
+			ID:          item.ID,
+			Name:        item.Name,
+			Description: item.Description,
+			Publisher:   item.Publisher,
+			Category:    item.Category,
+			Version:     item.Version,
+			Size:        artifact.Size,
+		}
+		entry.InstalledVersion = installed[InstallationKey(item, artifact)]
+		if entry.InstalledVersion != "" {
+			if order, comparable := compareSoftwareVersions(item.Version, entry.InstalledVersion); comparable {
+				available := order > 0
+				entry.UpdateAvailable = &available
+			}
+		}
+		packages = append(packages, entry)
+	}
+	return packages
 }

@@ -1,6 +1,6 @@
 //go:build !server && !android
 
-package main
+package software
 
 import (
 	"bufio"
@@ -13,7 +13,7 @@ import (
 	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
-func discoverInstalledSoftware(ctx context.Context) installedSoftwareVersions {
+func DiscoverInstalled(ctx context.Context) InstalledVersions {
 	file, err := os.Open("/var/lib/dpkg/status")
 	if err != nil {
 		return nil
@@ -22,7 +22,7 @@ func discoverInstalledSoftware(ctx context.Context) installedSoftwareVersions {
 	return readDebianInstalledSoftware(ctx, file, runtime.GOARCH)
 }
 
-func readDebianInstalledSoftware(ctx context.Context, file io.Reader, arch string) installedSoftwareVersions {
+func readDebianInstalledSoftware(ctx context.Context, file io.Reader, arch string) InstalledVersions {
 	switch arch {
 	case "arm":
 		arch = "armhf"
@@ -32,14 +32,14 @@ func readDebianInstalledSoftware(ctx context.Context, file io.Reader, arch strin
 		arch = "i386"
 	}
 
-	inventory := make(installedSoftwareVersions)
+	inventory := make(InstalledVersions)
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	var name, version, architecture string
 	var installed bool
 	record := func() {
 		if installed && (architecture == arch || architecture == "all") {
-			inventory.record(installedSoftwareKey{name: name}, version)
+			inventory.record(InstalledKey{name: name}, version)
 		}
 	}
 	for scanner.Scan() {

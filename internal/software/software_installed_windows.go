@@ -1,6 +1,6 @@
 //go:build !server
 
-package main
+package software
 
 import (
 	"context"
@@ -11,8 +11,8 @@ import (
 
 const softwareUninstallRegistryPath = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
 
-func discoverInstalledSoftware(ctx context.Context) installedSoftwareVersions {
-	inventory := make(installedSoftwareVersions)
+func DiscoverInstalled(ctx context.Context) InstalledVersions {
+	inventory := make(InstalledVersions)
 	for _, scope := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {
 		for _, view := range []uint32{registry.WOW64_64KEY, registry.WOW64_32KEY} {
 			collectWindowsInstalledSoftware(ctx, inventory, scope, view)
@@ -24,7 +24,7 @@ func discoverInstalledSoftware(ctx context.Context) installedSoftwareVersions {
 	return inventory
 }
 
-func collectWindowsInstalledSoftware(ctx context.Context, inventory installedSoftwareVersions, scope registry.Key, view uint32) {
+func collectWindowsInstalledSoftware(ctx context.Context, inventory InstalledVersions, scope registry.Key, view uint32) {
 	records, err := registry.OpenKey(scope, softwareUninstallRegistryPath, registry.ENUMERATE_SUB_KEYS|view)
 	if err != nil {
 		return

@@ -1,6 +1,6 @@
 //go:build !server && !android
 
-package main
+package software
 
 import (
 	"strings"
@@ -28,7 +28,7 @@ Status: deinstall ok config-files
 Architecture: amd64
 Version: 1.0.0`
 	inventory := readDebianInstalledSoftware(t.Context(), strings.NewReader(records), "amd64")
-	if len(inventory) != 2 || inventory[installedSoftwareKey{name: "installed-tool"}] != "2.10.0" || inventory[installedSoftwareKey{name: "main-document"}] != "1:2.0-3" {
+	if len(inventory) != 2 || inventory[InstalledKey{name: "installed-tool"}] != "2.10.0" || inventory[InstalledKey{name: "main-document"}] != "1:2.0-3" {
 		t.Fatalf("unexpected installed package inventory: %#v", inventory)
 	}
 }

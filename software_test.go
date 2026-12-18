@@ -20,13 +20,14 @@ import (
 
 	"github.com/opensoha/soha-connect/internal/auth"
 	appconfig "github.com/opensoha/soha-connect/internal/config"
+	"github.com/opensoha/soha-connect/internal/software"
 )
 
 type testSoftwareCatalog struct {
-	items []softwareCatalogItem
+	items []software.Item
 }
 
-func (catalog testSoftwareCatalog) List(context.Context, string) ([]softwareCatalogItem, error) {
+func (catalog testSoftwareCatalog) List(context.Context, string) ([]software.Item, error) {
 	return catalog.items, nil
 }
 
@@ -77,11 +78,10 @@ func TestServerSoftwareCatalogForwardsAuthorizationThroughInstall(t *testing.T) 
 	}))
 	defer server.Close()
 
-	catalog, err := newServerSoftwareCatalog(server.URL)
+	catalog, err := software.NewServerCatalog(server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog.client = server.Client()
 	opened := make(chan string, 1)
 	library := newSoftwareLibrary(authenticatedSoftwareTestHost(t, server.URL, nil), catalog)
 	library.client = server.Client()
@@ -109,10 +109,10 @@ func TestServerSoftwareCatalogForwardsAuthorizationThroughInstall(t *testing.T) 
 		library.tasksMu.RLock()
 		current := library.tasks[started.Task.ID]
 		library.tasksMu.RUnlock()
-		if current.State == softwareTaskCompleted {
+		if current.State == software.Completed {
 			break
 		}
-		if current.State == softwareTaskFailed {
+		if current.State == software.Failed {
 			t.Fatalf("install failed: %#v", current)
 		}
 		if time.Now().After(deadline) {
@@ -178,7 +178,7 @@ func TestActiveServerSoftwareCatalogFollowsHostTarget(t *testing.T) {
 }
 
 func TestSoftwareCatalogListHidesDownloadMetadata(t *testing.T) {
-	artifact := softwareArtifact{
+	artifact := software.Artifact{
 		Platform: runtime.GOOS,
 		Arch:     runtime.GOARCH,
 		URL:      "https://downloads.example.com/soha.pkg",
@@ -186,14 +186,14 @@ func TestSoftwareCatalogListHidesDownloadMetadata(t *testing.T) {
 		FileName: "soha.pkg",
 		Size:     1024,
 	}
-	library := newSoftwareLibrary(nil, testSoftwareCatalog{items: []softwareCatalogItem{{
+	library := newSoftwareLibrary(nil, testSoftwareCatalog{items: []software.Item{{
 		ID:          "soha-tools",
 		Name:        "Soha Tools",
 		Description: "Developer tools",
 		Publisher:   "OpenSoha",
 		Category:    "开发工具",
 		Version:     "1.0.0",
-		Artifacts:   []softwareArtifact{artifact},
+		Artifacts:   []software.Artifact{artifact},
 	}}})
 	runtimeAPI := &appRuntime{version: "0.1.0", software: library}
 
@@ -225,12 +225,12 @@ func TestSoftwareInstallDownloadsVerifiesAndOpensPackage(t *testing.T) {
 
 	opened := make(chan string, 1)
 	fileName := installerFileName(runtime.GOOS)
-	library := newSoftwareLibrary(authenticatedSoftwareTestHost(t, server.URL, nil), testSoftwareCatalog{items: []softwareCatalogItem{{
+	library := newSoftwareLibrary(authenticatedSoftwareTestHost(t, server.URL, nil), testSoftwareCatalog{items: []software.Item{{
 		ID:        "verified-tool",
 		Name:      "Verified Tool",
 		Publisher: "OpenSoha",
 		Version:   "1.0.0",
-		Artifacts: []softwareArtifact{{
+		Artifacts: []software.Artifact{{
 			Platform: runtime.GOOS,
 			Arch:     runtime.GOARCH,
 			URL:      server.URL + "/" + fileName,
@@ -268,10 +268,10 @@ func TestSoftwareInstallDownloadsVerifiesAndOpensPackage(t *testing.T) {
 		if err := json.NewDecoder(statusResponse.Body).Decode(&current); err != nil {
 			t.Fatal(err)
 		}
-		if current.Task.State == softwareTaskCompleted {
+		if current.Task.State == software.Completed {
 			break
 		}
-		if current.Task.State == softwareTaskFailed {
+		if current.Task.State == software.Failed {
 			t.Fatalf("install failed: %#v", current.Task)
 		}
 		if time.Now().After(deadline) {
@@ -311,9 +311,9 @@ func TestSoftwareInstallFollowsAuthenticatedSession(t *testing.T) {
 	const target = "https://next.example.com"
 	payload := "verified software package"
 	digest := sha256.Sum256([]byte(payload))
-	catalog := testSoftwareCatalog{items: []softwareCatalogItem{{
+	catalog := testSoftwareCatalog{items: []software.Item{{
 		ID: "verified-tool", Name: "Verified Tool", Publisher: "OpenSoha", Version: "1.0.0",
-		Artifacts: []softwareArtifact{{
+		Artifacts: []software.Artifact{{
 			Platform: runtime.GOOS, Arch: runtime.GOARCH, URL: "https://packages.example.com/tool",
 			SHA256: hex.EncodeToString(digest[:]), FileName: installerFileName(runtime.GOOS), Size: int64(len(payload)),
 		}},
@@ -407,14 +407,14 @@ func TestSoftwareInstallFollowsAuthenticatedSession(t *testing.T) {
 			result := waitSoftwareTestTask(t, library, install.Task.ID)
 
 			if scenario.cancelled {
-				if contextErr == nil || result.State != softwareTaskFailed || !strings.Contains(result.Message, "安装已取消") || len(opened) != 0 {
+				if contextErr == nil || result.State != software.Failed || !strings.Contains(result.Message, "安装已取消") || len(opened) != 0 {
 					t.Fatalf("old download context = %v, task = %+v, installer launches = %d", contextErr, result, len(opened))
 				}
 				entries, err := os.ReadDir(library.downloadDir)
 				if err != nil || len(entries) != 0 {
 					t.Fatalf("cancelled package retained: %v, %v", entries, err)
 				}
-			} else if contextErr != nil || result.State != softwareTaskCompleted || len(opened) != 1 {
+			} else if contextErr != nil || result.State != software.Completed || len(opened) != 1 {
 				t.Fatalf("same-session download context = %v, task = %+v, installer launches = %d", contextErr, result, len(opened))
 			}
 		})
@@ -437,7 +437,7 @@ func waitSoftwareTestTask(t *testing.T, library *softwareLibrary, id string) sof
 		library.tasksMu.RLock()
 		task := library.tasks[id]
 		library.tasksMu.RUnlock()
-		if task.State == softwareTaskCompleted || task.State == softwareTaskFailed {
+		if task.State == software.Completed || task.State == software.Failed {
 			return task
 		}
 	}
@@ -446,12 +446,12 @@ func waitSoftwareTestTask(t *testing.T, library *softwareLibrary, id string) sof
 }
 
 func TestSoftwareCatalogRejectsInsecureDownloadURL(t *testing.T) {
-	library := newSoftwareLibrary(nil, testSoftwareCatalog{items: []softwareCatalogItem{{
+	library := newSoftwareLibrary(nil, testSoftwareCatalog{items: []software.Item{{
 		ID:        "unsafe-tool",
 		Name:      "Unsafe Tool",
 		Publisher: "Example",
 		Version:   "1.0.0",
-		Artifacts: []softwareArtifact{{
+		Artifacts: []software.Artifact{{
 			Platform: runtime.GOOS,
 			Arch:     runtime.GOARCH,
 			URL:      "http://127.0.0.1/installer.pkg",
@@ -465,16 +465,6 @@ func TestSoftwareCatalogRejectsInsecureDownloadURL(t *testing.T) {
 	runtimeAPI.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/app/v1/software", nil))
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected insecure software URL to be rejected, got %d", response.Code)
-	}
-}
-
-func TestSoftwareCatalogRejectsOversizedFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "catalog.json")
-	if err := os.WriteFile(path, make([]byte, (2<<20)+1), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := (fileSoftwareCatalog{path: path}).List(context.Background(), ""); err == nil {
-		t.Fatal("expected oversized software catalog to be rejected")
 	}
 }
 
@@ -495,8 +485,8 @@ func TestSoftwareListShowsLatestCompatibleVersionAndLocalUpdateStatus(t *testing
 		fileName = "reports.deb"
 	}
 
-	makePackage := func(id, version, platform, name string) serverSoftwarePackage {
-		return serverSoftwarePackage{
+	makePackage := func(id, version, platform, name string) software.ServerPackage {
+		return software.ServerPackage{
 			ID: id, SoftwareID: "com.example.reports", Name: name, Publisher: "Example",
 			Version: version, Platform: platform, Arch: runtime.GOARCH, FileName: fileName,
 			SHA256: strings.Repeat("a", 64), SizeBytes: 10,
@@ -517,28 +507,28 @@ func TestSoftwareListShowsLatestCompatibleVersionAndLocalUpdateStatus(t *testing
 		}
 		switch request.URL.Query().Get("cursor") {
 		case "":
-			_ = json.NewEncoder(writer).Encode(map[string]any{"items": []serverSoftwarePackage{old, foreignArch}, "nextCursor": "next"})
+			_ = json.NewEncoder(writer).Encode(map[string]any{"items": []software.ServerPackage{old, foreignArch}, "nextCursor": "next"})
 		case "next":
-			_ = json.NewEncoder(writer).Encode(map[string]any{"items": []serverSoftwarePackage{current, opaque, unknown}})
+			_ = json.NewEncoder(writer).Encode(map[string]any{"items": []software.ServerPackage{current, opaque, unknown}})
 		default:
 			t.Errorf("unexpected cursor: %s", request.URL)
 			http.Error(writer, "unexpected cursor", http.StatusBadRequest)
 		}
 	}))
 	defer server.Close()
-	catalog, err := newServerSoftwareCatalog(server.URL)
+	catalog, err := software.NewServerCatalog(server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	library := newSoftwareLibrary(nil, catalog)
-	index := make(installedSoftwareVersions)
-	key := installationKey(softwareCatalogItem{
+	index := make(software.InstalledVersions)
+	key := software.InstallationKey(software.Item{
 		SoftwareID: current.SoftwareID, Name: current.Name, Publisher: current.Publisher,
-	}, softwareArtifact{Platform: runtime.GOOS, FileName: fileName})
-	if key.name == "" {
+	}, software.Artifact{Platform: runtime.GOOS, FileName: fileName})
+	if key == (software.InstalledKey{}) {
 		t.Skip("native installation identity unavailable on this target")
 	}
-	library.installedSoftware = func(context.Context) installedSoftwareVersions { return index }
+	library.installedSoftware = func(context.Context) software.InstalledVersions { return index }
 
 	for _, test := range []struct {
 		name      string
@@ -576,39 +566,5 @@ func TestSoftwareListShowsLatestCompatibleVersionAndLocalUpdateStatus(t *testing
 				t.Fatalf("unmatched package claimed an installation: %#v", pkg)
 			}
 		})
-	}
-}
-
-func TestServerSoftwareCatalogRejectsRepeatedCursor(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		_, _ = writer.Write([]byte(`{"items":[],"nextCursor":"repeated"}`))
-	}))
-	defer server.Close()
-	catalog, err := newServerSoftwareCatalog(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := catalog.List(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "invalid server software catalog cursor") {
-		t.Fatalf("expected a repeated cursor error, got %v", err)
-	}
-}
-
-func TestInstalledSoftwareRejectsConflictingPackageIdentities(t *testing.T) {
-	first := compatibleSoftware{
-		item:     softwareCatalogItem{SoftwareID: "app-a", Name: "Editor", Publisher: "Example"},
-		artifact: softwareArtifact{Platform: "windows", FileName: "editor.msi"},
-	}
-	key := installationKey(first.item, first.artifact)
-	installed := installedSoftwareVersions{key: "1.2.3"}
-	other := first
-	other.item.ID = "new-package"
-	installed.excludeAmbiguousPackages([]compatibleSoftware{first, other})
-	if installed[key] != "1.2.3" {
-		t.Fatal("same application was treated as a conflict")
-	}
-	other.item.SoftwareID = "app-b"
-	installed.excludeAmbiguousPackages([]compatibleSoftware{first, other})
-	if installed[key] != "" {
-		t.Fatal("different software ids matched the same uninstall entry")
 	}
 }

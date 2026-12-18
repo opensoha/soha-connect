@@ -1,9 +1,9 @@
 //go:build server || ios || android || (!darwin && !windows && !linux)
 
-package main
+package software
 
 import "context"
 
-func discoverInstalledSoftware(context.Context) installedSoftwareVersions {
+func DiscoverInstalled(context.Context) InstalledVersions {
 	return nil
 }

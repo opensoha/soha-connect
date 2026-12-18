@@ -1,6 +1,6 @@
 //go:build !server && !ios
 
-package main
+package software
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ import (
 	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
-func discoverInstalledSoftware(ctx context.Context) installedSoftwareVersions {
+func DiscoverInstalled(ctx context.Context) InstalledVersions {
 	directories := []string{"/Applications", "/Applications/Utilities"}
 	if home, err := os.UserHomeDir(); err == nil {
 		directories = append(directories, filepath.Join(home, "Applications"))
@@ -25,8 +25,8 @@ func discoverInstalledSoftware(ctx context.Context) installedSoftwareVersions {
 	return discoverMacApplications(ctx, directories)
 }
 
-func discoverMacApplications(ctx context.Context, directories []string) installedSoftwareVersions {
-	inventory := make(installedSoftwareVersions)
+func discoverMacApplications(ctx context.Context, directories []string) InstalledVersions {
+	inventory := make(InstalledVersions)
 	for _, dir := range directories {
 		root, err := os.OpenRoot(dir)
 		if err != nil {
@@ -41,7 +41,7 @@ func discoverMacApplications(ctx context.Context, directories []string) installe
 	return inventory
 }
 
-func collectMacApplications(ctx context.Context, root *os.Root, inventory installedSoftwareVersions) {
+func collectMacApplications(ctx context.Context, root *os.Root, inventory InstalledVersions) {
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return
@@ -54,7 +54,7 @@ func collectMacApplications(ctx context.Context, root *os.Root, inventory instal
 			continue
 		}
 		id, version := macBundleVersion(ctx, root, filepath.Join(entry.Name(), "Contents", "Info.plist"))
-		inventory.record(installedSoftwareKey{name: normalizedSoftwareIdentity(id)}, version)
+		inventory.record(InstalledKey{name: normalizedSoftwareIdentity(id)}, version)
 	}
 }
 

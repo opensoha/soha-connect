@@ -1,6 +1,6 @@
 //go:build !server && !ios
 
-package main
+package software
 
 import (
 	"fmt"
@@ -31,10 +31,10 @@ func TestDiscoverMacApplicationsUsesBundleIdentityAndSuppressesConflictingVersio
 	writeBundle("Legacy ledger", "com.example.Ledger", "1.0.0")
 	writeBundle("New ledger", "com.example.Ledger", "2.0.0")
 	inventory := discoverMacApplications(t.Context(), []string{root})
-	if got := inventory[installedSoftwareKey{name: "com.example.reports"}]; got != "2.10.0" {
+	if got := inventory[InstalledKey{name: "com.example.reports"}]; got != "2.10.0" {
 		t.Fatalf("installed reports version = %q, want 2.10.0", got)
 	}
-	if got := inventory[installedSoftwareKey{name: "com.example.ledger"}]; got != "" {
+	if got := inventory[InstalledKey{name: "com.example.ledger"}]; got != "" {
 		t.Fatalf("a conflicting installation produced a version: %q", got)
 	}
 }
