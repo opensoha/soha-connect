@@ -15,6 +15,7 @@ import {
   healNetworkDoctor,
   runNetworkDoctor,
 } from "@/native/host";
+import { useAppStore } from "@/store";
 import type {
   NetworkDoctorCheck,
   NetworkDoctorExportResult,
@@ -22,6 +23,49 @@ import type {
   NetworkDoctorReport,
   NetworkDoctorStatus,
 } from "@/types";
+
+const remediationZh: Record<string, string> = {
+  nic_enumeration_failed: "重启 Soha Connect，若仍无法读取网卡，请联系管理员。",
+  nic_no_active_interface: "连接 Wi-Fi 或有线网络，并确认网卡已启用。",
+  nic_no_active_address: "续租 DHCP 地址或重新连接网卡后再检查。",
+  nic_mtu_low: "请将网卡 MTU 调整至至少 1280 字节，或联系管理员。",
+  nic_tunnel_down: "重启 Soha 网络服务或重新连接内网 VPN。",
+  dns_invalid_server: "请设置有效的 HTTPS 服务器地址。",
+  dns_resolution_failed: "检查 DNS 服务器和域名配置，重新连接网络后再试。",
+  dns_no_addresses: "清理 DNS 缓存并检查 DNS 服务器。",
+  dns_fake_ip_detected: "将 Soha 服务器域名加入 DNS 直连列表，绕过 Fake-IP。",
+  wintun_service_unavailable: "启动或重新安装 Soha 网络服务后再检查。",
+  wintun_components_missing: "请用官方签名安装包修复缺失的隧道组件。",
+  wintun_hash_unverified: "请使用官方签名安装包修复组件并重新校验。",
+  wintun_tunnel_missing: "重新连接内网 VPN 或重启 Soha 网络服务。",
+  wintun_runtime_degraded: "运行一键自愈，再重新连接内网。",
+  wintun_mihomo_unavailable: "请在代理页面配置或刷新 Mihomo 订阅。",
+  certificates_tls_failed: "检查服务器证书、证书信任链与系统时间。",
+  certificates_tls_not_used: "请使用 HTTPS 服务器地址。",
+  certificates_expired: "请联系管理员更新已过期的服务器证书。",
+  certificates_expiring: "请联系管理员在证书过期前完成续期。",
+  certificates_weak_tls: "请管理员停用 TLS 1.0 和 1.1，启用 TLS 1.2 或更高版本。",
+  certificates_admission_unavailable: "请检查本机网络服务与企业认证状态。",
+  certificates_admission_expired: "请在网络连接页更新企业认证证书。",
+  certificates_admission_requires_action: "请在网络连接页完成企业认证配置。",
+  certificates_enrollment_unavailable: "请检查网络服务与设备登记状态。",
+  certificates_enrollment_revoked: "设备登记已撤销，请联系管理员。",
+  certificates_enrollment_incomplete: "请先完成设备登记。",
+  gateway_invalid_server: "请检查 Soha 服务器地址。",
+  gateway_probe_failed: "检查网络、DNS 与网关可达性后重试。",
+  gateway_unhealthy: "请联系管理员检查网关服务状态。",
+  gateway_not_found: "请检查服务器地址和网关路径。",
+  gateway_runtime_degraded: "请检查本机网络服务并重新连接。",
+  gateway_session_incomplete: "请重新连接内网 VPN。",
+  coexistence_status_unavailable: "请检查网络服务和代理接管状态。",
+  coexistence_cleanup_pending: "请先完成代理停用和系统设置恢复。",
+  coexistence_failed: "请检查代理接管状态并运行一键自愈。",
+  coexistence_suspended: "请检查网络和授权状态，再重新启用代理接管。",
+  coexistence_state_pending: "请等待接管状态稳定后再检查。",
+  coexistence_tunnel_and_proxy: "请检查 VPN 和代理的路由及 DNS 分流规则。",
+  coexistence_runtime_degraded: "请检查网络服务并运行一键自愈。",
+  coexistence_mihomo_unavailable: "请检查代理内核和订阅状态。",
+};
 
 const checkTitleKeys: Record<string, keyof Text> = {
   nic: "networkDoctorCheckNic",
@@ -92,6 +136,7 @@ function checkedAtLabel(value: string) {
 
 export function NetworkDoctorPanel({ className }: { className?: string }) {
   const text = useText();
+  const chinese = useAppStore(state => state.locale === "zh_CN");
   const [report, setReport] = useState<NetworkDoctorReport | null>(null);
   const [heal, setHeal] = useState<NetworkDoctorHealReport | null>(null);
   const [exportResult, setExportResult] = useState<NetworkDoctorExportResult | null>(null);
@@ -264,7 +309,7 @@ export function NetworkDoctorPanel({ className }: { className?: string }) {
               <p className="network-doctor-summary">{check.summary}</p>
               {check.status !== "ok" && check.remediation ? (
                 <p className="network-doctor-remediation" role="note">
-                  <strong>{text.networkDoctorRemediation}:</strong> {check.remediation}
+                  <strong>{text.networkDoctorRemediation}:</strong> {chinese && Object.prototype.hasOwnProperty.call(remediationZh, check.code) ? remediationZh[check.code] : check.remediation}
                 </p>
               ) : null}
               {check.code ? <span className="network-doctor-code">{check.code}</span> : null}

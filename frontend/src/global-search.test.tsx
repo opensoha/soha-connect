@@ -219,6 +219,26 @@ afterEach(() => {
 })
 
 describe('Global search', () => {
+  it('leaves IME confirmation, cancellation and navigation to the input method', async () => {
+    renderDesktop(['/home'])
+    await vi.waitFor(() => expect(container.querySelector('.rail-sidebar')).toBeTruthy())
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true })) })
+    const input = container.querySelector<HTMLInputElement>('.command-palette-input')!
+    const selected = () => container.querySelector('[role=option][aria-selected=true]')
+    const first = selected()
+    expect(first).toBeTruthy()
+    for (const key of ['ArrowUp', 'ArrowDown', 'Enter', 'Escape']) {
+      await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true })) })
+      expect(selected()).toBe(first)
+    }
+    const last = [...container.querySelectorAll('[role=option]')].at(-1)!
+    const scroll = vi.fn()
+    last.scrollIntoView = scroll
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })) })
+    expect(selected()).toBe(last)
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+  })
+
   it('opens on Cmd+K, switches to colleagues via Tab, and locates their seat', async () => {
     renderDesktop(['/home'])
     await vi.waitFor(() => expect(container.querySelector('.rail-sidebar')).toBeTruthy())

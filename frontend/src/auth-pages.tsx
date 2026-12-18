@@ -429,7 +429,7 @@ export function LoginPage() {
               ? providerPending.name
               : branding.slogan || text.loginDescription}
           </p>
-          <div className="login-server">
+          <div className={`login-server connection-indicator ${hostedUnassigned ? 'unconfigured' : loginOptionsUnavailable ? 'offline' : connection?.status ?? 'checking'}`}>
             <i />{' '}
             {hostedUnassigned ? text.hostedAllocationUnassigned : host?.serverUrl}
           </div>

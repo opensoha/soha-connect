@@ -121,6 +121,11 @@ describe("runWithConcurrency", () => {
 });
 
 describe("resolveSpaceBlueprint2D", () => {
+  it.each(["2f", "floor-2", "3f", "floor-3"])("rejects mismatched dimensions for %s", id => {
+    expect(resolveSpaceBlueprint2D({ id, width: 36, depth: 42 })).toBeNull();
+    expect(resolveSpaceBlueprint2D({ id, width: 56, depth: 24 })).toBeNull();
+  });
+
   it("resolves each HQ preset when the id and dimensions match", () => {
     const floor1 = resolveSpaceBlueprint2D({
       id: "1f",

@@ -105,18 +105,21 @@ describe("NetworkDoctorPanel", () => {
     expect(container.textContent).toContain("警告");
     expect(container.textContent).toContain("12 ms");
     expect(container.textContent).toContain("建议处理");
-    expect(container.textContent).toContain("Bypass Fake-IP for the Soha Server domain.");
+    expect(container.textContent).toContain("将 Soha 服务器域名加入 DNS 直连列表，绕过 Fake-IP。");
     expect(container.querySelector("section[aria-label='网络自检医生']")).not.toBeNull();
   });
 
   it("renders English labels when the locale is en_US", async () => {
     useAppStore.setState({ locale: "en_US" });
+    vi.mocked(runNetworkDoctor).mockResolvedValue(report);
     await renderPanel();
     expect(container.textContent).toContain("Network Doctor");
     expect(container.textContent).toContain("Run Check");
     expect(container.textContent).toContain("Self-Heal Reset");
     expect(container.textContent).toContain("Export Redacted Diagnostics");
     expect(container.textContent).toContain("Not checked yet");
+    await act(async () => button("Run Check")?.click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Bypass Fake-IP for the Soha Server domain."));
     expect(container.querySelector("section[aria-label='Network Doctor']")).not.toBeNull();
   });
 

@@ -228,7 +228,7 @@ const zh = {
   networkIPAddress: "IP",
   networkGatewayAddress: "网关",
   networkDNSServers: "DNS",
-  networkWindowsOnly: "当前端点网络执行服务仅支持 Windows。",
+  networkVPNPlatforms: "内网 VPN 连接目前仅支持 macOS 和 Windows。",
   networkDeviceRegistrationFailed: "本机设备上报失败，请检查组织服务连接。",
   networkDeviceReporting: "本机终端已登记",
   networkDeviceReportingHelp:
@@ -745,8 +745,7 @@ const en: Record<keyof typeof zh, string> = {
   networkIPAddress: "IP",
   networkGatewayAddress: "Gateway",
   networkDNSServers: "DNS",
-  networkWindowsOnly:
-    "The endpoint network execution service currently supports Windows only.",
+  networkVPNPlatforms: "VPN connections are currently available on macOS and Windows only.",
   networkDeviceRegistrationFailed:
     "This device could not be reported. Check the organization Server connection.",
   networkDeviceReporting: "This endpoint is registered",

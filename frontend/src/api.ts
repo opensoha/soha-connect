@@ -287,7 +287,10 @@ export async function getAnnouncementInbox(
     unreadCount: data.unreadCount,
     items: data.items
       .filter(isAnnouncement)
-      .map((item) => item as unknown as Announcement),
+      .map((item) => ({
+        id: item.id, title: item.title, level: item.level, isRead: item.isRead,
+        publishedAt: item.publishedAt, summary: item.content ?? item.summary ?? "",
+      })),
   };
 }
 
@@ -747,10 +750,12 @@ function normalizePrincipal(value: Record<string, unknown>): Principal {
   };
 }
 
-function isAnnouncement(value: unknown): boolean {
+function isAnnouncement(value: unknown): value is Omit<Announcement, "summary"> & { content?: string; summary?: string } {
   return (
     isRecord(value) &&
-    hasStrings(value, ["id", "title", "summary", "level"]) &&
+    hasStrings(value, ["id", "title", "level"]) &&
+    (typeof value.content === "string" || (value.content == null && typeof value.summary === "string")) &&
+    (value.publishedAt == null || typeof value.publishedAt === "string") &&
     typeof value.isRead === "boolean"
   );
 }

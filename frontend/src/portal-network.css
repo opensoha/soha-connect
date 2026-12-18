@@ -383,7 +383,7 @@
   }
 }
 
-@media (max-height: 600px) {
+@media (max-height: 640px) {
   .network-hub:has(.network-admission-status),
   .network-connection-panel:has(.network-admission-status),
   .connection-surface:has(.network-admission-status) {

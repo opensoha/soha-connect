@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { LoadingOutlined } from '@ant-design/icons'
 import { ConnectIcon } from '@/components/connect-icon'
 
@@ -64,6 +64,7 @@ export function CommandPalette({
 }) {
   const [uncontrolledQuery, setUncontrolledQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const activeRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const isControlledQuery = controlledQuery !== undefined
   const query = isControlledQuery ? controlledQuery : uncontrolledQuery
@@ -110,13 +111,23 @@ export function CommandPalette({
     if (!open) return
     if (!isControlledQuery) setUncontrolledQuery('')
     setActiveIndex(0)
+    const previous = document.activeElement
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0)
-    return () => window.clearTimeout(timer)
+    return () => {
+      window.clearTimeout(timer)
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
+    }
   }, [isControlledQuery, open])
 
   useEffect(() => {
     setActiveIndex(0)
   }, [activeScope, query])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    if (activeIndex >= filtered.length) setActiveIndex(0)
+    activeRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeIndex, filtered, open])
 
   if (!open) return null
 
@@ -136,6 +147,7 @@ export function CommandPalette({
   }
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
     if (event.key === 'Escape') {
       event.preventDefault()
       onClose()
@@ -230,6 +242,7 @@ export function CommandPalette({
                     onMouseEnter={() => setActiveIndex(index)}
                   >
                     <button
+                      ref={index === activeIndex ? activeRef : undefined}
                       aria-selected={index === activeIndex}
                       className={`command-palette-item${index === activeIndex ? ' active' : ''}`}
                       onClick={() => execute(item)}

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { DarkModeContext } from '@/theme'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import {
   ExportOutlined,
   ReloadOutlined,
@@ -41,17 +42,11 @@ export function SpacePage() {
   const wide = useWideSpaceViewport()
 
   const serverURL = useAppStore((state) => state.host?.serverUrl)
-  const themeMode = useAppStore((state) => state.themeMode)
+  const dark = useContext(DarkModeContext)
   const permissionKeys = useAppStore(
     (state) => state.bootstrap?.permissionSnapshot.permissionKeys,
   )
   const canAccessSpace = Boolean(permissionKeys?.includes('identity.portal.view'))
-
-  const dark =
-    themeMode === 'dark' ||
-    (themeMode === 'system' &&
-      typeof document !== 'undefined' &&
-      document.documentElement.dataset.theme === 'dark')
 
   const requestedFloorId = searchParams.get('floorId') || ''
   const requestedSeatId = searchParams.get('seatId') || ''
@@ -167,109 +162,110 @@ export function SpacePage() {
         ) : null}
 
         <div className="space-stage">
-          <div className="space-float-pill space-float-left soha-solid-surface">
-            <Select
-              aria-label={spaceText.floorPickerLabel}
-              loading={peopleIndex.isLoading && peopleIndex.floors.length === 0}
-              onChange={(value) => {
-                setActiveFloorId(value)
-                setSelectedSeatId('')
-                setFocusedSeatId('')
-                setSearchParams({ floorId: value }, { replace: true })
-              }}
-              options={peopleIndex.floors.map((floor) => ({
-                value: floor.id,
-                label: floor.name,
-              }))}
-              placeholder={spaceText.floorPickerLabel}
-              size="small"
-              style={{ minWidth: 168 }}
-              value={effectiveFloorId || undefined}
-              variant="borderless"
-            />
+          <div className="space-map-pane">
+            <div className="space-float-pill space-float-left soha-solid-surface">
+              <Select
+                aria-label={spaceText.floorPickerLabel}
+                loading={peopleIndex.isLoading && peopleIndex.floors.length === 0}
+                onChange={(value) => {
+                  setActiveFloorId(value)
+                  setSelectedSeatId('')
+                  setFocusedSeatId('')
+                  setSearchParams({ floorId: value }, { replace: true })
+                }}
+                options={peopleIndex.floors.map((floor) => ({
+                  value: floor.id,
+                  label: floor.name,
+                }))}
+                placeholder={spaceText.floorPickerLabel}
+                size="small"
+                style={{ minWidth: 168 }}
+                value={effectiveFloorId || undefined}
+                variant="borderless"
+              />
 
-            {peopleIndex.entries.length > 0 ? (
-              <Tag className="space-float-count tabular-nums">
-                {peopleIndex.entries.length}
-              </Tag>
-            ) : null}
-          </div>
+              {peopleIndex.entries.length > 0 ? (
+                <Tag className="space-float-count tabular-nums">
+                  {peopleIndex.entries.length}
+                </Tag>
+              ) : null}
+            </div>
 
-          <div className="space-float-pill space-float-right soha-solid-surface">
-            <Button
-              aria-label={spaceText.searchPlaceholder}
-              icon={<SearchOutlined />}
-              onClick={() => openGlobalSearch({ scope: 'people' })}
-              shape="round"
-              size="small"
-              type="text"
-            >
-              {text.spaceFindPeopleBtn}
-            </Button>
-            <Tooltip title={spaceText.refresh}>
+            <div className="space-float-pill space-float-right soha-solid-surface">
               <Button
-                aria-label={spaceText.refresh}
-                icon={<ReloadOutlined />}
-                loading={peopleIndex.isRefreshing || activeFloorQuery.isFetching}
-                onClick={() => void peopleIndex.refetchAll()}
-                shape="circle"
+                aria-label={spaceText.searchPlaceholder}
+                icon={<SearchOutlined />}
+                onClick={() => openGlobalSearch({ scope: 'people' })}
+                shape="round"
                 size="small"
                 type="text"
+              >
+                {text.spaceFindPeopleBtn}
+              </Button>
+              <Tooltip title={spaceText.refresh}>
+                <Button
+                  aria-label={spaceText.refresh}
+                  icon={<ReloadOutlined />}
+                  loading={peopleIndex.isRefreshing || activeFloorQuery.isFetching}
+                  onClick={() => void peopleIndex.refetchAll()}
+                  shape="circle"
+                  size="small"
+                  type="text"
+                />
+              </Tooltip>
+              <Button
+                aria-label={spaceText.open3DInBrowser}
+                icon={<ExportOutlined />}
+                onClick={handleOpen3DInBrowser}
+                shape="round"
+                size="small"
+                type="text"
+              >
+                {spaceText.open3DInBrowser}
+              </Button>
+            </div>
+
+            {peopleIndex.isLoading && !activeFloor ? (
+              <div className="space-canvas-card" style={{ padding: 24 }}>
+                <Skeleton active paragraph={{ rows: 8 }} />
+              </div>
+            ) : activeFloorQuery.isError && !activeFloor ? (
+              <div className="space-canvas-card" style={{ padding: 24 }}>
+                <Alert
+                  action={
+                    <Button onClick={() => void activeFloorQuery.refetch()} size="small">
+                      {spaceText.retry}
+                    </Button>
+                  }
+                  showIcon
+                  title={spaceText.mapError}
+                  type="error"
+                />
+              </div>
+            ) : activeFloor ? (
+              <SpaceFloorplan2D
+                dark={dark}
+                floor={activeFloor}
+                focusedSeatId={focusedSeatId || undefined}
+                labels={{
+                  zoomIn: spaceText.zoomIn,
+                  zoomOut: spaceText.zoomOut,
+                  resetView: spaceText.resetView,
+                  legendActive: spaceText.activityActive,
+                  legendInactive: spaceText.activityInactive,
+                  legendEmpty: spaceText.seatCount,
+                  floorAria: `${activeFloor.name} ${spaceText.floorPlanLabel}`,
+                  seatUnassigned: spaceText.unseatedFallback,
+                }}
+                onSelectSeat={handleSelectSeat}
+                selectedSeatId={selectedSeatId || undefined}
               />
-            </Tooltip>
-            <Button
-              aria-label={spaceText.open3DInBrowser}
-              icon={<ExportOutlined />}
-              onClick={handleOpen3DInBrowser}
-              shape="round"
-              size="small"
-              type="text"
-            >
-              {spaceText.open3DInBrowser}
-            </Button>
+            ) : (
+              <div className="space-canvas-card" style={{ justifyContent: 'center', padding: 32 }}>
+                <Empty description={spaceText.emptyFloor} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+              </div>
+            )}
           </div>
-
-          {peopleIndex.isLoading && !activeFloor ? (
-            <div className="space-canvas-card" style={{ padding: 24 }}>
-              <Skeleton active paragraph={{ rows: 8 }} />
-            </div>
-          ) : activeFloorQuery.isError && !activeFloor ? (
-            <div className="space-canvas-card" style={{ padding: 24 }}>
-              <Alert
-                action={
-                  <Button onClick={() => void activeFloorQuery.refetch()} size="small">
-                    {spaceText.retry}
-                  </Button>
-                }
-                showIcon
-                title={spaceText.mapError}
-                type="error"
-              />
-            </div>
-          ) : activeFloor ? (
-            <SpaceFloorplan2D
-              dark={dark}
-              floor={activeFloor}
-              focusedSeatId={focusedSeatId || undefined}
-              labels={{
-                zoomIn: spaceText.zoomIn,
-                zoomOut: spaceText.zoomOut,
-                resetView: spaceText.resetView,
-                legendActive: spaceText.activityActive,
-                legendInactive: spaceText.activityInactive,
-                legendEmpty: spaceText.seatCount,
-                floorAria: `${activeFloor.name} ${spaceText.floorPlanLabel}`,
-                seatUnassigned: spaceText.unseatedFallback,
-              }}
-              onSelectSeat={handleSelectSeat}
-              selectedSeatId={selectedSeatId || undefined}
-            />
-          ) : (
-            <div className="space-canvas-card" style={{ justifyContent: 'center', padding: 32 }}>
-              <Empty description={spaceText.emptyFloor} image={Empty.PRESENTED_IMAGE_SIMPLE} />
-            </div>
-          )}
-
           <SpacePersonDrawer onClose={handleClosePanel} selection={selection} wide={wide} />
         </div>
       </div>

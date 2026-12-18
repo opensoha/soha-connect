@@ -860,8 +860,10 @@ export function resolveSpaceBlueprint2D(floor: {
   if (floorId === "12f" || floorId === "floor-12") {
     return floor.width >= 50 && floor.depth >= 36 ? BLUEPRINTS["12f"] : null;
   }
-  if (floorId === "3f" || floorId === "floor-3") return BLUEPRINTS["3f"];
-  if (floorId === "2f" || floorId === "floor-2") return BLUEPRINTS["2f"];
+  if (floor.width === HQ_WIDTH && floor.depth === HQ_DEPTH) {
+    if (floorId === "3f" || floorId === "floor-3") return BLUEPRINTS["3f"];
+    if (floorId === "2f" || floorId === "floor-2") return BLUEPRINTS["2f"];
+  }
   if (floorId === "1f" || floorId === "floor-1") {
     return floor.width >= 30 && floor.depth >= 20 && floor.width < 50
       ? BLUEPRINTS["1f"]

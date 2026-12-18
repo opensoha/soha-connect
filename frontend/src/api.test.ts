@@ -8,6 +8,7 @@ import {
   createVPNIntent,
   vpnIntentValid,
   getBootstrap,
+  getAnnouncementInbox,
   getNetworkAdmissionChoices,
   getNetworkConnectionOptions,
   getPortalApplication,
@@ -57,6 +58,16 @@ describe('API transport', () => {
     setAccessToken(null)
     setSessionListener(null)
     vi.unstubAllGlobals()
+  })
+
+  it('maps Core announcement content without dropping read state', async () => {
+    const item = { id: 'news', title: '维护', level: 'info', content: '今晚升级', isRead: false, publishedAt: '2026-12-18T00:00:00Z' }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: {
+      items: [item, { ...item, content: 42 }], unreadCount: 1,
+    } })))
+    expect(await getAnnouncementInbox()).toEqual({
+      unreadCount: 1, items: [{ id: item.id, title: item.title, level: item.level, summary: item.content, isRead: false, publishedAt: item.publishedAt }],
+    })
   })
 
   it.each([-130_000, 130_000])('uses the server clock for VPN authorization with %i ms skew', async skew => {

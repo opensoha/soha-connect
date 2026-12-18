@@ -365,7 +365,7 @@ export function ManagedVPNPanel() {
       ) : null}
     </section>
 
-    {!supported ? <Alert title={text.networkWindowsOnly} showIcon type="info" /> : null}
+    {!supported ? <Alert title={text.networkVPNPlatforms} showIcon type="info" /> : null}
     {optionsQuery.isError || operationError ? <Alert showIcon type="error" title={(operationError || optionsQuery.error)?.message} action={optionsQuery.isError ? <Button size="small" onClick={() => optionsQuery.refetch()}>{text.retry}</Button> : undefined} /> : null}
     {status?.diagnostic && !waitingToRecover ? (
       <Alert showIcon type="warning" title={status.diagnostic === 'vpn_network_changed_during_selection' ? net.vpnNetworkChangedDuringSelection : status.diagnostic} />

@@ -181,7 +181,6 @@ input {
   white-space: nowrap;
 }
 
-.login-server i,
 .connection-indicator i {
   width: 7px;
   height: 7px;
@@ -189,7 +188,6 @@ input {
   border-radius: var(--radius-pill);
 }
 
-.login-server i,
 .connection-indicator.online i {
   background: var(--status-success);
 }

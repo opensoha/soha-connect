@@ -6,7 +6,7 @@ import zhCN from 'antd/locale/zh_CN'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { DesktopApp } from '@/app'
 import { useAppStore } from '@/store'
-import { applyPalette, buildAntdTheme } from '@/theme'
+import { applyPalette, buildAntdTheme, DarkModeContext } from '@/theme'
 import './styles/tokens.css'
 import './styles.css'
 import './styles/workspace.css'
@@ -44,7 +44,9 @@ function Providers() {
     <ConfigProvider locale={locale === 'en_US' ? enUS : zhCN} theme={antdTheme}>
       <AntApp>
         <QueryClientProvider client={queryClient}>
-          <DesktopApp />
+          <DarkModeContext.Provider value={dark}>
+            <DesktopApp />
+          </DarkModeContext.Provider>
         </QueryClientProvider>
       </AntApp>
     </ConfigProvider>

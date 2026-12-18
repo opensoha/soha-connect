@@ -36,10 +36,18 @@
 .space-stage {
   position: relative;
   flex: 1 1 auto;
-  min-height: 440px;
+  min-height: 0;
   display: flex;
   gap: 14px;
   min-width: 0;
+}
+
+.space-map-pane {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
 }
 
 .space-canvas-card {
@@ -57,7 +65,7 @@
 .space-canvas-viewport {
   position: relative;
   flex: 1 1 auto;
-  min-height: 380px;
+  min-height: 0;
   cursor: grab;
   user-select: none;
   overflow: hidden;
