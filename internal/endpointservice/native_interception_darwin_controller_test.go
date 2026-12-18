@@ -104,7 +104,7 @@ func TestDarwinNativeOwnedControllerTupleGuard(t *testing.T) {
 	if err != nil || gone || conn == nil {
 		t.Fatalf("old owned tuple: gone=%v err=%v", gone, err)
 	}
-	defer conn.Close()
+	defer closeFixture(t, conn)
 	if n, _ := f.raw.state(); n != 0 || f.releases.Load() != 0 {
 		t.Fatal("application bytes or task release before verification/Close")
 	}
@@ -124,7 +124,7 @@ func TestDarwinNativeOwnedControllerTupleGuard(t *testing.T) {
 	if n != 8 || !closed || f.releases.Load() != 1 {
 		t.Fatal("identity drift did not close exactly once")
 	}
-	conn.Close()
+	closeFixture(t, conn)
 	if f.releases.Load() != 1 {
 		t.Fatal("task right released twice")
 	}
@@ -171,7 +171,7 @@ func TestDarwinNativeOwnedControllerFailureBeforeWrite(t *testing.T) {
 				other, _ := nativeDarwinFixture()
 				f.session, _ = other.AcquireRestoreSession(ctx, f.session.Owner())
 			case "closed":
-				f.session.Close()
+				closeFixture(t, f.session)
 			case "lan":
 				f.endpoint = netip.MustParseAddrPort("192.0.2.1:7899")
 			case "cancel":
@@ -258,7 +258,7 @@ func TestDarwinNativeOwnedControllerCancellationAndAcceptWait(t *testing.T) {
 		t.Fatal("accept wait redialled or skipped proof")
 	}
 	cancel()
-	conn.Close()
+	closeFixture(t, conn)
 	if n, err := conn.Write([]byte("secret")); n != 0 || err == nil {
 		t.Fatal("cancelled controller received bytes")
 	}
@@ -271,8 +271,10 @@ func TestDarwinNativeOwnedControllerLoopbackTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	listener.SetDeadline(time.Now().Add(3 * time.Second))
+	defer closeFixture(t, listener)
+	if err := listener.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Errorf("fixture listener.SetDeadline: %v", err)
+	}
 	accepted := make(chan net.Conn, 1)
 	go func() { conn, _ := listener.AcceptTCP(); accepted <- conn }()
 	f := newDarwinControllerFixture(t)
@@ -287,8 +289,10 @@ func TestDarwinNativeOwnedControllerLoopbackTCP(t *testing.T) {
 			if server == nil {
 				return [4]uint64{}, errDarwinRecovery
 			}
-			t.Cleanup(func() { server.Close() })
-			server.SetReadDeadline(time.Now().Add(3 * time.Second))
+			t.Cleanup(func() { closeFixture(t, server) })
+			if err := server.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Errorf("fixture server.SetReadDeadline: %v", err)
+			}
 			go func() { buf := make([]byte, 64); n, _ := server.Read(buf); received <- slices.Clone(buf[:n]) }()
 		}
 		serverLocal, _ := darwinControllerEndpoint(server.LocalAddr())
@@ -302,7 +306,7 @@ func TestDarwinNativeOwnedControllerLoopbackTCP(t *testing.T) {
 	if err != nil || gone {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer closeFixture(t, conn)
 	select {
 	case <-received:
 		t.Fatal("application bytes before verified dial returned")
@@ -314,7 +318,7 @@ func TestDarwinNativeOwnedControllerLoopbackTCP(t *testing.T) {
 	if got := <-received; string(got) != "verified-loopback" {
 		t.Fatalf("wrong verified bytes: %q", got)
 	}
-	conn.Close()
+	closeFixture(t, conn)
 	if f.releases.Load() != 1 {
 		t.Fatal("loopback task right leaked")
 	}

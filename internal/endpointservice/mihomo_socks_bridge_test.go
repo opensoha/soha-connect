@@ -63,7 +63,7 @@ func fakeSourceSOCKS(t *testing.T, malicious bool) (mihomoSOCKSUpstream, *atomic
 				return
 			}
 			go func() {
-				defer conn.Close()
+				defer closeFixture(t, conn)
 				_ = conn.SetDeadline(time.Now().Add(time.Minute))
 				r := bufio.NewReader(conn)
 				header := make([]byte, 2)
@@ -162,7 +162,11 @@ func TestMihomoSOCKSBridgeOwnedNativeRelayAndNarrow(t *testing.T) {
 			if err := c.process.start(context.Background(), "", func(context.Context) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
-			defer c.process.stop(context.Background())
+			defer func() {
+				if err := c.process.stop(context.Background()); err != nil {
+					t.Errorf("fixture cleanup: %v", err)
+				}
+			}()
 			config := twoNodeBundle(time.Now())
 			config.Projection = nil
 			config.DirectProjection = &api.NetworkProxyDirectProjection{Content: "proxies:\n - {name: node-a}\n - {name: node-b}\n"}
@@ -213,7 +217,7 @@ func TestMihomoSOCKSBridgeOwnedNativeRelayAndNarrow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer stream.Close()
+			defer closeFixture(t, stream)
 			echoStream(t, stream)
 			before := c.ProcessStatus()
 			narrow := cloneMihomoConfiguration(config)
@@ -264,7 +268,11 @@ func TestMihomoSOCKSBridgePrivateRenderReadbackAndTLSChoice(t *testing.T) {
 			c, _ := NewMihomoController(server.URL, strings.Repeat("s", 32))
 			config.ControllerPort = c.port
 			e, _ := NewCoordinatedExecutor(&stoppedWireGuardFixture{fakeConfigurationExecutor: fakeConfigurationExecutor{outcome: ApplyOutcome{Status: "applied"}}}, c, filepath.Join(t.TempDir(), "app.json"))
-			defer e.Disable(context.Background())
+			defer func() {
+				if err := e.Disable(context.Background()); err != nil {
+					t.Errorf("fixture cleanup: %v", err)
+				}
+			}()
 			desired := ConfigurationDesired{Mihomo: &config, PolicyVersion: config.Protection.PolicyVersion, ValidUntil: config.EnforcementUntil}
 			outcome := e.Apply(context.Background(), desired, now)
 			if mode == "explicit_unknown_tls" {

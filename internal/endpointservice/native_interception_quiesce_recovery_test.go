@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type nativeQuiesceAPI struct {
@@ -62,7 +64,9 @@ func (a *nativeQuiesceAPI) serve(w http.ResponseWriter, r *http.Request) {
 			a.observed = true
 		}
 		a.mu.Unlock()
-		json.NewEncoder(w).Encode(map[string]any{"mixed-port": mixed, "port": 0, "socks-port": 0, "redir-port": 0, "tproxy-port": 0, "mode": "rule", "bind-address": "127.0.0.1", "allow-lan": false, "ipv6": true, "tun": fields})
+		if err := json.NewEncoder(w).Encode(map[string]any{"mixed-port": mixed, "port": 0, "socks-port": 0, "redir-port": 0, "tproxy-port": 0, "mode": "rule", "bind-address": "127.0.0.1", "allow-lan": false, "ipv6": true, "tun": fields}); err != nil {
+			return
+		}
 		return
 	case "PUT /configs":
 		a.puts++
@@ -123,7 +127,7 @@ func (a *nativeQuiesceAPI) serve(w http.ResponseWriter, r *http.Request) {
 			if ok {
 				conn, _, err := h.Hijack()
 				if err == nil {
-					conn.Close()
+					cleanup.Close(conn)
 				}
 			}
 			return

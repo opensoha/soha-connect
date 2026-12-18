@@ -19,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 // A connected controller socket is returned only after the exact old process
@@ -249,13 +251,13 @@ func (c *MihomoController) ownedNativeHTTP(s nativeSession, platform nativePlatf
 		conn, gone, err := dialer.DialOwnedController(ctx, s, p.Process, endpoint)
 		if gone && err == nil {
 			if conn != nil {
-				conn.Close()
+				cleanup.Close(conn)
 			}
 			return nil, errNativeControllerGone
 		}
 		if err != nil {
 			if conn != nil {
-				conn.Close()
+				cleanup.Close(conn)
 			}
 			return nil, err
 		}
@@ -283,7 +285,7 @@ func nativeQuiesceRequest(ctx context.Context, client *http.Client, origin, secr
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	if response.StatusCode != status {
 		return errors.New("owned native controller rejected quiesce")
 	}
@@ -395,7 +397,7 @@ func (c *MihomoController) quiesceOwnedNativeIngress(ctx context.Context, sessio
 	endpoint, _ := netip.ParseAddrPort(origin.Host)
 	conn, gone, err := dialer.DialOwnedController(ctx, session, p.Process, endpoint)
 	if conn != nil {
-		conn.Close()
+		cleanup.Close(conn)
 	}
 	if err != nil {
 		return err

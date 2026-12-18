@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/totallygamerjet/bsdiff"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"golang.org/x/mod/semver"
@@ -311,7 +312,7 @@ func (provider *signedManifestProvider) fetch(ctx context.Context, target *url.U
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	if response.StatusCode != http.StatusOK {
 		return nil, updateHTTPStatusError(response.StatusCode)
 	}
@@ -458,7 +459,7 @@ func readFileLimited(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	payload, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, err

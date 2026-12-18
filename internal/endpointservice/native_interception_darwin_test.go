@@ -92,7 +92,7 @@ func TestDarwinNativeRestoreOnly(t *testing.T) {
 	if _, err = p.AcquireRestoreSession(ctx, nativeOwner{UserID: "502", SessionID: "77"}); err == nil {
 		t.Fatal("foreign owner accepted")
 	}
-	restore.Close()
+	closeFixture(t, restore)
 	if restore.Validate(ctx, true) == nil {
 		t.Fatal("closed handle accepted")
 	}
@@ -323,7 +323,7 @@ func TestDarwinNativeFlushFixedCommands(t *testing.T) {
 	if p.FlushResolverCache(cancelled, restore) == nil || calls != 0 {
 		t.Fatal("cancelled cache request executed")
 	}
-	restore.Close()
+	closeFixture(t, restore)
 	if p.FlushResolverCache(ctx, restore) == nil || calls != 0 {
 		t.Fatal("closed restore session ran cache commands")
 	}

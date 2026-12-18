@@ -21,12 +21,12 @@ type eapWindowsXMLNode struct {
 
 func parseEAPWindowsXML(raw []byte) (eapWindowsXMLNode, error) {
 	if len(raw) == 0 || len(raw) > 128<<10 {
-		return eapWindowsXMLNode{}, errors.New("Windows EAP XML exceeds the safe size")
+		return eapWindowsXMLNode{}, errors.New("the Windows EAP XML exceeds the safe size")
 	}
 	wasUTF16 := bytes.HasPrefix(raw, []byte{0xff, 0xfe}) || bytes.HasPrefix(raw, []byte{0xfe, 0xff})
 	if wasUTF16 {
 		if len(raw)%2 != 0 {
-			return eapWindowsXMLNode{}, errors.New("Windows EAP XML has a truncated UTF-16 character")
+			return eapWindowsXMLNode{}, errors.New("the Windows EAP XML has a truncated UTF-16 character")
 		}
 		var order binary.ByteOrder = binary.LittleEndian
 		if raw[0] == 0xfe {
@@ -44,7 +44,7 @@ func parseEAPWindowsXML(raw []byte) (eapWindowsXMLNode, error) {
 		if wasUTF16 && strings.EqualFold(label, "UTF-16") {
 			return input, nil
 		}
-		return nil, errors.New("Windows EAP XML has an unsupported encoding")
+		return nil, errors.New("the Windows EAP XML has an unsupported encoding")
 	}
 	var stack []eapWindowsXMLNode
 	var root *eapWindowsXMLNode
@@ -55,49 +55,49 @@ func parseEAPWindowsXML(raw []byte) (eapWindowsXMLNode, error) {
 			return *root, nil
 		}
 		if err != nil {
-			return eapWindowsXMLNode{}, errors.New("Windows EAP XML is incomplete or invalid")
+			return eapWindowsXMLNode{}, errors.New("incomplete or invalid Windows EAP XML")
 		}
 		switch value := token.(type) {
 		case xml.StartElement:
 			count++
 			if root != nil || len(stack) >= 32 || count > 4096 || value.Name.Space == "" {
-				return eapWindowsXMLNode{}, errors.New("Windows EAP XML has an ambiguous or oversized structure")
+				return eapWindowsXMLNode{}, errors.New("the Windows EAP XML has an ambiguous or oversized structure")
 			}
 			for _, attribute := range value.Attr {
 				if attribute.Name.Space != "xmlns" && (attribute.Name.Space != "" || attribute.Name.Local != "xmlns") {
-					return eapWindowsXMLNode{}, errors.New("Windows EAP XML has unexpected attributes")
+					return eapWindowsXMLNode{}, errors.New("the Windows EAP XML has unexpected attributes")
 				}
 			}
 			stack = append(stack, eapWindowsXMLNode{Name: value.Name})
 		case xml.CharData:
 			if len(stack) == 0 {
 				if strings.TrimSpace(string(value)) != "" {
-					return eapWindowsXMLNode{}, errors.New("Windows EAP XML has text outside the profile")
+					return eapWindowsXMLNode{}, errors.New("the Windows EAP XML has text outside the profile")
 				}
 			} else {
 				stack[len(stack)-1].Text += string(value)
 			}
 		case xml.EndElement:
 			if len(stack) == 0 {
-				return eapWindowsXMLNode{}, errors.New("Windows EAP XML has an unexpected end element")
+				return eapWindowsXMLNode{}, errors.New("the Windows EAP XML has an unexpected end element")
 			}
 			node := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			node.Text = strings.TrimSpace(node.Text)
 			if len(node.Children) != 0 && node.Text != "" {
-				return eapWindowsXMLNode{}, errors.New("Windows EAP XML mixes profile fields and text")
+				return eapWindowsXMLNode{}, errors.New("the Windows EAP XML mixes profile fields and text")
 			}
 			if len(stack) == 0 {
 				root = &node
 			} else {
 				parent := &stack[len(stack)-1]
 				if node.Name.Local != "TrustedRootCA" && node.Name.Local != "TrustedRootCAHashes" && slices.ContainsFunc(parent.Children, func(child eapWindowsXMLNode) bool { return child.Name == node.Name }) {
-					return eapWindowsXMLNode{}, errors.New("Windows EAP XML repeats a profile field")
+					return eapWindowsXMLNode{}, errors.New("the Windows EAP XML repeats a profile field")
 				}
 				parent.Children = append(parent.Children, node)
 			}
 		case xml.Directive:
-			return eapWindowsXMLNode{}, errors.New("Windows EAP XML directives are forbidden")
+			return eapWindowsXMLNode{}, errors.New("directives are forbidden in Windows EAP XML")
 		}
 	}
 }
@@ -138,7 +138,7 @@ func matchEAPWindowsXML(actual, expected []byte) error {
 		return err
 	}
 	if canonicalEAPWindowsXML(left) != canonicalEAPWindowsXML(right) {
-		return errors.New("Windows EAP profile differs from the managed configuration")
+		return errors.New("the Windows EAP profile differs from the managed configuration")
 	}
 	return nil
 }

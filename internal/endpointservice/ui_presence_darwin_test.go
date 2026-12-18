@@ -88,22 +88,26 @@ func TestDarwinUIPresenceAuthenticatesSocketPeerCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(directory)
+	defer func() {
+		if err := os.RemoveAll(directory); err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	}()
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(directory, "ui.sock"), Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeFixture(t, listener)
 	client, err := net.Dial("unix", listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer closeFixture(t, client)
 	server, err := listener.AcceptUnix()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer server.Close()
+	defer closeFixture(t, server)
 	now := time.Now().UTC()
 	if err := presence.Observe(server, now); err != nil {
 		t.Fatal(err)

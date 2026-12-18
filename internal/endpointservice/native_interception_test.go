@@ -326,7 +326,7 @@ func TestNativeInterceptionRestartRestoresWithoutReenabling(t *testing.T) {
 	old := e.native
 	old.dns.close()
 	old.dns = nil
-	old.session.Close()
+	closeFixture(t, old.session)
 	old.session = nil
 	journal, err := loadNativeJournal(old.path)
 	if err != nil {
@@ -434,7 +434,7 @@ func TestNativeInterceptionKnownLoopbackOriginIsNarrow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeFixture(t, listener)
 	target := listener.Addr().(*net.TCPAddr).AddrPort()
 	g := e.native.guard
 	g.internal = map[netip.AddrPort]bool{target: true}
@@ -443,7 +443,7 @@ func TestNativeInterceptionKnownLoopbackOriginIsNarrow(t *testing.T) {
 	if err != nil {
 		t.Fatal("registered local control origin rejected", err)
 	}
-	conn.Close()
+	closeFixture(t, conn)
 	unknown := netip.AddrPortFrom(target.Addr(), target.Port()+1)
 	if _, err = g.DialPinned(context.Background(), "tcp", unknown); err == nil {
 		t.Fatal("arbitrary loopback target was admitted")

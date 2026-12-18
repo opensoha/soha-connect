@@ -65,7 +65,7 @@ func TestDarwinIPCAuthenticatesAndPreservesExistingFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeFixture(t, listener)
 	if _, err := listenDarwinIPC(path, uint32(os.Geteuid())); err == nil {
 		t.Fatal("second listener acquired live socket")
 	}
@@ -82,7 +82,7 @@ func TestDarwinIPCAuthenticatesAndPreservesExistingFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer closeFixture(t, c)
 	_ = c.SetDeadline(time.Now().Add(time.Second))
 	var b [1]byte
 	if _, err := c.Read(b[:]); err != nil {

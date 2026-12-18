@@ -774,7 +774,7 @@ func (manager *AdmissionManager) save() (saveErr error) {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer removeStateTemp(file.Name(), &saveErr)
 	_, writeErr := file.Write(raw)
 	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
 		return err

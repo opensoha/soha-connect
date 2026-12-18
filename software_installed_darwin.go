@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 func discoverInstalledSoftware(ctx context.Context) installedSoftwareVersions {
@@ -66,7 +68,7 @@ func macBundleVersion(ctx context.Context, root *os.Root, plistPath string) (str
 	if err != nil {
 		return "", ""
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() > maxInfoPlistSize {
 		return "", ""
 	}

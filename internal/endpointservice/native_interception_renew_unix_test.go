@@ -5,6 +5,7 @@ package endpointservice
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -45,14 +46,19 @@ func nativeRenewEcho(t *testing.T, network string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { l.Close() })
+		t.Cleanup(func() { closeFixture(t, l) })
 		go func() {
 			for {
 				c, err := l.Accept()
 				if err != nil {
 					return
 				}
-				go func() { defer c.Close(); io.Copy(c, c) }()
+				go func() {
+					defer closeFixture(t, c)
+					if _, err := io.Copy(c, c); err != nil && !errors.Is(err, net.ErrClosed) {
+						t.Logf("fixture stream ended: %v", err)
+					}
+				}()
 			}
 		}()
 		return l.Addr().String()
@@ -61,7 +67,7 @@ func nativeRenewEcho(t *testing.T, network string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { closeFixture(t, l) })
 	go func() {
 		buf := make([]byte, 64)
 		for {
@@ -69,7 +75,9 @@ func nativeRenewEcho(t *testing.T, network string) string {
 			if err != nil {
 				return
 			}
-			l.WriteTo(buf[:n], a)
+			if _, err := l.WriteTo(buf[:n], a); err != nil {
+				t.Errorf("fixture l.WriteTo: %v", err)
+			}
 		}
 	}()
 	return l.LocalAddr().String()
@@ -107,7 +115,15 @@ func nativeRenewFixture(t *testing.T) (*CoordinatedExecutor, *nativeGuard, Mihom
 	if out := e.Apply(context.Background(), ConfigurationDesired{PolicyVersion: 1, ValidUntil: configuration.EnforcementUntil, Mihomo: &configuration}, now); out.Status != "applied" {
 		t.Fatal(out)
 	}
-	t.Cleanup(func() { e.Disable(context.Background()) })
+	t.Cleanup(func() {
+		// The fake controller has no trusted native control scope. Only its local sockets belong to this fixture.
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+		controller.http.CloseIdleConnections()
+		if err := controller.egress.close(); err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	})
 	n := e.native
 	n.session = peer.session
 	base := cloneMihomoConfiguration(e.previousMihomo.Configuration)
@@ -138,7 +154,7 @@ func nativeRenewFixture(t *testing.T) (*CoordinatedExecutor, *nativeGuard, Mihom
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { c.Close() })
+		t.Cleanup(func() { closeFixture(t, c) })
 		if err = nativeRenewPing(c); err != nil {
 			t.Fatal(err)
 		}

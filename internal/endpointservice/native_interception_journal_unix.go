@@ -2,13 +2,15 @@
 
 package endpointservice
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
 func syncNativeJournalDirectory(path string) error {
 	f, e := os.Open(path)
 	if e != nil {
 		return e
 	}
-	defer f.Close()
-	return f.Sync()
+	return errors.Join(f.Sync(), f.Close())
 }

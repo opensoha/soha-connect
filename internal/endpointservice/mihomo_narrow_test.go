@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
 	"github.com/opensoha/soha/contracts/proxypolicy"
@@ -62,7 +63,7 @@ func fakeEchoSOCKS(t *testing.T, address string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { listener.Close() })
+	t.Cleanup(func() { closeFixture(t, listener) })
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -70,7 +71,7 @@ func fakeEchoSOCKS(t *testing.T, address string) {
 				return
 			}
 			go func() {
-				defer conn.Close()
+				defer closeFixture(t, conn)
 				r := bufio.NewReader(conn)
 				header := make([]byte, 2)
 				if _, err = io.ReadFull(r, header); err != nil {
@@ -80,14 +81,22 @@ func fakeEchoSOCKS(t *testing.T, address string) {
 				if _, err = io.ReadFull(r, methods); err != nil {
 					return
 				}
-				conn.Write([]byte{5, 2})
+				if _, err := conn.Write([]byte{5, 2}); err != nil {
+					t.Errorf("fixture conn.Write: %v", err)
+				}
 				if _, err = io.ReadFull(r, header); err != nil {
 					return
 				}
-				io.CopyN(io.Discard, r, int64(header[1]))
+				if _, err := io.CopyN(io.Discard, r, int64(header[1])); err != nil {
+					t.Errorf("fixture io.CopyN: %v", err)
+				}
 				length, _ := r.ReadByte()
-				io.CopyN(io.Discard, r, int64(length))
-				conn.Write([]byte{1, 0})
+				if _, err := io.CopyN(io.Discard, r, int64(length)); err != nil {
+					t.Errorf("fixture io.CopyN: %v", err)
+				}
+				if _, err := conn.Write([]byte{1, 0}); err != nil {
+					t.Errorf("fixture conn.Write: %v", err)
+				}
 				request := make([]byte, 4)
 				if _, err = io.ReadFull(r, request); err != nil {
 					return
@@ -107,8 +116,12 @@ func fakeEchoSOCKS(t *testing.T, address string) {
 				if _, err = io.CopyN(io.Discard, r, int64(count+2)); err != nil {
 					return
 				}
-				conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 0})
-				io.Copy(conn, r)
+				if _, err := conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 0}); err != nil {
+					t.Errorf("fixture conn.Write: %v", err)
+				}
+				if _, err := io.Copy(conn, r); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Logf("fixture stream ended: %v", err)
+				}
 			}()
 		}
 	}()
@@ -119,18 +132,24 @@ func gateStream(t *testing.T, port int, node, secret string) (net.Conn, int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn.SetDeadline(time.Now().Add(3 * time.Second))
-	fmt.Fprintf(conn, "CONNECT 8.8.8.8:443 HTTP/1.1\r\nHost: 8.8.8.8:443\r\nProxy-Authorization: Basic %s\r\n\r\n", base64.StdEncoding.EncodeToString([]byte(projectionNodeUser(node)+":"+secret)))
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Errorf("fixture conn.SetDeadline: %v", err)
+	}
+	if _, err := fmt.Fprintf(conn, "CONNECT 8.8.8.8:443 HTTP/1.1\r\nHost: 8.8.8.8:443\r\nProxy-Authorization: Basic %s\r\n\r\n", base64.StdEncoding.EncodeToString([]byte(projectionNodeUser(node)+":"+secret))); err != nil {
+		t.Errorf("fixture fmt.Fprintf: %v", err)
+	}
 	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
 	if err != nil {
-		conn.Close()
+		closeFixture(t, conn)
 		t.Fatal(err)
 	}
 	return conn, response.StatusCode
 }
 func echoStream(t *testing.T, c net.Conn) {
 	t.Helper()
-	c.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := c.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Errorf("fixture c.SetDeadline: %v", err)
+	}
 	if _, err := c.Write([]byte("ping")); err != nil {
 		t.Fatal(err)
 	}
@@ -149,10 +168,16 @@ func TestMihomoNarrowKeepsOwnedProcessAndUnaffectedStreams(t *testing.T) {
 				if err != nil {
 					return
 				}
-				defer conn.Close()
-				buffer.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
-				buffer.Flush()
-				io.Copy(conn, buffer)
+				defer closeFixture(t, conn)
+				if _, err := buffer.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+					t.Errorf("fixture buffer.WriteString: %v", err)
+				}
+				if err := buffer.Flush(); err != nil {
+					t.Errorf("fixture buffer.Flush: %v", err)
+				}
+				if _, err := io.Copy(conn, buffer); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Logf("fixture stream ended: %v", err)
+				}
 			}))
 			defer relay.Close()
 			config.Projection.Endpoints[0].URL = relay.URL
@@ -167,7 +192,11 @@ func TestMihomoNarrowKeepsOwnedProcessAndUnaffectedStreams(t *testing.T) {
 			controller.transportTLS = relay.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 			config.ControllerPort = controller.port
 			e, _ := NewCoordinatedExecutor(&stoppedWireGuardFixture{fakeConfigurationExecutor: fakeConfigurationExecutor{outcome: ApplyOutcome{Status: "applied"}}}, controller, filepath.Join(t.TempDir(), "app.json"))
-			defer e.Disable(context.Background())
+			defer func() {
+				if err := e.Disable(context.Background()); err != nil {
+					t.Errorf("fixture cleanup: %v", err)
+				}
+			}()
 			e.personalLoaded = true
 			e.personalRules = personalRuleState{Version: 1, Rules: []api.NetworkProxyRule{{RuleID: "personal-a", Source: "personal", Enabled: true, Matcher: api.NetworkProxyRuleMatcher{Type: "domain", Value: "a.example"}, Action: api.NetworkProxyRuleAction{Type: "node", TargetID: "node-a"}}}}
 			desired := ConfigurationDesired{Mihomo: &config, PolicyVersion: config.Protection.PolicyVersion, ValidUntil: config.EnforcementUntil}
@@ -208,12 +237,12 @@ func TestMihomoNarrowKeepsOwnedProcessAndUnaffectedStreams(t *testing.T) {
 			if status != 200 {
 				t.Fatalf("A status %d", status)
 			}
-			defer a.Close()
+			defer closeFixture(t, a)
 			b, status := gateStream(t, frontPort, "node-b", controller.egress.proxySecret)
 			if status != 200 {
 				t.Fatalf("B status %d", status)
 			}
-			defer b.Close()
+			defer closeFixture(t, b)
 			echoStream(t, a)
 			echoStream(t, b)
 			pid := controller.ProcessStatus()
@@ -226,13 +255,15 @@ func TestMihomoNarrowKeepsOwnedProcessAndUnaffectedStreams(t *testing.T) {
 			if controller.ProcessStatus().PID != pid.PID || controller.ProcessStatus().ProcessEpoch != pid.ProcessEpoch || controller.egress != gate {
 				t.Fatal("narrow restarted or replaced owned process/gate")
 			}
-			a.SetReadDeadline(time.Now().Add(time.Second))
+			if err := a.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Errorf("fixture a.SetReadDeadline: %v", err)
+			}
 			if _, err = a.Read(make([]byte, 1)); err == nil || isTimeout(err) {
 				t.Fatal("revoked A stream survived")
 			}
 			echoStream(t, b)
 			rejected, code := gateStream(t, frontPort, "node-a", gate.proxySecret)
-			rejected.Close()
+			closeFixture(t, rejected)
 			if code == 200 {
 				t.Fatal("revoked A admitted")
 			}
@@ -352,7 +383,11 @@ func TestMihomoNarrowManagerSelectsRenewalWithoutApply(t *testing.T) {
 	configuration.ControllerPort = controller.port
 	wg := &stoppedWireGuardFixture{fakeConfigurationExecutor: fakeConfigurationExecutor{outcome: ApplyOutcome{Status: "applied", ReadbackHash: emptyReadbackHash()}}}
 	e, _ := NewCoordinatedExecutor(wg, controller, filepath.Join(t.TempDir(), "app.json"))
-	defer e.Disable(context.Background())
+	defer func() {
+		if err := e.Disable(context.Background()); err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	}()
 	desired := ConfigurationDesired{ConfigurationVersion: 5, PolicyVersion: 3, ValidUntil: now.Add(3 * time.Minute), AccessProfile: "full", ProtectedResourceIDs: []string{}, NetworkLeases: []NetworkLease{}, ResourceLeases: []ResourceLease{}, Mihomo: &configuration}
 	raw, _ := json.Marshal(desired)
 	control := &bundleControl{fakeControl: fakeControl{configuration: RuntimeMessage{SchemaVersion: RuntimeSchemaVersion, MessageID: "message-1", MessageType: MessageConfiguration, ProducerID: "network-control", RuntimeID: "endpoint-1", RuntimeKind: "endpoint", OccurredAt: now, ExpiresAt: desired.ValidUntil, Payload: raw}}, projection: *configuration.Projection}

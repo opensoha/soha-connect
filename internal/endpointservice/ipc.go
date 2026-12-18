@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 const (
@@ -436,7 +438,7 @@ func callStatusIPC(ctx context.Context, request IPCRequest) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	defer connection.Close()
+	defer cleanup.Close(connection)
 	return exchangeIPCStatus(ctx, connection, request)
 }
 
@@ -474,7 +476,7 @@ func CallMihomoIPC(ctx context.Context, action string, input *MihomoAppInput) (M
 	if err != nil {
 		return MihomoAppStatus{}, err
 	}
-	defer connection.Close()
+	defer cleanup.Close(connection)
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = connection.SetDeadline(deadline)
 	}
@@ -658,7 +660,7 @@ func CallProxyIPC(ctx context.Context, action string, input *ProxyAction, rules 
 	if err != nil {
 		return ProxyWorkbench{}, err
 	}
-	defer connection.Close()
+	defer cleanup.Close(connection)
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = connection.SetDeadline(deadline)
 	}
@@ -707,11 +709,11 @@ func callInterceptionIPC(ctx context.Context, action string, input *Interception
 	if err != nil {
 		return InterceptionStatus{}, err
 	}
-	defer c.Close()
+	defer cleanup.Close(c)
 	if d, ok := ctx.Deadline(); ok {
 		_ = c.SetDeadline(d)
 	}
-	stop := context.AfterFunc(ctx, func() { c.Close() })
+	stop := context.AfterFunc(ctx, func() { cleanup.Close(c) })
 	defer stop()
 	id := randomID()
 	raw, err := json.Marshal(IPCRequest{Version: IPCVersion, RequestID: id, Action: action, Interception: input, UIScope: scope})

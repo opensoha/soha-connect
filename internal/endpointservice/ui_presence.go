@@ -6,6 +6,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 const uiPresenceTTL = 30 * time.Second
@@ -32,7 +34,7 @@ func (presence *UIProcessPresence) Observe(connection net.Conn, now time.Time) e
 		if peer.session == nil {
 			return errors.New("missing native UI session")
 		}
-		defer peer.session.Close()
+		defer cleanup.Close(peer.session)
 	} else if err := presence.verify(connection); err != nil {
 		return err
 	}

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type gatePolicy struct {
@@ -65,7 +67,7 @@ func (g *mihomoEgress) trackNode(nodeID string, conn net.Conn) (net.Conn, error)
 	defer g.connectionsMu.Unlock()
 	policy := g.policy.Load()
 	if policy != nil && nodeID != "" && !policy.Allowed[nodeID] {
-		conn.Close()
+		cleanup.Close(conn)
 		return nil, errors.New("proxy node revoked")
 	}
 	c := &nodeConnection{Conn: conn, gate: g, nodeID: nodeID}

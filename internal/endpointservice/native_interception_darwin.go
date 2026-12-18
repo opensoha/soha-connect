@@ -26,6 +26,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -783,7 +784,11 @@ func darwinNativeExchange(msg *route.RouteMessage, metric uint32) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	defer unix.Close(fd)
+	defer func() {
+		if err := unix.Close(fd); err != nil {
+			slog.Warn("failed to close native descriptor")
+		}
+	}()
 	unix.CloseOnExec(fd)
 	if err = unix.SetNonblock(fd, true); err != nil {
 		return nil, err

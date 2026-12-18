@@ -84,7 +84,7 @@ func TestVPNProbeIgnoresRedirectedTargets(t *testing.T) {
 
 func TestVPNHandshakeRequiresFreshObservation(t *testing.T) {
 	now := time.Now()
-	for _, at := range []time.Time{time.Time{}, now.Add(-4 * time.Minute), now.Add(time.Minute)} {
+	for _, at := range []time.Time{{}, now.Add(-4 * time.Minute), now.Add(time.Minute)} {
 		if validVPNHandshake(at, now) {
 			t.Errorf("invalid handshake %v accepted", at)
 		}

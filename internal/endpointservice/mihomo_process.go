@@ -242,7 +242,9 @@ func (p *mihomoProcess) check(ctx context.Context, args ...string) (string, erro
 		}
 	case <-ctx.Done():
 		_ = kill()
-		<-done
+		if waitErr := <-done; waitErr != nil && !errors.As(waitErr, new(*exec.ExitError)) {
+			return "", errors.New("mihomo binary check failed to reap process")
+		}
 		return "", errors.New("mihomo binary check timed out")
 	}
 

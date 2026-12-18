@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/opensoha/soha/contracts/proxytransport"
 )
 
@@ -242,7 +243,7 @@ func (c *MihomoController) installSOCKSBridge(g *mihomoEgress, configuration *Mi
 						}
 						udp, ok := raw.(*net.UDPConn)
 						if !ok {
-							raw.Close()
+							cleanup.Close(raw)
 							return nil, errors.New("native UDP socket unavailable")
 						}
 						return udp, nil

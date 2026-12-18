@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/zalando/go-keyring"
 )
 
@@ -675,7 +676,7 @@ func (h *appHost) getJSON(ctx context.Context, target *url.URL, path string, out
 	if err != nil {
 		return 0, err
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusServiceUnavailable {
 		return response.StatusCode, nil
 	}

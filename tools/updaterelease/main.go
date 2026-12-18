@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/appidentity"
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/totallygamerjet/bsdiff"
 	"golang.org/x/mod/semver"
 )
@@ -416,10 +417,10 @@ func verifyReleaseWithOptions(directory string, publicKey ed25519.PublicKey, pre
 			return fmt.Errorf("apply Windows delta: %w", err)
 		}
 		if int64(len(newBytes)) != windows.Full.Size || hexDigest(newBytes) != windows.Full.SHA256 {
-			return errors.New("Windows delta reconstruction does not match the full executable")
+			return errors.New("generated Windows delta reconstruction does not match the full executable")
 		}
 		if delta.Size*100 >= windows.Full.Size*80 {
-			return errors.New("Windows delta is not smaller than 80% of the full executable")
+			return errors.New("generated Windows delta is not smaller than 80% of the full executable")
 		}
 	}
 
@@ -665,7 +666,7 @@ func verifyChecksums(directory string) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	expected := map[string]string{}
 	scanner := bufio.NewScanner(io.LimitReader(file, maxManifestSize+1))
 	for scanner.Scan() {
@@ -712,7 +713,7 @@ func verifyAppZIP(filePath string) error {
 	if err != nil {
 		return fmt.Errorf("open macOS update zip: %w", err)
 	}
-	defer archive.Close()
+	defer cleanup.Close(archive)
 	if len(archive.File) == 0 {
 		return errors.New("macOS update zip is empty")
 	}
@@ -783,7 +784,7 @@ func checkPlistVersion(filePath, expected string) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	decoder := xml.NewDecoder(file)
 	wanted := map[string]bool{"CFBundleShortVersionString": false, "CFBundleVersion": false}
 	currentKey := ""
@@ -886,7 +887,7 @@ func digestFile(filePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	digest := sha256.New()
 	if _, err := io.Copy(digest, file); err != nil {
 		return "", err
@@ -899,7 +900,7 @@ func readLimited(filePath string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	payload, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, err

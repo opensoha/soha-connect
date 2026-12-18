@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 func TestAppHostDesktopAuthCompletesThroughSystemBrowser(t *testing.T) {
@@ -78,7 +80,7 @@ func TestAppHostDesktopAuthCompletesThroughSystemBrowser(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer response.Body.Close()
+		defer cleanup.Close(response.Body)
 		if response.StatusCode != http.StatusOK {
 			t.Fatalf("browser callback status = %d", response.StatusCode)
 		}

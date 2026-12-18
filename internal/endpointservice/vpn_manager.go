@@ -40,7 +40,7 @@ func (manager *Manager) connectManaged(ctx context.Context, input ConnectInput) 
 		return manager.Status(), errors.New("disconnect and finish cleanup before reconnecting")
 	}
 	login := manager.currentVPNLogin()
-	if manager.options.RequireManagedLogin && !(manager.hasManagedLogin(manager.now().UTC()) && manager.sameVPNLogin(login)) {
+	if manager.options.RequireManagedLogin && (!manager.hasManagedLogin(manager.now().UTC()) || !manager.sameVPNLogin(login)) {
 		return manager.Status(), errors.New("managed VPN login is unavailable")
 	}
 	if input.RecoverySessionID != "" && (input.RecoverySessionID != recovery.sessionID || !manager.vpnRecoveryAvailable(recovery)) {

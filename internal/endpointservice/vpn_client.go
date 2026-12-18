@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 func validManagedRequest(request VPNManagedConnectRequest) bool {
@@ -141,7 +143,7 @@ func (c *ControlClient) probeVPNOnce(ctx context.Context, d VPNProbeDescriptor, 
 	if err != nil {
 		return 0, false
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	_, readErr := io.Copy(io.Discard, io.LimitReader(response.Body, 1))
 	return float64(time.Since(started)) / float64(time.Millisecond), response.StatusCode == http.StatusNoContent && readErr == nil
 }
@@ -166,7 +168,7 @@ func (c *TelemetryClient) VPNProbe(ctx context.Context, probe VPNProbeBatch) err
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	if response.StatusCode != http.StatusAccepted {
 		return errors.New("VPN probe telemetry was not accepted")

@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 const (
@@ -957,7 +959,7 @@ func (controller *MihomoController) request(ctx context.Context, method, path st
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	if response.StatusCode != expectedStatus {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		return fmt.Errorf("mihomo controller returned HTTP %d", response.StatusCode)

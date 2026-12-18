@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 // Every native socket belongs to one verified network generation. No executor
@@ -239,7 +241,7 @@ func (g *nativeGuard) DialPinned(ctx context.Context, network string, remote net
 		}
 		g.mu.Unlock()
 		if !valid {
-			c.Close()
+			cleanup.Close(c)
 			return nil, errors.New("native egress changed while connecting")
 		}
 		return c, nil
@@ -307,12 +309,12 @@ func (g *nativeGuard) DialPinned(ctx context.Context, network string, remote net
 	}
 	local, localErr := netip.ParseAddrPort(c.LocalAddr().String())
 	if localErr != nil || !exit.Source.IsValid() || local.Addr().WithZone("") != exit.Source.WithZone("") {
-		c.Close()
+		cleanup.Close(c)
 		return nil, errors.New("native source changed")
 	}
 	actual, e := netip.ParseAddrPort(c.RemoteAddr().String())
 	if e != nil || actual != remote {
-		c.Close()
+		cleanup.Close(c)
 		return nil, errors.New("native remote changed")
 	}
 	g.mu.Lock()
@@ -325,7 +327,7 @@ func (g *nativeGuard) DialPinned(ctx context.Context, network string, remote net
 	}
 	g.mu.Unlock()
 	if !valid {
-		c.Close()
+		cleanup.Close(c)
 		return nil, errors.New("native generation invalidated")
 	}
 	return c, nil
@@ -401,7 +403,7 @@ func (g *nativeGuard) dialInternal(ctx context.Context, network string, endpoint
 	}
 	actual, e := netip.ParseAddrPort(c.RemoteAddr().String())
 	if e != nil || actual != endpoint {
-		c.Close()
+		cleanup.Close(c)
 		return nil, errors.New("internal endpoint changed")
 	}
 	g.mu.Lock()
@@ -411,7 +413,7 @@ func (g *nativeGuard) dialInternal(ctx context.Context, network string, endpoint
 	}
 	g.mu.Unlock()
 	if !valid {
-		c.Close()
+		cleanup.Close(c)
 		return nil, errors.New("native internal generation changed")
 	}
 	return c, nil
@@ -438,7 +440,7 @@ func (g *nativeGuard) expireUIScope(lease *atomic.Int64) {
 		closeGate()
 	}
 	for c := range sockets {
-		c.Close()
+		cleanup.Close(c)
 	}
 	for _, t := range clients {
 		t.CloseIdleConnections()
@@ -493,7 +495,7 @@ func (g *nativeGuard) expireLease(expected *nativeEgressBinding) {
 		closeGate()
 	}
 	for c := range sockets {
-		c.Close()
+		cleanup.Close(c)
 	}
 	for _, t := range clients {
 		t.CloseIdleConnections()

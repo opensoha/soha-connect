@@ -68,7 +68,7 @@ func TestNativeInterceptionDNSValidatesUpstreamIdentityAndQuestion(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer server.Close()
+	defer closeFixture(t, server)
 	remote := server.LocalAddr().(*net.UDPAddr).AddrPort()
 	go func() {
 		buf := make([]byte, 4096)

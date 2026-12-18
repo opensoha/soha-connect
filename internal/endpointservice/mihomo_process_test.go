@@ -103,7 +103,7 @@ func TestOwnedMihomoRejectsUnsafeStart(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer l.Close()
+				defer closeFixture(t, l)
 			case "check_failure":
 				raw := []byte("#!/bin/sh\nif [ \"$1\" = -v ]; then echo fixture-v1; exit 0; fi\nexit 1\n")
 				if err := os.WriteFile(p.config.Binary, raw, 0700); err != nil {

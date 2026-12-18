@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
 	"github.com/opensoha/soha/contracts/proxytransport"
 	"go.yaml.in/yaml/v3"
@@ -123,7 +124,7 @@ func (r *realAppCountTransport) RoundTrip(q *http.Request) (*http.Response, erro
 					} `json:"history"`
 				}
 				decodeErr := json.NewDecoder(io.LimitReader(historyResponse.Body, 4096)).Decode(&history)
-				historyResponse.Body.Close()
+				cleanup.Close(historyResponse.Body)
 				encoded, _ := json.Marshal(history)
 				r.delayReasons = append(r.delayReasons, fmt.Sprintf("history status=%d decode=%T %s", historyResponse.StatusCode, decodeErr, encoded))
 			}
@@ -146,7 +147,7 @@ func realAppPort(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer closeFixture(t, l)
 	return l.Addr().(*net.TCPAddr).Port
 }
 
@@ -183,17 +184,19 @@ func realAppSource(t *testing.T, id, ip, sourcePassword string, until time.Time)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { listener.Close() })
+		t.Cleanup(func() { closeFixture(t, listener) })
 		go func() {
 			for {
 				c, err := listener.Accept()
 				if err != nil {
 					return
 				}
-				t.Cleanup(func() { c.Close() })
+				t.Cleanup(func() { closeFixture(t, c) })
 				go func() {
-					defer c.Close()
-					c.SetDeadline(until)
+					defer closeFixture(t, c)
+					if err := c.SetDeadline(until); err != nil {
+						t.Errorf("fixture c.SetDeadline: %v", err)
+					}
 					var head [2]byte
 					if _, err := io.ReadFull(c, head[:]); err != nil || head[0] != 5 {
 						return
@@ -221,7 +224,9 @@ func realAppSource(t *testing.T, id, ip, sourcePassword string, until time.Time)
 					if _, err := io.ReadFull(c, password); err != nil || string(user) != "fixture" || string(password) != sourcePassword {
 						return
 					}
-					c.Write([]byte{1, 0})
+					if _, err := c.Write([]byte{1, 0}); err != nil {
+						t.Errorf("fixture c.Write: %v", err)
+					}
 					var request [4]byte
 					if _, err := io.ReadFull(c, request[:]); err != nil || request[0] != 5 {
 						return
@@ -244,7 +249,9 @@ func realAppSource(t *testing.T, id, ip, sourcePassword string, until time.Time)
 						return
 					}
 					if request[1] == 1 {
-						c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+						if _, err := c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+							t.Errorf("fixture c.Write: %v", err)
+						}
 						buffer := make([]byte, 65507)
 						for {
 							n, err := c.Read(buffer)
@@ -265,8 +272,10 @@ func realAppSource(t *testing.T, id, ip, sourcePassword string, until time.Time)
 					if err != nil {
 						return
 					}
-					defer socket.Close()
-					socket.SetDeadline(until)
+					defer closeFixture(t, socket)
+					if err := socket.SetDeadline(until); err != nil {
+						t.Errorf("fixture socket.SetDeadline: %v", err)
+					}
 					relay := socket.LocalAddr().(*net.UDPAddr)
 					if bad := u.badRelay.Load(); bad != nil {
 						relay = bad
@@ -297,8 +306,10 @@ func realAppSource(t *testing.T, id, ip, sourcePassword string, until time.Time)
 							}
 						}
 					}()
-					io.Copy(io.Discard, c)
-					socket.Close()
+					if _, err := io.Copy(io.Discard, c); err != nil && !errors.Is(err, net.ErrClosed) {
+						t.Logf("fixture stream ended: %v", err)
+					}
+					closeFixture(t, socket)
 					<-done
 				}()
 			}
@@ -324,14 +335,14 @@ func TestRealAppSourceFixtureAuthentication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { connection.Close() })
+			t.Cleanup(func() { closeFixture(t, connection) })
 			realAppEcho(t, connection, id, false)
 			denied, err := proxy.SOCKS5("tcp", source.loopback, &proxy.Auth{User: "fixture", Password: randomID()}, &net.Dialer{Timeout: time.Second})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if connection, err := denied.Dial("tcp", "203.0.113.1:443"); err == nil {
-				connection.Close()
+				closeFixture(t, connection)
 				t.Fatal("source accepted another scenario's credential")
 			}
 		})
@@ -354,7 +365,7 @@ func realAppTCP(t *testing.T, address, user, secret string) net.Conn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { c.Close() })
+	t.Cleanup(func() { closeFixture(t, c) })
 	return c
 }
 
@@ -366,7 +377,7 @@ type realAppNativePacket struct {
 	header  []byte
 }
 
-func (c *realAppNativePacket) Close() error { c.control.Close(); return c.UDPConn.Close() }
+func (c *realAppNativePacket) Close() error { return errors.Join(c.control.Close(), c.UDPConn.Close()) }
 func (c *realAppNativePacket) Write(b []byte) (int, error) {
 	header := c.header
 	_, err := c.UDPConn.Write(append(header, b...))
@@ -396,17 +407,23 @@ func realAppNativeUDP(t *testing.T, address string, portOption ...int) net.Conn 
 	if err != nil {
 		t.Fatal(err)
 	}
-	control.SetDeadline(time.Now().Add(time.Second))
-	control.Write([]byte{5, 1, 0})
+	if err := control.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Errorf("fixture control.SetDeadline: %v", err)
+	}
+	if _, err := control.Write([]byte{5, 1, 0}); err != nil {
+		t.Errorf("fixture control.Write: %v", err)
+	}
 	var method [2]byte
 	if _, err = io.ReadFull(control, method[:]); err != nil || method != [2]byte{5, 0} {
-		control.Close()
+		closeFixture(t, control)
 		t.Fatal("native SOCKS no-auth handshake failed")
 	}
-	control.Write([]byte{5, 3, 0, 1, 0, 0, 0, 0, 0, 0})
+	if _, err := control.Write([]byte{5, 3, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+		t.Errorf("fixture control.Write: %v", err)
+	}
 	var reply [10]byte
 	if _, err = io.ReadFull(control, reply[:]); err != nil || !bytes.Equal(reply[:4], []byte{5, 0, 0, 1}) {
-		control.Close()
+		closeFixture(t, control)
 		t.Fatal("native UDP association failed")
 	}
 	host := net.IP(reply[4:8])
@@ -414,24 +431,28 @@ func realAppNativeUDP(t *testing.T, address string, portOption ...int) net.Conn 
 		host = net.ParseIP("127.0.0.1")
 	}
 	if !host.IsLoopback() {
-		control.Close()
+		closeFixture(t, control)
 		t.Fatal("native relay outside owned loopback")
 	}
 	relay := &net.UDPAddr{IP: host, Port: int(reply[8])<<8 | int(reply[9])}
 	socket, err := net.DialUDP("udp4", nil, relay)
 	if err != nil {
-		control.Close()
+		closeFixture(t, control)
 		t.Fatal(err)
 	}
-	control.SetDeadline(time.Time{})
+	if err := control.SetDeadline(time.Time{}); err != nil {
+		t.Errorf("fixture control.SetDeadline: %v", err)
+	}
 	c := &realAppNativePacket{UDPConn: socket, control: control, header: []byte{0, 0, 0, 1, 8, 8, 8, 8, byte(port >> 8), byte(port)}}
-	t.Cleanup(func() { c.Close() })
+	t.Cleanup(func() { closeFixture(t, c) })
 	return c
 }
 
 func realAppEcho(t *testing.T, c net.Conn, id string, packet bool) {
 	t.Helper()
-	c.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := c.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Errorf("fixture c.SetDeadline: %v", err)
+	}
 	payload := []byte("proof")
 	if _, err := c.Write(payload); err != nil {
 		t.Fatal(err)
@@ -447,11 +468,15 @@ func realAppEcho(t *testing.T, c net.Conn, id string, packet bool) {
 	if err != nil || !bytes.Equal(b[:n], append([]byte(id+":"), payload...)) {
 		t.Fatalf("identified %s echo failed packet=%v n=%d err=%v", id, packet, n, err)
 	}
-	c.SetDeadline(time.Time{})
+	if err := c.SetDeadline(time.Time{}); err != nil {
+		t.Errorf("fixture c.SetDeadline: %v", err)
+	}
 }
 func realAppDenied(t *testing.T, c net.Conn) {
 	t.Helper()
-	c.SetDeadline(time.Now().Add(120 * time.Millisecond))
+	if err := c.SetDeadline(time.Now().Add(120 * time.Millisecond)); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("set denial probe deadline: %v", err)
+	}
 	_, _ = c.Write([]byte("denied"))
 	if _, err := c.Read(make([]byte, 64)); err == nil {
 		t.Fatal("unauthorized data returned")
@@ -611,7 +636,9 @@ func realAppVisibleClose(t *testing.T, e *CoordinatedExecutor, c *MihomoControll
 	if transport.deletes.Load() != deletes+1 {
 		t.Fatal("visible close did not issue exactly one native DELETE")
 	}
-	extra.SetReadDeadline(time.Now().Add(time.Second))
+	if err := extra.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Errorf("fixture extra.SetReadDeadline: %v", err)
+	}
 	if _, err := extra.Read(make([]byte, 1)); err == nil || isTimeout(err) {
 		t.Fatal("visible B close did not close its stream")
 	}
@@ -643,7 +670,7 @@ func realAppEngineScenario(t *testing.T, binary, digest, version, mode string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { witness.Close() })
+		t.Cleanup(func() { closeFixture(t, witness) })
 		aSource.badRelay.Store(witness.LocalAddr().(*net.UDPAddr))
 		go func() {
 			b := make([]byte, 65507)
@@ -679,7 +706,7 @@ func realAppEngineScenario(t *testing.T, binary, digest, version, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tcpHandler.Close()
+	defer closeFixture(t, tcpHandler)
 	var packetDials, packetRequests atomic.Int64
 	packetHandler, err := proxytransport.NewPacketHandler(credentials, func(ctx context.Context, user, target string) (net.Conn, error) {
 		packetDials.Add(1)
@@ -692,7 +719,7 @@ func realAppEngineScenario(t *testing.T, binary, digest, version, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer packetHandler.Close()
+	defer closeFixture(t, packetHandler)
 	relay := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if len(r.Header.Values("Soha-Transport")) != 0 {
 			packetRequests.Add(1)
@@ -726,7 +753,11 @@ func realAppEngineScenario(t *testing.T, binary, digest, version, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer e.Disable(context.Background())
+	defer func() {
+		if err := e.Disable(context.Background()); err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	}()
 	defer func() {
 		if t.Failed() {
 			if controller.egress != nil {
@@ -788,7 +819,9 @@ func realAppEngineScenario(t *testing.T, binary, digest, version, mode string) {
 	aNativeUDP := realAppNativeUDP(t, native)
 	if os.Getenv("SOHA_REAL_UDP_DIAG") == "1" {
 		probe := func(c net.Conn, payload, expected []byte, label string) {
-			c.SetDeadline(time.Now().Add(500 * time.Millisecond))
+			if err := c.SetDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
+				t.Errorf("fixture c.SetDeadline: %v", err)
+			}
 			_, writeErr := c.Write(payload)
 			b := make([]byte, 4096)
 			n, readErr := c.Read(b)
@@ -834,7 +867,7 @@ func realAppEngineScenario(t *testing.T, binary, digest, version, mode string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { c.Close() })
+		t.Cleanup(func() { closeFixture(t, c) })
 		return c
 	}
 	aUDP, bUDP := udp("node-a", "8.8.8.8:53"), udp("node-b", "8.8.8.8:53")
@@ -844,7 +877,7 @@ func realAppEngineScenario(t *testing.T, binary, digest, version, mode string) {
 	for _, target := range []string{"10.1.1.1:53", "9.9.9.9:53"} {
 		denied := udp("node-b", target)
 		realAppDenied(t, denied)
-		denied.Close()
+		closeFixture(t, denied)
 	}
 	if aSource.packets.Load()+bSource.packets.Load() != count {
 		t.Fatal("denied packet reached upstream")
@@ -857,7 +890,9 @@ func realAppEngineScenario(t *testing.T, binary, digest, version, mode string) {
 	if after.PID != before.PID || after.ProcessEpoch != before.ProcessEpoch || transport.puts.Load() != puts || controller.egress != gate {
 		t.Fatal("narrow restarted/reloaded engine or gate")
 	}
-	aTCP.SetReadDeadline(time.Now().Add(time.Second))
+	if err := aTCP.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Errorf("fixture aTCP.SetReadDeadline: %v", err)
+	}
 	if _, err := aTCP.Read(make([]byte, 1)); err == nil || isTimeout(err) {
 		t.Fatal("revoked TCP A not closed")
 	}
@@ -911,7 +946,7 @@ func realAppEngineScenario(t *testing.T, binary, digest, version, mode string) {
 	for _, address := range []string{native, front, fmt.Sprintf("127.0.0.1:%d", config.ControllerPort)} {
 		c, err := net.DialTimeout("tcp", address, 100*time.Millisecond)
 		if err == nil {
-			c.Close()
+			closeFixture(t, c)
 			t.Fatalf("stop left listener %s", address)
 		}
 	}

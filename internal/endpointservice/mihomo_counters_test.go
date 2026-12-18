@@ -97,7 +97,7 @@ func internalItem(id string, port int) nativeConnection {
 func counterPayload(t *testing.T, gate *mihomoEgress, packet, counted bool, up, down int) {
 	t.Helper()
 	a, b := net.Pipe()
-	var conn, peer net.Conn = a, b
+	var conn, peer = a, b
 	if packet {
 		var err error
 		conn, err = proxytransport.NewPacketConn(a, time.Now().Add(time.Minute))
@@ -116,8 +116,8 @@ func counterPayload(t *testing.T, gate *mihomoEgress, packet, counted bool, up, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tracked.Close()
-	defer peer.Close()
+	defer closeFixture(t, tracked)
+	defer closeFixture(t, peer)
 	done := make(chan error, 1)
 	go func() {
 		buffer := make([]byte, up)

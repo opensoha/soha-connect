@@ -54,7 +54,7 @@ func validateAppInstanceOptions(profile, networkMode string) error {
 			return errors.New("SOHA_APP_PROFILE must start with a lowercase letter and contain at most 48 lowercase letters, digits or hyphens")
 		}
 		for _, character := range profile {
-			if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-') {
+			if (character < 'a' || character > 'z') && (character < '0' || character > '9') && character != '-' {
 				return errors.New("SOHA_APP_PROFILE contains an invalid character")
 			}
 		}

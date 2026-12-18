@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type nativeEnginePlan struct {
@@ -1312,14 +1314,14 @@ func (e *CoordinatedExecutor) previewInterception(ctx context.Context, connectio
 	peer, err := e.authenticateInterception(ctx, connection)
 	if err == nil && (peer.session == nil || peer.pid == 0 || peer.owner != peer.session.Owner()) {
 		if peer.session != nil {
-			peer.session.Close()
+			cleanup.Close(peer.session)
 		}
 		return status
 	}
 	if err != nil {
 		return status
 	}
-	defer peer.session.Close()
+	defer cleanup.Close(peer.session)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	snapshot, err := e.native.platform.Snapshot(ctx, peer.session)

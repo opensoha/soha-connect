@@ -23,6 +23,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type nativeStageAPI struct {
@@ -51,7 +53,9 @@ func (a *nativeStageAPI) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/version" {
-		json.NewEncoder(w).Encode(map[string]any{"version": nativeMihomoVersion, "meta": true})
+		if err := json.NewEncoder(w).Encode(map[string]any{"version": nativeMihomoVersion, "meta": true}); err != nil {
+			return
+		}
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/configs" {
@@ -65,7 +69,9 @@ func (a *nativeStageAPI) serve(w http.ResponseWriter, r *http.Request) {
 		var fields map[string]any
 		_ = json.Unmarshal(raw, &fields)
 		fields["dns-mode"] = tun.DNSMode
-		json.NewEncoder(w).Encode(map[string]any{"mixed-port": d.MixedPort, "port": d.HTTPPort, "socks-port": d.SOCKSPort, "redir-port": d.RedirectPort, "tproxy-port": d.TProxyPort, "mode": d.Mode, "allow-lan": d.AllowLAN, "bind-address": d.BindAddress, "ipv6": d.IPv6, "tun": fields})
+		if err := json.NewEncoder(w).Encode(map[string]any{"mixed-port": d.MixedPort, "port": d.HTTPPort, "socks-port": d.SOCKSPort, "redir-port": d.RedirectPort, "tproxy-port": d.TProxyPort, "mode": d.Mode, "allow-lan": d.AllowLAN, "bind-address": d.BindAddress, "ipv6": d.IPv6, "tun": fields}); err != nil {
+			return
+		}
 		return
 	}
 	if r.Method == "PATCH" && r.URL.Path == "/configs" {
@@ -140,7 +146,7 @@ func (a *nativeStageAPI) serve(w http.ResponseWriter, r *http.Request) {
 			if hijack, ok := w.(http.Hijacker); ok {
 				conn, _, err := hijack.Hijack()
 				if err == nil {
-					conn.Close()
+					cleanup.Close(conn)
 				}
 			}
 			return
@@ -243,7 +249,16 @@ func nativeStageFixture(t *testing.T) (*CoordinatedExecutor, *MihomoController, 
 		t.Fatal(outcome)
 	}
 	api.journal = e.native.path
-	t.Cleanup(func() { api.native.Store(false); e.Disable(context.Background()) })
+	t.Cleanup(func() {
+		api.native.Store(false)
+		// The rebound fixture owns teardown because the replacement controller is untrusted.
+		if e.native.status.CleanupPending && p.dialErr != nil {
+			return
+		}
+		if err := e.Disable(context.Background()); err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	})
 	return e, controller, p, api, peer, desired
 }
 func TestNativeInterceptionQuiescePlanBeforeNativePUTAndOrdinaryRestore(t *testing.T) {

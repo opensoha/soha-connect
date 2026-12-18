@@ -13,8 +13,10 @@ func parseEAPP256Blob(raw []byte) (*ecdsa.PublicKey, error) {
 	if len(raw) != 72 || binary.LittleEndian.Uint32(raw[:4]) != 0x31534345 || binary.LittleEndian.Uint32(raw[4:8]) != 32 {
 		return nil, errors.New("CNG EAP public key is not P-256")
 	}
-	key := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(raw[8:40]), Y: new(big.Int).SetBytes(raw[40:])}
-	if !key.Curve.IsOnCurve(key.X, key.Y) {
+	point := [65]byte{4}
+	copy(point[1:], raw[8:])
+	key, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point[:])
+	if err != nil {
 		return nil, errors.New("CNG EAP public point is invalid")
 	}
 	return key, nil

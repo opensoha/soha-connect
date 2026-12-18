@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 const maxSoftwarePackageSize int64 = 4 << 30
@@ -62,7 +64,7 @@ func (catalog fileSoftwareCatalog) List(ctx context.Context, _ string) ([]softwa
 	if err != nil {
 		return nil, fmt.Errorf("open catalog: %w", err)
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	info, err := file.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("stat catalog: %w", err)
@@ -191,7 +193,7 @@ func (catalog *serverSoftwareCatalog) listPage(ctx context.Context, authorizatio
 	if err != nil {
 		return nil, "", fmt.Errorf("load server software catalog: %w", err)
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	if response.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("load server software catalog: unexpected status %d", response.StatusCode)
 	}
@@ -526,7 +528,7 @@ func (library *softwareLibrary) download(ctx context.Context, taskID string, ite
 		_ = file.Close()
 		return "", err
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	if response.StatusCode != http.StatusOK {
 		_ = file.Close()
 		return "", fmt.Errorf("unexpected download status %d", response.StatusCode)
@@ -665,7 +667,7 @@ func validateSoftwareArtifact(artifact softwareArtifact) error {
 		return errors.New("download URL is too long")
 	}
 	parsed, err := url.Parse(artifact.URL)
-	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || parsed.Scheme != "https" && !(artifact.TrustedSource && parsed.Scheme == "http") {
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || parsed.Scheme != "https" && (!artifact.TrustedSource || parsed.Scheme != "http") {
 		return errors.New("download URL must be HTTPS without credentials or fragment")
 	}
 	return nil

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -42,7 +43,7 @@ func main() {
 	if err != nil {
 		appLog.Warn("file logging unavailable", "component", "startup", "event", "app.logging.file_unavailable", "error", err, "error_type", logErrorType(err))
 	} else {
-		defer logCloser.Close()
+		defer cleanup.Close(logCloser)
 	}
 	appLog.Info("application started", "component", "startup", "event", "app.started", "platform", runtime.GOOS, "arch", runtime.GOARCH)
 	config := newConfigStore(configPath)

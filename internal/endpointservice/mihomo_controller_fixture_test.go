@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -192,7 +193,7 @@ func (f *mihomoControllerFixture) probe(r *http.Request) bool {
 		if err != nil {
 			return false
 		}
-		defer response.Body.Close()
+		defer cleanup.Close(response.Body)
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		return response.StatusCode == http.StatusNoContent
 	}

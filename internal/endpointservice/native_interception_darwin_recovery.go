@@ -17,6 +17,9 @@ int ni_recovery_controller(unsigned int,int,const void *,unsigned short,const vo
 import "C"
 
 import (
+	"github.com/opensoha/soha-connect/internal/cleanup"
+	"log/slog"
+
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -346,14 +349,21 @@ func darwinRecoveryVerifyFiles(proof nativeOwnedProcessProof) (darwinRecoveryFil
 	if err != nil {
 		return result, err
 	}
-	defer func() { unix.Close(fd) }()
+	defer func() {
+		if err := unix.Close(fd); err != nil {
+			slog.Warn("failed to close native descriptor")
+		}
+	}()
 	parts := strings.Split(strings.TrimPrefix(proof.LaunchDirectory, "/"), "/")
 	for i, part := range parts {
 		next, err := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
 			return result, err
 		}
-		unix.Close(fd)
+		if err := unix.Close(fd); err != nil {
+			fd = next
+			return result, err
+		}
 		fd = next
 		var st unix.Stat_t
 		if err = unix.Fstat(fd, &st); err != nil {
@@ -362,7 +372,7 @@ func darwinRecoveryVerifyFiles(proof nativeOwnedProcessProof) (darwinRecoveryFil
 		if st.Uid != 0 && st.Uid != uint32(os.Geteuid()) {
 			return result, errDarwinRecovery
 		}
-		if st.Mode&0022 != 0 && !(st.Mode&unix.S_ISVTX != 0 && st.Uid == 0) {
+		if st.Mode&0022 != 0 && (st.Mode&unix.S_ISVTX == 0 || st.Uid != 0) {
 			return result, errDarwinRecovery
 		}
 		if i == len(parts)-1 {
@@ -378,7 +388,7 @@ func darwinRecoveryVerifyFiles(proof nativeOwnedProcessProof) (darwinRecoveryFil
 		return result, err
 	}
 	file := os.NewFile(uintptr(binaryFD), proof.ExecutablePath)
-	defer file.Close()
+	defer cleanup.Close(file)
 	var before unix.Stat_t
 	if err = unix.Fstat(binaryFD, &before); err != nil {
 		return result, err
@@ -553,7 +563,7 @@ func (p *darwinNativePlatform) DialOwnedController(ctx context.Context, session 
 	raw, err := c.dialController(ctx, endpoint)
 	if err != nil {
 		if raw != nil {
-			raw.Close()
+			cleanup.Close(raw)
 		}
 		if ctx.Err() != nil {
 			return nil, false, ctx.Err()
@@ -572,7 +582,7 @@ func (p *darwinNativePlatform) DialOwnedController(ctx context.Context, session 
 	client, localErr := darwinControllerEndpoint(raw.LocalAddr())
 	owned.client = client
 	if remoteErr != nil || localErr != nil || remote != endpoint || client.Addr().Is4() != endpoint.Addr().Is4() {
-		raw.Close()
+		cleanup.Close(raw)
 		return nil, false, errDarwinRecovery
 	}
 	// A successful handshake may precede accept(), so only "not yet present"
@@ -586,7 +596,7 @@ func (p *darwinNativePlatform) DialOwnedController(ctx context.Context, session 
 		gone, checkErr := darwinControllerGone(c, record.Proof.PID, saved, port)
 		if gone {
 			cancelTuple()
-			raw.Close()
+			cleanup.Close(raw)
 			return nil, true, nil
 		}
 		if checkErr != nil {
@@ -603,7 +613,7 @@ func (p *darwinNativePlatform) DialOwnedController(ctx context.Context, session 
 		err = owned.validate()
 	}
 	if err != nil {
-		raw.Close()
+		cleanup.Close(raw)
 		if ctx.Err() != nil {
 			return nil, false, ctx.Err()
 		}
@@ -615,11 +625,11 @@ func (p *darwinNativePlatform) DialOwnedController(ctx context.Context, session 
 	}
 	// Register cancellation before publishing; Close owns the task right from now on.
 	owned.portMu.Lock()
-	owned.stop = context.AfterFunc(ctx, func() { owned.Close() })
+	owned.stop = context.AfterFunc(ctx, func() { cleanup.Close(owned) })
 	transferred = true
 	owned.portMu.Unlock()
 	if ctx.Err() != nil {
-		owned.Close()
+		cleanup.Close(owned)
 		return nil, false, ctx.Err()
 	}
 	return owned, false, nil
@@ -680,7 +690,7 @@ func (c *darwinOwnedControllerConn) Write(data []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if err := c.validate(); err != nil {
-		c.Close()
+		cleanup.Close(c)
 		return 0, err
 	}
 	if c.closed.Load() {
@@ -688,14 +698,14 @@ func (c *darwinOwnedControllerConn) Write(data []byte) (int, error) {
 	}
 	n, err := c.raw.Write(data)
 	if err != nil {
-		c.Close()
+		cleanup.Close(c)
 	}
 	return n, err
 }
 func (c *darwinOwnedControllerConn) Read(data []byte) (int, error) {
 	n, err := c.raw.Read(data)
 	if err != nil {
-		c.Close()
+		cleanup.Close(c)
 	}
 	return n, err
 }

@@ -23,7 +23,7 @@ func EnrollmentCompleted(path, enrollmentID string) (bool, error) {
 	return stored == enrollmentID, nil
 }
 
-func RecordEnrollment(path, enrollmentID string) error {
+func RecordEnrollment(path, enrollmentID string) (saveErr error) {
 	if !filepath.IsAbs(path) || !identifierPattern.MatchString(enrollmentID) {
 		return errors.New("endpoint enrollment marker parameters are invalid")
 	}
@@ -39,7 +39,7 @@ func RecordEnrollment(path, enrollmentID string) error {
 		return err
 	}
 	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
+	defer removeStateTemp(temporaryPath, &saveErr)
 	if err := temporary.Chmod(0o600); err != nil {
 		_ = temporary.Close()
 		return err
@@ -59,4 +59,13 @@ func RecordEnrollment(path, enrollmentID string) error {
 		return err
 	}
 	return os.Rename(temporaryPath, path)
+}
+
+func removeStateTemp(path string, saveErr *error) {
+	if *saveErr == nil {
+		return
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		*saveErr = errors.Join(*saveErr, err)
+	}
 }

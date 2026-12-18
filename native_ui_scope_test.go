@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type scopeTestSink struct {
@@ -41,7 +43,9 @@ func TestNativeUIScopeVerifiedResponses(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Set-Cookie", refreshCookieName+"=private-refresh; HttpOnly; Path=/api/v1/auth")
 		w.WriteHeader(int(status.Load()))
-		fmt.Fprintf(w, `{"data":{"user":{"userId":%q},"tokens":{"accessToken":"private-access","refreshToken":"private-refresh"}}}`, user.Load().(string))
+		if _, err := fmt.Fprintf(w, `{"data":{"user":{"userId":%q},"tokens":{"accessToken":"private-access","refreshToken":"private-refresh"}}}`, user.Load().(string)); err != nil {
+			t.Errorf("fixture fmt.Fprintf: %v", err)
+		}
 	}))
 	defer upstream.Close()
 	host, err := newAppHost(http.NotFoundHandler(), upstream.URL, nil, false, "test", AppInfo{}, newMemoryKeyring())
@@ -126,7 +130,9 @@ func TestNativeUIScopeLateSameTargetAuthCannotRestoreCredentials(t *testing.T) {
 				close(started)
 				<-release
 				w.Header().Add("Set-Cookie", refreshCookieName+"=late-refresh; HttpOnly; Path=/api/v1/auth")
-				io.WriteString(w, `{"data":{"user":{"userId":"old-account"},"tokens":{"accessToken":"late-access"}}}`)
+				if _, err := io.WriteString(w, `{"data":{"user":{"userId":"old-account"},"tokens":{"accessToken":"late-access"}}}`); err != nil {
+					t.Errorf("fixture io.WriteString: %v", err)
+				}
 			}))
 			defer upstream.Close()
 			var releaseOnce sync.Once
@@ -238,15 +244,21 @@ func TestNativeUIScopeLateProviderCannotRestoreAfterLogout(t *testing.T) {
 			<-release
 			w.Header().Add("Set-Cookie", refreshCookieName+"=late-provider; HttpOnly; Path=/api/v1/auth")
 			w.Header().Add("Set-Cookie", protocolAccessCookieName+"=late-access; HttpOnly; Path=/")
-			io.WriteString(w, `{"data":{"user":{"userId":"old-account"},"tokens":{"accessToken":"late-access"}}}`)
+			if _, err := io.WriteString(w, `{"data":{"user":{"userId":"old-account"},"tokens":{"accessToken":"late-access"}}}`); err != nil {
+				t.Errorf("fixture io.WriteString: %v", err)
+			}
 		} else {
 			var input struct {
 				Redirect string `json:"redirectUri"`
 			}
-			json.NewDecoder(r.Body).Decode(&input)
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				t.Errorf("fixture json.NewDecoder: %v", err)
+			}
 			redirect = input.Redirect
 			w.WriteHeader(http.StatusCreated)
-			fmt.Fprintf(w, `{"data":{"attemptId":"attempt-late","authorizationUrl":"%s/api/v1/auth/desktop/attempts/attempt-late/start","expiresAt":%q}}`, upstreamURL(r), time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
+			if _, err := fmt.Fprintf(w, `{"data":{"attemptId":"attempt-late","authorizationUrl":"%s/api/v1/auth/desktop/attempts/attempt-late/start","expiresAt":%q}}`, upstreamURL(r), time.Now().Add(time.Minute).UTC().Format(time.RFC3339)); err != nil {
+				t.Errorf("fixture fmt.Fprintf: %v", err)
+			}
 		}
 	}))
 	defer upstream.Close()
@@ -258,7 +270,7 @@ func TestNativeUIScopeLateProviderCannotRestoreAfterLogout(t *testing.T) {
 	host.setOpenBrowserURL(func(string) error {
 		response, err := http.Get(redirect + "?attempt=attempt-late&code=code")
 		if err == nil {
-			response.Body.Close()
+			cleanup.Close(response.Body)
 		}
 		return err
 	})
