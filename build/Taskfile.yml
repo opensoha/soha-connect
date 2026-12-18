@@ -232,12 +232,14 @@ tasks:
         set -eu
         mkdir -p ../.tmp
         candidate=$(mktemp -d ../.tmp/wails-build-assets.XXXXXXXX)
-        mkdir -p "$candidate/darwin" "$candidate/ios"
-        cp darwin/Info.plist darwin/Info.dev.plist "$candidate/darwin/"
-        cp ios/Info.plist ios/Info.dev.plist "$candidate/ios/"
-        if [ -f darwin/Assets.car ]; then cp darwin/Assets.car "$candidate/darwin/"; fi
-        wails3 update build-assets -name "{{.APP_NAME}}" -binaryname "{{.APP_NAME}}" -config config.yml -dir "$candidate"
-        printf 'Review proposed build asset updates under %s before copying them.\n' "$(cd "$candidate" && pwd -P)"
+        raw="$candidate/wails"
+        mkdir -p "$raw/darwin" "$raw/ios"
+        cp darwin/Info.plist darwin/Info.dev.plist "$raw/darwin/"
+        cp ios/Info.plist ios/Info.dev.plist "$raw/ios/"
+        if [ -f darwin/Assets.car ]; then cp darwin/Assets.car "$raw/darwin/"; fi
+        {{.LOCAL_VERIFY}} wails3 update build-assets -name "{{.APP_NAME}}" -binaryname "{{.APP_NAME}}" -config config.yml -dir "$raw"
+        python3 -B preserve_build_assets.py "$candidate"
+        printf 'Review version edits in %s/versions. Raw Wails templates in wails/ are for comparison only.\n' "$(cd "$candidate" && pwd -P)"
 
   build:server:
     summary: Builds the application in server mode (no GUI, HTTP server only)
@@ -308,7 +310,7 @@ tasks:
       - sh: docker info > /dev/null 2>&1
         msg: "Docker is required. Please install Docker first."
       - sh: test -f build/docker/Dockerfile.server
-        msg: "Dockerfile.server not found. Run 'wails3 update build-assets' to generate it."
+        msg: "Dockerfile.server not found. Restore the maintained build/docker/Dockerfile.server from source control."
 
   run:docker:
     summary: Builds and runs the Docker image

@@ -22,6 +22,7 @@ $targets = if ($Stage -eq 'binaries') {
 }
 $pfxPath = Join-Path $env:RUNNER_TEMP 'soha-release.pfx'
 $identities = @()
+$signingFailed = $false
 try {
     [IO.File]::WriteAllBytes($pfxPath, $bytes)
     $identities = @(Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $password | Where-Object HasPrivateKey)
@@ -33,7 +34,25 @@ try {
         & $signTool.FullName sign /sha1 $cert.Thumbprint /fd SHA256 /tr 'http://timestamp.digicert.com' /td SHA256 $target
         if ($LASTEXITCODE -ne 0) { throw "Signing failed for $target" }
     }
+} catch {
+    $signingFailed = $true
+    throw
 } finally {
-    Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
-    foreach ($cert in $identities) { Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -Force }
+    $cleanupErrors = @()
+    try {
+        [IO.File]::Delete($pfxPath)
+    } catch {
+        $cleanupErrors += "PFX cleanup failed: $($_.Exception.Message)"
+    }
+    foreach ($cert in $identities) {
+        try {
+            Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -Force -ErrorAction Stop
+        } catch {
+            $cleanupErrors += "Signing identity cleanup failed: $($_.Exception.Message)"
+        }
+    }
+    if ($cleanupErrors.Count) {
+        if (-not $signingFailed) { throw ($cleanupErrors -join ' / ') }
+        Write-Warning ($cleanupErrors -join ' / ') -WarningAction Continue
+    }
 }

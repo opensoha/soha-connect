@@ -3,14 +3,13 @@ package appidentity
 import "testing"
 
 func TestInstalledMacBundle(t *testing.T) {
-	for _, root := range []string{"/Applications/Soha Connect.app", "/Applications/Soha.app"} {
-		for _, item := range []struct{ path, component string }{
-			{"/Contents/MacOS/soha-app", MacUI},
-			{"/Contents/Library/Helpers/soha-app-service", MacHelper},
-		} {
-			if got := InstalledMacBundle(root+item.path, item.component); got != root {
-				t.Errorf("bundle for %q = %q, want %q", root+item.path, got, root)
-			}
+	for _, component := range []string{MacUI, MacHelper} {
+		const current = "/Applications/Soha Connect.app"
+		if got := InstalledMacBundle(current+component, component); got != current {
+			t.Errorf("unexpected bundle for %s: %q", component, got)
+		}
+		if got := InstalledMacBundle("/Applications/Soha.app"+component, component); got != "" {
+			t.Errorf("unexpected old bundle %q", got)
 		}
 	}
 	for _, path := range []string{

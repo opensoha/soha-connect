@@ -229,11 +229,13 @@ tasks:
     summary: Signs the application bundle with Developer ID
     desc: |
       Signs the Helper and then the application with the selected Developer ID Application identity.
-      Run wails3 task darwin:sign SIGNING_IDENTITY="Developer ID Application: ..."
+      Run wails3 task darwin:sign SIGNING_IDENTITY="Developer ID Application: ..." SOHA_MACOS_TEAM_ID=YOURTEAMID
     platforms: [darwin]
     deps:
       - task: package
     preconditions:
+      - sh: 'printf "%s" "$SOHA_MACOS_TEAM_ID" | grep -Eq "^[A-Z0-9]{10}$"'
+        msg: "Set SOHA_MACOS_TEAM_ID to the trusted Apple Developer Team ID."
       - sh: 'test -n "$SOHA_SIGNING_IDENTITY"'
         msg: "Set SIGNING_IDENTITY to a Developer ID Application signing identity."
     cmds:
@@ -245,13 +247,14 @@ tasks:
         codesign --force --options runtime --timestamp --sign "$SOHA_SIGNING_IDENTITY" "$app"
         MODE=production bash .github/scripts/verify-macos.sh "$app"
     env:
+      SOHA_MACOS_TEAM_ID: '{{.SOHA_MACOS_TEAM_ID | default ""}}'
       SOHA_SIGNING_IDENTITY: '{{.SIGNING_IDENTITY | default ""}}'
 
   sign:notarize:
     summary: Signs and notarizes the application bundle
     desc: |
       Signs the .app bundle and submits it for notarization.
-      Run wails3 task darwin:sign:notarize SIGNING_IDENTITY="Developer ID Application: ..." NOTARY_PROFILE="profile-name"
+      Run wails3 task darwin:sign:notarize SIGNING_IDENTITY="Developer ID Application: ..." SOHA_MACOS_TEAM_ID=YOURTEAMID NOTARY_PROFILE="profile-name"
     platforms: [darwin]
     deps:
       - task: sign

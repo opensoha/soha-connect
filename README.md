@@ -83,7 +83,7 @@ The CI workflow is configured to build a Linux `.deb`, a Windows machine-wide NS
 
 Android debug builds use a separate `com.opensoha.app.debug` ID. Set `DEVICE_ID` when multiple matching devices are online. Android release builds require `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Set these in the build environment.
 
-`wails3 task common:update:build-assets` generates candidates in `.tmp/wails-build-assets.*`. Review them before copying any changes to the maintained packaging files.
+`wails3 task common:update:build-assets` generates candidates in `.tmp/wails-build-assets.*`. Review the `versions/` directory for version-only edits. The `wails/` directory contains raw upstream templates for comparing other changes, including file associations. Copying the raw templates over the project can remove packaging customizations.
 
 ## Updates
 
@@ -105,6 +105,8 @@ The release workflow creates a draft, signs platform binaries and the Windows se
 - `SOHA_WINDOWS_CERTIFICATE_PFX_BASE64` and `SOHA_WINDOWS_CERTIFICATE_PASSWORD`
 - `SOHA_MACOS_CERTIFICATE_P12_BASE64`, `SOHA_MACOS_CERTIFICATE_PASSWORD`, and `SOHA_MACOS_SIGNING_IDENTITY`
 - `SOHA_MACOS_NOTARY_KEY_P8_BASE64`, `SOHA_MACOS_NOTARY_KEY_ID`, and `SOHA_MACOS_NOTARY_ISSUER_ID`
+
+Set `SOHA_MACOS_TEAM_ID` to the ten-character Team ID from your Apple Developer account in the `soha-connect-stable` GitHub environment variables. Use the same variable for local `darwin:sign` and `darwin:sign:notarize` tasks. Production verification checks the App and Helper against this trusted value in the bundle and both archives.
 
 The Ed25519 values are base64 encodings of a raw 32-byte public key and a raw 32-byte seed or 64-byte private key. The private key is decoded only into the runner temporary directory and is never uploaded.
 
@@ -226,14 +228,8 @@ After provisioning, run the executable registered for `SohaNetworkService` with 
 ## macOS Endpoint Network Service
 
 On macOS 13 or later, install the Developer ID-signed bundle as `/Applications/Soha Connect.app`.
-In-place updates of existing `/Applications/Soha.app` installations keep their original path.
-The managed service accepts these two exact locations and verifies the UI in its own bundle.
-To switch paths on an enrolled Mac, disable the old background service and quit the old App.
-This removes managed network profiles and local admission credentials. Keep the signed original
-at `/Applications/Soha.app` until the new service starts successfully for the same desktop user.
-On first migration the service verifies both bundles against the same Developer ID team and
-records the team for this enrollment. Retain the original if you need to roll back.
-Use the current installation path in the commands below.
+The managed network service only accepts this exact installation path. Update the bundle in place.
+It checks the desktop user, the signed App and its Helper, and the signing team for the enrollment.
 Choose **Enable network service** in Soha Connect and approve the background item in System Settings.
 The service binds the initial console desktop and stays assigned to that UID. Sign in to enroll.
 Use **Disable network service** in Soha Connect before removing the bundle. The signed App asks the running
@@ -255,7 +251,7 @@ sudo /bin/sh "/Applications/Soha Connect.app/Contents/Resources/install-network-
 sudo /bin/sh "/Applications/Soha Connect.app/Contents/Resources/install-network-service.sh"
 ```
 
-The installer checks the App signature, the Helper signature, and the protected configuration before stopping the current daemon. If startup fails, it restores the previous Helper and launch daemon and restarts the service if it was running before the upgrade. After a failed first launch, retry without the provisioning directory so the service can reuse any enrollment state it already saved. For a locally built laboratory package, pass `--development-adhoc` before the optional provisioning directory. The development option only accepts ad-hoc packages and cannot replace a Developer ID installation.
+The installer checks the App signature, the Helper signature, and the protected configuration before stopping the current daemon. The installer waits for the previous job to unload and release the IPC lock before replacing files. If startup fails, it waits for the candidate to stop before restoring the previous Helper and launch daemon. It checks readiness after restarting a previously running service. If shutdown or recovery cannot be confirmed, it retains the recovery files and reports their locations. After a failed first launch, retry without the provisioning directory so the service can reuse any enrollment state it already saved. For a locally built laboratory package, pass `--development-adhoc` before the optional provisioning directory. The development option only accepts ad-hoc packages and cannot replace a Developer ID installation.
 
 The root daemon authenticates Unix-socket peers by their OS UID; only the configured desktop user or root can issue requests. The App authenticates the server as root. A managed VPN intent contains the user's short-lived server authorization; local IPC cannot choose arbitrary routes or resources. Connection success requires a fresh WireGuard handshake and system readback. Closing the owned utun descriptor removes its routes; temporary DNS keys belong to the service's SystemConfiguration session. Route conflicts or incomplete cleanup block reconnection.
 

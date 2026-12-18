@@ -217,6 +217,13 @@ jobs:
       - name: Audit Go dependencies
         if: runner.os == 'Linux'
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+      - name: Test signing cleanup with simulated certificates
+        if: runner.os == 'Windows' && matrix.arch == 'amd64'
+        shell: pwsh
+        run: ./.github/scripts/test-sign-windows.ps1
+      - name: Test version candidates
+        if: runner.os == 'Linux'
+        run: python3 -B build/test_preserve_build_assets.py
       - name: Test packaging and recovery
         if: runner.os == 'macOS'
         run: |

@@ -248,6 +248,7 @@ jobs:
     needs: prepare
     runs-on: macos-latest
     env:
+      SOHA_MACOS_TEAM_ID: ${{ vars.SOHA_MACOS_TEAM_ID }}
       GOWORK: 'off'
       MODE: ${{ needs.prepare.outputs.mode }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -297,6 +298,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          [[ "$SOHA_MACOS_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "Invalid SOHA_MACOS_TEAM_ID" >&2; exit 1; }
           : "${MACOS_P12:?}" "${MACOS_P12_PASSWORD:?}" "${MACOS_IDENTITY:?}"
           app_path='bin/Soha Connect.app'
           keychain="${RUNNER_TEMP}/soha-release.keychain-db"
@@ -617,6 +619,7 @@ jobs:
           }
 
   verify-macos-signatures:
+    environment: soha-connect-stable
     name: Re-download and verify macOS signatures
     if: needs.prepare.outputs.channel == 'stable'
     needs: [prepare, upload]
@@ -624,6 +627,7 @@ jobs:
     permissions:
       contents: read
     env:
+      SOHA_MACOS_TEAM_ID: ${{ vars.SOHA_MACOS_TEAM_ID }}
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:

@@ -128,6 +128,11 @@ class InstallNetworkServiceTest(unittest.TestCase):
         path.write_text(
             "#!/bin/sh\n"
             f"# {team} com.opensoha.network-service\n"
+            'if [ "$1" = wait-stopped ]; then\n'
+            '  echo stopped >> "$INSTALL_FIXTURE/checks"\n'
+            '  if [ -f "$INSTALL_FIXTURE/busy-once" ]; then /bin/rm "$INSTALL_FIXTURE/busy-once"; exit 1; fi\n'
+            'fi\n'
+            'if [ "$1" = wait-ready ]; then echo ready >> "$INSTALL_FIXTURE/checks"; fi\n'
             f'case "$1" in verify-config) exit {verify} ;; wait-ready) exit {ready} ;; esac\n'
         )
         path.chmod(0o755)
@@ -159,6 +164,30 @@ class InstallNetworkServiceTest(unittest.TestCase):
         self.assertEqual((self.state / "control-key.pem").read_text(), "existing key")
         self.assertTrue((self.root / "daemon-active").exists())
 
+    def test_release_verification_pins_expected_team(self):
+        verifier = SCRIPT.parents[1].parent / ".github/scripts/verify-macos.sh"
+        app = self.app_signature.parent
+        ui = app / "Contents/MacOS/soha-app"
+        ui.parent.mkdir()
+        ui.touch(mode=0o755)
+        codesign = self.root / "codesign"
+        codesign.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{self.root / "mock.py"}" codesign "$@"\n')
+        codesign.chmod(0o755)
+
+        def verify(expected):
+            env = {**os.environ, "PATH": f"{self.root}:/usr/bin:/bin", "MODE": "production",
+                   "INSTALL_FIXTURE": str(self.root), "SOHA_MACOS_TEAM_ID": expected}
+            return subprocess.run(["/bin/bash", verifier, app], env=env, capture_output=True).returncode
+
+        self.assertEqual(verify(TEAM), 0)
+        self.assertNotEqual(verify(""), 0)
+        self.assertNotEqual(verify("bad-team"), 0)
+        self.assertNotEqual(verify(OTHER_TEAM), 0)
+        self.write_helper(self.helper, OTHER_TEAM)
+        self.assertNotEqual(verify(TEAM), 0)
+        self.app_signature.write_text(f"# {OTHER_TEAM} com.opensoha.app\n")
+        self.assertNotEqual(verify(TEAM), 0)
+
     def test_success_uses_installed_team_and_preserves_identity(self):
         self.seed_installed()
         result = self.run_install()
@@ -181,6 +210,18 @@ class InstallNetworkServiceTest(unittest.TestCase):
         self.assertNotEqual(self.run_install().returncode, 0)
         self.assertEqual(self.operations(), [])
         self.assertEqual(self.target.read_bytes(), previous_helper)
+        self.assert_preserved()
+
+    def test_old_listener_blocks_upgrade_before_replacement(self):
+        self.seed_installed()
+        previous = self.target.read_bytes()
+        self.write_helper(self.helper, ready=1)
+        (self.root / "busy-once").touch()
+        result = self.run_install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.operations(), ["bootout", "bootstrap"])
+        self.assertEqual((self.root / "checks").read_text().splitlines(), ["stopped", "stopped", "ready"])
+        self.assertEqual(self.target.read_bytes(), previous)
         self.assert_preserved()
 
     def test_bootout_failure_does_not_replace_previous_installation(self):
@@ -209,6 +250,7 @@ class InstallNetworkServiceTest(unittest.TestCase):
         result = self.run_install()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Previous network service was restored.", result.stderr)
+        self.assertEqual((self.root / "checks").read_text().splitlines(), ["stopped", "ready", "stopped", "ready"])
         self.assertEqual(self.operations(), ["bootout", "bootstrap", "bootout", "bootstrap"])
         self.assertEqual(self.target.read_bytes(), previous_helper)
         self.assert_preserved()

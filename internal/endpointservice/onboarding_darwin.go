@@ -59,14 +59,6 @@ func NewDarwinOnboardingService(directory, version, allocator string, uid uint32
 		executable:      executable,
 		publisher:       identity,
 		uid:             uid,
-		verifyLegacy: func() error {
-			legacy := appidentity.MacLegacyInstalledBundle + appidentity.MacUI
-			actual, err := filepath.EvalSymlinks(legacy)
-			if err != nil || actual != legacy {
-				return errors.New("the original Soha.app must be available at its enrolled path")
-			}
-			return verifyDarwinUICode(0, appidentity.MacLegacyInstalledBundle, requirement)
-		},
 	}
 	service, err := newUnixOnboardingService(directory, executable, identity, version, allocator, uid, store,
 		func(connection net.Conn, uid uint32, executable string) (onboardingPeer, error) {

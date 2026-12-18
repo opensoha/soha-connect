@@ -76,6 +76,17 @@ old_loaded=false
 old_install=false
 replacing=false
 starting=false
+stopping=false
+
+wait_stopped() {
+  count=0
+  while /bin/launchctl print "$job" >/dev/null 2>&1; do
+    [ "$count" -lt 25 ] || return 1
+    /bin/sleep 1
+    count=$((count+1))
+  done
+  "$helper" wait-stopped
+}
 
 finish() {
   result=$?
@@ -85,6 +96,9 @@ finish() {
     restored=true
     if $starting && /bin/launchctl print "$job" >/dev/null 2>&1; then
       /bin/launchctl bootout "$job" || restored=false
+    fi
+    if $restored && { $starting || $stopping; }; then
+      wait_stopped || restored=false
     fi
     if $restored && $replacing; then
       if $old_install; then
@@ -97,7 +111,7 @@ finish() {
       fi
     fi
     if $restored && $old_loaded && ! /bin/launchctl print "$job" >/dev/null 2>&1; then
-      if /bin/launchctl bootstrap system "$plist" && /bin/launchctl print "$job" >/dev/null; then
+      if /bin/launchctl bootstrap system "$plist" && "$target" wait-ready && /bin/launchctl print "$job" >/dev/null; then
         printf '%s\n' 'Previous network service was restored.' >&2
       else
         restored=false
@@ -204,7 +218,10 @@ fi
 "$stage/next-helper" verify-config
 if $old_loaded; then
   /bin/launchctl bootout "$job"
+  stopping=true
 fi
+wait_stopped
+stopping=false
 replacing=true
 /bin/mv -f "$stage/next-helper" "$target"
 /bin/mv -f "$daemon_stage/next-plist" "$plist"

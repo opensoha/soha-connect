@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"golang.org/x/sys/unix"
 )
 
 var serviceVersion string
@@ -39,11 +40,16 @@ func runDarwin(args []string) error {
 	if len(args) == 1 {
 		action = args[0]
 	}
-	if len(args) > 1 || action != "run" && action != "run-managed" && action != "verify-config" && action != "wait-ready" {
-		return errors.New("usage: soha-app-service [run|run-managed|verify-config|wait-ready|version]")
+	if len(args) > 1 || action != "run" && action != "run-managed" && action != "verify-config" && action != "wait-ready" && action != "wait-stopped" {
+		return errors.New("usage: soha-app-service [run|run-managed|verify-config|wait-stopped|wait-ready|version]")
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("run the macOS network service using its installed launch daemon")
+	}
+	if action == "wait-stopped" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return waitForDarwinStop(ctx, endpointservice.DarwinSocketPath+".lock")
 	}
 	path := filepath.Join(endpointservice.DarwinStateDirectory, "service.json")
 	if action == "run-managed" {
@@ -102,6 +108,30 @@ func loadDarwinLegacyConfig(path string) (endpointservice.Config, error) {
 		}
 	}
 	return config, nil
+}
+
+// launchctl can remove the job before its IPC listener releases the exclusive lock.
+func waitForDarwinStop(ctx context.Context, path string) error {
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	retry := time.NewTicker(100 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("previous network service still owns its IPC lock: %w", ctx.Err())
+		case <-retry.C:
+		}
+	}
 }
 
 func waitForDarwinService(ctx context.Context, config endpointservice.Config) error {

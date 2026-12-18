@@ -58,15 +58,11 @@ export function MacNetworkAuthorization({
       client.setQueryData(key, status)
     },
     onSettled: (_status, error, action) => {
-      if (action === 'disable') {
-        void client.invalidateQueries({ queryKey: ['network-admission'] })
-        if (error) {
-          void message.error(text.networkMacServiceDisableFailed)
-          void client.invalidateQueries({ queryKey: key })
-        }
-      } else if (error) {
-        return
+      if (error) {
+        if (action === 'disable') void message.error(text.networkMacServiceDisableFailed)
+        void client.invalidateQueries({ queryKey: key })
       }
+      void client.invalidateQueries({ queryKey: ['network-admission'] })
       void client.invalidateQueries({ queryKey: ['network-status'] })
       void client.invalidateQueries({ queryKey: ['endpoint-onboarding'] })
     },

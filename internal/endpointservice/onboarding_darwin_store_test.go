@@ -15,7 +15,7 @@ import (
 
 const (
 	testDarwinEnrollmentPublisher = "team:ABCDEFGHIJ/com.opensoha.app"
-	testDarwinEnrollmentLegacy    = appidentity.MacLegacyInstalledBundle + appidentity.MacUI
+	testDarwinEnrollmentLegacy    = "/Applications/Soha.app" + appidentity.MacUI
 	testDarwinEnrollmentCurrent   = appidentity.MacInstalledBundle + appidentity.MacUI
 )
 
@@ -25,7 +25,7 @@ func darwinEnrollmentFixture(t *testing.T) (unixOnboardingStore, endpointOnboard
 	record := unixOnboardingStore{path: filepath.Join(directory, unixOnboardingFilename)}
 	state := endpointOnboardingState{
 		Binding: OnboardingBinding{ServerOrigin: "https://example.test", UserID: "owner", SessionID: "sign-in", DeviceID: "desktop"},
-		UnixUID: 501, Executable: testDarwinEnrollmentLegacy, RequestID: "request", RuntimeID: "runtime",
+		UnixUID: 501, Executable: testDarwinEnrollmentCurrent, RequestID: "request", RuntimeID: "runtime",
 		RemoteStatus: "enrolled", Active: true, Submitted: true,
 		Attempt: endpointCredentialAttempt{Keys: OnboardingKeys{ControlKeyPEM: []byte("test-control"), IngestKeyPEM: []byte("test-ingest")},
 			Bundle: &endpointCertificateBundle{RuntimeID: "runtime", Generation: 1}},
@@ -36,23 +36,20 @@ func darwinEnrollmentFixture(t *testing.T) (unixOnboardingStore, endpointOnboard
 	store := &darwinOnboardingStore{
 		onboardingStore: record, publisherPath: filepath.Join(directory, "desktop-publisher.json"),
 		publisher: testDarwinEnrollmentPublisher, executable: testDarwinEnrollmentCurrent, uid: state.UnixUID,
-		verifyLegacy: func() error { return errors.New("legacy package absent or signed by another team") },
 	}
 	return record, state, store
 }
 
-func TestDarwinEnrollmentPathMigrationPreservesIdentityAndRollback(t *testing.T) {
+func TestDarwinEnrollmentRestartPreservesIdentity(t *testing.T) {
 	record, original, store := darwinEnrollmentFixture(t)
-	verified := 0
-	store.verifyLegacy = func() error { verified++; return nil }
 	peer := onboardingPeer{uid: original.UnixUID, executable: testDarwinEnrollmentCurrent}
 	service, err := newOnboardingService(store, filepath.Dir(record.path), store.publisher, "test",
 		func(net.Conn) (onboardingPeer, error) { return peer, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verified != 1 || service.state.Executable != testDarwinEnrollmentCurrent {
-		t.Fatalf("expected verified path migration, got %d verifications and %q", verified, service.state.Executable)
+	if service.state.Executable != testDarwinEnrollmentCurrent {
+		t.Fatalf("unexpected executable %q", service.state.Executable)
 	}
 	receipt, err := service.handle(t.Context(), nil, OnboardingInspect, OnboardingInput{Binding: original.Binding})
 	if err != nil || receipt.RuntimeID != original.RuntimeID {
@@ -82,12 +79,10 @@ func TestDarwinEnrollmentPathMigrationPreservesIdentityAndRollback(t *testing.T)
 	}
 
 	afterRestart := *store
-	afterRestart.anchor = ""
 	afterRestart.pin = darwinEnrollmentPublisher{}
-	afterRestart.verifyLegacy = func() error { return os.ErrNotExist }
 	got, err := afterRestart.Load()
 	if err != nil || !reflect.DeepEqual(got, updated) {
-		t.Fatalf("restart without the original bundle lost the enrollment: %v", err)
+		t.Fatalf("restart lost the enrollment: %v", err)
 	}
 
 	afterRestart.publisher = "team:1234567890/com.opensoha.app"
@@ -99,51 +94,54 @@ func TestDarwinEnrollmentPathMigrationPreservesIdentityAndRollback(t *testing.T)
 	}
 }
 
-func TestDarwinEnrollmentPathMigrationRejectsUnverifiedRestore(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		modify        func(*endpointOnboardingState, *darwinOnboardingStore)
-		checkedLegacy bool
-	}{
-		{name: "missing or wrong-team legacy App", checkedLegacy: true},
-		{name: "different UID", modify: func(state *endpointOnboardingState, _ *darwinOnboardingStore) { state.UnixUID++ }},
-		{name: "other directory", modify: func(state *endpointOnboardingState, _ *darwinOnboardingStore) {
-			state.Executable = "/tmp/Soha.app" + appidentity.MacUI
-		}},
-		{name: "path alias", modify: func(state *endpointOnboardingState, _ *darwinOnboardingStore) {
-			state.Executable = "/Applications/./Soha.app" + appidentity.MacUI
-		}},
-		{name: "reverse migration for current anchor", modify: func(state *endpointOnboardingState, store *darwinOnboardingStore) {
-			state.Executable, store.executable = testDarwinEnrollmentCurrent, testDarwinEnrollmentLegacy
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			record, state, store := darwinEnrollmentFixture(t)
-			if tc.modify != nil {
-				tc.modify(&state, store)
-				if err := record.Save(state); err != nil {
-					t.Fatal(err)
-				}
-			}
-			verified := false
-			store.verifyLegacy = func() error { verified = true; return os.ErrPermission }
-			if _, err := store.Load(); err == nil || verified != tc.checkedLegacy {
-				t.Fatalf("wrong migration decision or legacy verification: %v, %v", err, verified)
-			}
-			got, err := record.Load()
-			if err != nil || !reflect.DeepEqual(got, state) {
-				t.Fatalf("denied migration wrote the legacy record: %v", err)
-			}
-			if _, err := os.Lstat(store.publisherPath); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("denied migration created a publisher record: %v", err)
-			}
-		})
+func TestDarwinEnrollmentRequiresCurrentPathAndOwner(t *testing.T) {
+	record, original, store := darwinEnrollmentFixture(t)
+	for _, path := range []string{testDarwinEnrollmentLegacy, "/tmp/Soha Connect.app" + appidentity.MacUI, "/Applications/./Soha Connect.app" + appidentity.MacUI, testDarwinEnrollmentCurrent} {
+		invalid := original
+		invalid.Executable = path
+		if path == testDarwinEnrollmentCurrent {
+			invalid.UnixUID++
+		}
+		if err := record.Save(invalid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Load(); err == nil {
+			t.Fatalf("accepted owner at %s", path)
+		}
+		if err := store.Save(invalid); err == nil {
+			t.Fatalf("saved owner at %s", path)
+		}
+		got, err := record.Load()
+		if err != nil || !reflect.DeepEqual(got, invalid) {
+			t.Fatalf("denied operation changed identity: %v", err)
+		}
+	}
+}
+
+func TestDarwinPendingEnrollmentRestart(t *testing.T) {
+	_, original, store := darwinEnrollmentFixture(t)
+	attempt, err := newEndpointCredentialAttempt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := endpointOnboardingState{Binding: original.Binding, UnixUID: original.UnixUID, Executable: original.Executable, Attempt: attempt}
+	if err := store.Save(pending); err != nil {
+		t.Fatal(err)
+	}
+	restarted := *store
+	restarted.pin = darwinEnrollmentPublisher{}
+	got, err := restarted.Load()
+	if err != nil || !reflect.DeepEqual(got, pending) {
+		t.Fatalf("pending enrollment lost: %v", err)
+	}
+	restarted.publisher = "team:1234567890/com.opensoha.app"
+	if _, err := restarted.Load(); err == nil {
+		t.Fatal("wrong team accepted before enrollment completed")
 	}
 }
 
 func TestDarwinEnrollmentPublisherWriteFailureAndReset(t *testing.T) {
 	record, original, store := darwinEnrollmentFixture(t)
-	store.verifyLegacy = func() error { return nil }
 	state, err := store.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +153,7 @@ func TestDarwinEnrollmentPublisherWriteFailureAndReset(t *testing.T) {
 	}
 	onDisk, err := record.Load()
 	if err != nil || !reflect.DeepEqual(onDisk, original) {
-		t.Fatalf("failed migration altered the rollback record: %v", err)
+		t.Fatalf("publisher failure altered the enrollment: %v", err)
 	}
 	store.publisherPath = publisherPath
 	if err := store.pinPublisher(state); err != nil {
@@ -165,7 +163,6 @@ func TestDarwinEnrollmentPublisherWriteFailureAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	afterReset := *store
-	afterReset.verifyLegacy = func() error { return os.ErrNotExist }
 	if empty, err := afterReset.Load(); err != nil || empty.hasOwner() {
 		t.Fatalf("reset did not clear the owner: %v", err)
 	}
@@ -174,7 +171,7 @@ func TestDarwinEnrollmentPublisherWriteFailureAndReset(t *testing.T) {
 	if err := record.Save(replacement); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := afterReset.Load(); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("old publisher authorized a different enrollment: %v", err)
+	if got, err := afterReset.Load(); err != nil || !reflect.DeepEqual(got, replacement) {
+		t.Fatalf("new enrollment did not load: %v", err)
 	}
 }

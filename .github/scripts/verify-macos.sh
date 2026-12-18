@@ -1,25 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+fail() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
 verify_app() {
   local app="$1" helper="$1/Contents/Library/Helpers/soha-app-service" requirement
-  [[ -x "$app/Contents/MacOS/soha-app" && -x "$helper" && ! -L "$app" && ! -L "$helper" ]] || exit 1
+  [[ -x "$app/Contents/MacOS/soha-app" && -x "$helper" && ! -L "$app" && ! -L "$helper" ]] || fail "Missing or unsafe macOS App or Helper in $app"
   if [[ "$MODE" == test ]]; then
     codesign --verify --deep --strict "$app"
     codesign --verify --strict "$helper"
     return
-  fi
-  [[ "$MODE" == production ]] || exit 1
-  if [[ -z "$team" ]]; then
-    team="$(codesign --display --verbose=4 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
-    [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || exit 1
   fi
   requirement="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\""
   codesign --verify --deep --strict -R "=$requirement and identifier \"com.opensoha.app\"" "$app"
   codesign --verify --strict -R "=$requirement and identifier \"com.opensoha.network-service\"" "$helper"
 }
 
-team=
+case "$MODE" in
+  production)
+    team="${SOHA_MACOS_TEAM_ID:-}"
+    [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail "Set SOHA_MACOS_TEAM_ID to the trusted 10-character Apple Team ID."
+    ;;
+  test) ;;
+  *) fail "Unknown macOS verification mode" ;;
+esac
 if [[ "$1" == *.app ]]; then
   verify_app "$1"
   exit 0

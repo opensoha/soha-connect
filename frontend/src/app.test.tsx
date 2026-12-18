@@ -784,12 +784,33 @@ describe("desktop app", () => {
     });
     vi.mocked(macNetworkService).mockResolvedValueOnce({ state: "not_registered" })
       .mockResolvedValueOnce({ state: "requires_approval" });
-    await renderApp();
+    const client = await renderApp();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
     await waitForUI(() => expect(findButton(container, "启用网络服务")).not.toBeNull());
     expect(macNetworkService).not.toHaveBeenCalledWith("enable");
     await act(async () => findButton(container, "启用网络服务")?.click());
     await waitForUI(() => expect(container.textContent).toContain("请在 macOS 系统设置的登录项中批准"));
     expect(macNetworkService).toHaveBeenCalledWith("enable");
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["network-admission"] });
+  });
+
+  it("refreshes the service and admission status after a failed enable", async () => {
+    vi.mocked(macNetworkService)
+      .mockResolvedValueOnce({ state: "not_registered" })
+      .mockRejectedValueOnce(new Error("registration interrupted"))
+      .mockResolvedValueOnce({ state: "enabled" });
+    const client = await renderAppToHome();
+    await clickNavigation("网络");
+    await waitForUI(() => expect(findButton(container, "启用网络服务")).not.toBeNull());
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await act(async () => findButton(container, "启用网络服务")?.click());
+    await waitForUI(() => {
+      expect(macNetworkService).toHaveBeenNthCalledWith(3, "status");
+      expect(findButton(container, "停用网络服务")).not.toBeNull();
+      for (const key of ["network-status", "network-admission", "endpoint-onboarding"]) {
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] });
+      }
+    });
   });
 
   it("warns that macOS network disable removes credentials and waits for confirmation", async () => {
@@ -827,10 +848,10 @@ describe("desktop app", () => {
       .mockRejectedValueOnce(new Error("could not unregister the service"))
       .mockResolvedValueOnce({ state: "enabled" });
 
-    const queryClient = await renderAppToHome();
+    await renderAppToHome();
     await clickNavigation("网络");
-    const admissionKey = ["network-admission", "inactive-profile"];
-    queryClient.setQueryData(admissionKey, { supported: true });
+    await waitForUI(() => expect(getAdmissionStatus).toHaveBeenCalled());
+    const reads = vi.mocked(getAdmissionStatus).mock.calls.length;
     await waitForUI(() => expect(findButton(container, "停用网络服务")).not.toBeNull());
     await act(async () => findButton(container, "停用网络服务")?.click());
     await waitForUI(() => expect(document.querySelector(".ant-modal-confirm")).not.toBeNull());
@@ -839,10 +860,10 @@ describe("desktop app", () => {
     await waitForUI(() => {
       expect(document.body.textContent).toContain("部分入网配置或凭据可能已移除");
       expect(macNetworkService).toHaveBeenNthCalledWith(3, "status");
-      expect(queryClient.getQueryState(admissionKey)?.isInvalidated).toBe(true);
+      expect(vi.mocked(getAdmissionStatus).mock.calls.length).toBeGreaterThan(reads);
+      expect(document.querySelector(".ant-modal-confirm")).toBeNull();
+      expect(findButton(container, "停用网络服务")).not.toBeNull();
     });
-    expect(document.querySelector(".ant-modal-confirm")).toBeNull();
-    expect(findButton(container, "停用网络服务")).not.toBeNull();
   });
 
   it("keeps an online Server distinct when bootstrap fails and retries startup", async () => {
