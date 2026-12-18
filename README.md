@@ -29,6 +29,24 @@ go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.16
 npm ci --prefix frontend
 ```
 
+## Go package layout
+
+[main.go](main.go) embeds the frontend and tray icon, resolves the build version, and passes the release settings to [internal/app](internal/app). Keep the linker variables and fallback version at the root because the packaging tasks reference them directly.
+
+| Package | Responsibility |
+| --- | --- |
+| [app](internal/app) | Startup, profile isolation, platform setup and shutdown |
+| [desktop](internal/desktop) | Wails windows, activation, events and system tray |
+| [bridge](internal/bridge) | WebView requests, API forwarding, session changes and cancellation of session-bound work |
+| [auth](internal/auth) | Desktop authorization, callback validation, credential storage and session identity |
+| [config](internal/config) | Client preferences, device ID, server selection and hosted allocation |
+| [inventory](internal/inventory) | Device details and network interface information |
+| [software](internal/software) | Package selection, installed versions and verified downloads |
+| [updater](internal/updater) | Signed update configuration and platform installer selection |
+| [logging](internal/logging) and [privatefile](internal/privatefile) | Local logs and private file operations |
+
+The privileged network service has its own entry point in [cmd/soha-app-service](cmd/soha-app-service). Its implementation lives in [internal/endpointservice](internal/endpointservice).
+
 ## Development
 
 Start a local Soha server on `127.0.0.1:8080`, then run:

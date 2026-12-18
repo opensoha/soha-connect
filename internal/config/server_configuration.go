@@ -49,8 +49,7 @@ const (
 
 var hostedAliasPattern = regexp.MustCompile(`^[a-z0-9]{8}$`)
 
-// hostedAllocationStatus is safe to expose to the renderer. The allocation
-// credential never leaves the machine-state port.
+// AllocationStatus omits the machine credential so it can be returned to the renderer.
 type AllocationStatus struct {
 	Status    string `json:"status"`
 	Code      string `json:"code,omitempty"`
@@ -63,11 +62,7 @@ type AllocationState struct {
 	Alias      string `json:"alias,omitempty"`
 }
 
-// machineAllocationStore is the App-side port for the machine-level
-// allocation identity. Windows should provide it through a LocalSystem
-// bootstrap IPC that reads/writes a protected machine directory. Tests inject
-// a temporary directory implementation; production must not silently fall
-// back to a user-writable or global secret file.
+// AllocationStore must never fall back to a user-writable or globally shared credential file.
 type AllocationStore interface {
 	Load() (AllocationState, error)
 	Save(AllocationState) error
