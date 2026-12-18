@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +14,24 @@ import (
 
 	"go.yaml.in/yaml/v3"
 )
+
+func TestMihomoCompletedProbeDeadlineReportsClosedConnection(t *testing.T) {
+	conn := newMihomoProbeConn()
+	defer closeFixture(t, conn)
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: probe.invalid\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := io.ReadAll(conn)
+	if err != nil || !strings.HasPrefix(string(reply), "HTTP/1.1 204 ") {
+		t.Fatalf("probe response %q: %v", reply, err)
+	}
+	if err := conn.SetDeadline(time.Now().Add(time.Minute)); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("renewing a completed probe returned %v, want net.ErrClosed", err)
+	}
+}
 
 func TestMihomoControllerAppliesSafeProxyOnlyConfiguration(t *testing.T) {
 	const secret = "test-mihomo-controller-secret-123456"

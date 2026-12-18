@@ -210,7 +210,7 @@ func (c *MihomoController) installSOCKSBridge(g *mihomoEgress, configuration *Mi
 		return func(ctx context.Context, _ string, target string) (net.Conn, error) {
 			if !packet && target == net.JoinHostPort(g.probeHost, "80") {
 				bridge.probes.Add(1)
-				return proxytransport.ProbeConnection(), nil
+				return newMihomoProbeConn(), nil
 			}
 			address, err := check(ctx, target)
 			if err != nil {
