@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App as AntdApp } from 'antd'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ManagedVPNPanel } from './vpn-panel'
-import { useVPNNetworkEnvironment } from './vpn-network-environment'
 import { useAppStore } from './store'
 import * as api from '@/api'
 import * as host from '@/native/host'
@@ -123,12 +122,7 @@ const sampleProfile: VPNProfileOption = {
 let container: HTMLDivElement
 let root: Root | null = null
 
-function EnvironmentProbe() {
-  const environment = useVPNNetworkEnvironment('test', baseStatus.deviceId, true)
-  return <output>{environment}</output>
-}
-
-function renderPanel(probeEnvironment = false) {
+function renderPanel() {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -141,7 +135,6 @@ function renderPanel(probeEnvironment = false) {
       <QueryClientProvider client={queryClient}>
         <AntdApp>
           <section className="vpn-panel">
-            {probeEnvironment && <EnvironmentProbe />}
             <ManagedVPNPanel />
           </section>
         </AntdApp>
@@ -236,39 +229,12 @@ describe('ManagedVPNPanel connection status and access point selection', () => {
     })
   })
 
-  it.each([
-    { age: 0, interfaceName: 'en0', label: 'enterprise' },
-    { age: 121_000, interfaceName: 'en0', label: 'unknown' },
-    { age: 0, interfaceName: 'en4', label: 'unknown' },
-  ])('binds enterprise evidence to the active interface ($interfaceName, $age ms)', async ({ age, interfaceName, label }) => {
-    vi.mocked(host.getNetworkLinkStatus).mockResolvedValue({ known: true, connected: true, medium: 'wired', interfaceName, dnsServers: [] })
-    vi.mocked(host.getAdmissionStatus).mockResolvedValue({
-      supported: true,
-      validUntil: new Date(Date.now() + 60_000).toISOString(),
-      profiles: [{ id: 'eligible-wired', siteId: 'site-1', state: 'installed', accessMedium: 'wired', adapterId: 'authorised-adapter', eapMethod: 'tls' }],
-      adapters: [{ id: 'authorised-adapter', name: 'en0', medium: 'wired', macAddress: '02:00:00:00:00:01', enabled: true, linkUp: true }],
-    })
-    vi.mocked(api.getNetworkAdmissionChoices).mockResolvedValue({
-      items: [{
-        accessNetworkId: 'eligible-wired', siteId: 'site-1', siteName: 'Office', accessMedium: 'wired',
-        accessProfile: 'full', authentication: 'radius_802_1x', policyVersion: 1,
-        nasSession: { state: 'observed', lastReceivedAt: new Date(Date.now() - age).toISOString() },
-      }],
-      bootstrapNetworks: [],
-    })
+  it('requests the authorized automatic selection without probing the local environment', async () => {
     vi.mocked(api.getVPNConnectionOptions).mockResolvedValue([sampleProfile])
-    renderPanel(true)
-    await vi.waitFor(() => expect(host.getAdmissionStatus).toHaveBeenCalledOnce())
-    await vi.waitFor(() => expect(container.querySelector('output')?.textContent).toBe(label))
-  })
-
-  it('shows an unrecognized open Wi-Fi as external without changing the authorized selection', async () => {
-    vi.mocked(api.getVPNConnectionOptions).mockResolvedValue([sampleProfile])
-    vi.mocked(host.getNetworkLinkStatus).mockResolvedValue({
-      known: true, connected: true, medium: 'wifi', openWifiSsid: 'Guest hotspot', ipAddress: '192.168.0.4', dnsServers: [],
-    })
-    renderPanel(true)
-    await vi.waitFor(() => expect(container.querySelector('output')?.textContent).toBe('external'))
+    renderPanel()
+    await vi.waitFor(() => expect(container.querySelector('button[aria-label="连接内网"]')).toBeTruthy())
+    expect(host.getNetworkLinkStatus).not.toHaveBeenCalled()
+    expect(api.getNetworkAdmissionChoices).not.toHaveBeenCalled()
     const connectButton = container.querySelector<HTMLButtonElement>('button[aria-label="连接内网"]')
     await vi.waitFor(() => expect(connectButton?.disabled).toBe(false))
     await act(async () => connectButton?.click())

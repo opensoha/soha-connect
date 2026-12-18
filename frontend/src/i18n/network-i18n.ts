@@ -25,7 +25,6 @@ export const networkZh = {
   vpnManualFallback: "手选节点不可用，已按组织策略切换",
   vpnAutomaticFallback: "首选节点不可用，已尝试其他可用节点",
   vpnNetworkChangedDuringSelection: "测速期间网络发生变化，请重新连接以获取当前网络的测速结果。",
-  vpnNetworkEnvironment: "当前网络环境",
   vpnEnvironmentEnterprise: "企业网已观测",
   vpnEnvironmentExternal: "外部开放 Wi-Fi",
   vpnEnvironmentOffline: "未连接网络",
@@ -67,21 +66,6 @@ export const networkZh = {
   vpnResetSelection: "取消变更",
 
   // Channel controls panel
-  channelProtection: "端点通道保护",
-  channelPlatformUnsupported:
-    "此平台原生 USB、打印和剪贴板控制尚不支持",
-  channelStatusUnavailable: "保护服务状态不可读",
-  channelNoStatus: "尚未取得当前保护服务状态；不能视为已保护",
-  channelPolicyVersion: "策略版本",
-  channelPolicyDescription:
-    "由受信任原生服务执行，关闭 VPN 不会解除。策略失联或过期时保留原限制；解除由管理员发布更高版本。",
-  channelPolicyCurrent: "策略有效期内",
-  channelPolicyUnconfirmed: "策略未确认或已过期",
-  channelControlReachable: "控制面可达",
-  channelControlUnreachable: "控制面不可达",
-  channelControlledTargets: "控制数 / 目标数",
-  channelCoverageNote:
-    "覆盖当前可锁定 USB 卷、本机队列新任务和登记用户控制台的 Win32 剪贴板访问。忙碌/未知目标、既有打印句柄、热插拔间隙、远程打印、剪贴板历史/云同步和其他会话不作阻断承诺。不会读取或上传剪贴板正文。",
   channel_usb: "USB 存储卷",
   channel_print: "打印",
   channel_clipboard: "剪贴板",
@@ -309,7 +293,6 @@ export const networkEn: Record<keyof typeof networkZh, string> = {
   vpnManualFallback: "The chosen gateway was unavailable. Organization policy selected a replacement.",
   vpnAutomaticFallback: "The preferred gateway was unavailable. An alternate gateway was used.",
   vpnNetworkChangedDuringSelection: "The network changed during measurement. Reconnect to measure the current network.",
-  vpnNetworkEnvironment: "Current network environment",
   vpnEnvironmentEnterprise: "Enterprise network observed",
   vpnEnvironmentExternal: "External open Wi-Fi",
   vpnEnvironmentOffline: "Network disconnected",
@@ -351,22 +334,6 @@ export const networkEn: Record<keyof typeof networkZh, string> = {
   vpnResetSelection: "Cancel",
 
   // Channel controls panel
-  channelProtection: "Endpoint channel protection",
-  channelPlatformUnsupported:
-    "Native USB, print and clipboard controls are unsupported on this platform",
-  channelStatusUnavailable: "Protection service status unavailable",
-  channelNoStatus:
-    "No current protection service status; protection is not established",
-  channelPolicyVersion: "Policy version",
-  channelPolicyDescription:
-    "Enforced by the trusted native service, independently of VPN. Controls remain on control loss or expiry. An administrator publishes a higher version to release them.",
-  channelPolicyCurrent: "Policy is current",
-  channelPolicyUnconfirmed: "Policy unconfirmed or expired",
-  channelControlReachable: "Control plane reachable",
-  channelControlUnreachable: "Control plane unreachable",
-  channelControlledTargets: "Controlled / targets",
-  channelCoverageNote:
-    "Covers currently lockable USB volumes, new jobs on local queues and Win32 clipboard access in the enrolled console. Busy/unknown targets, existing print handles, hotplug gaps, remote printing, clipboard history/cloud sync and other sessions have no blocking claim. Clipboard bodies are not read or uploaded.",
   channel_usb: "USB storage volumes",
   channel_print: "Printing",
   channel_clipboard: "Clipboard",
