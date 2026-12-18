@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/opensoha/soha-connect/internal/appidentity"
@@ -20,7 +21,8 @@ func Configure(target *updater.Updater, version, appUpdateMode, appUpdatePublicK
 	if mode == "" || mode == updateModeDisabled {
 		return false, nil
 	}
-	if mode != updateModeTest && mode != updateModeProduction {
+	channel := mode.channel()
+	if channel == "" {
 		return false, fmt.Errorf("configure updater: unsupported build mode %q", mode)
 	}
 	publicKey, err := base64.StdEncoding.DecodeString(strings.TrimSpace(appUpdatePublicKey))
@@ -30,9 +32,6 @@ func Configure(target *updater.Updater, version, appUpdateMode, appUpdatePublicK
 	manifestURL := productionUpdateManifestURL
 	if mode == updateModeTest {
 		manifestURL = strings.TrimSpace(os.Getenv("SOHA_APP_UPDATE_MANIFEST_URL"))
-		if err := validateTestUpdateURL(manifestURL); err != nil {
-			return false, fmt.Errorf("configure updater: %w", err)
-		}
 	}
 	executablePath, err := os.Executable()
 	if err != nil {
@@ -53,7 +52,7 @@ func Configure(target *updater.Updater, version, appUpdateMode, appUpdatePublicK
 		Providers:      []updater.Provider{provider},
 		Platform:       runtime.GOOS,
 		Arch:           runtime.GOARCH,
-		Channel:        map[updateBuildMode]string{updateModeTest: "test", updateModeProduction: "stable"}[mode],
+		Channel:        channel,
 		Window: &updater.BuiltinWindow{Options: updater.WindowOptions{
 			Title: appidentity.DisplayName + " 更新",
 		}},
@@ -63,24 +62,23 @@ func Configure(target *updater.Updater, version, appUpdateMode, appUpdatePublicK
 	return true, nil
 }
 
-func validateTestUpdateURL(raw string) error {
+func parseManifestURL(raw string) (*url.URL, error) {
 	parsed, err := url.Parse(raw)
-	if err != nil || !parsed.IsAbs() || parsed.User != nil || parsed.Fragment != "" {
-		return errors.New("test update manifest URL is invalid")
+	if err != nil || !parsed.IsAbs() || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" || strings.HasSuffix(parsed.Host, ":") {
+		return nil, errors.New("update manifest URL is invalid")
+	}
+	if port := parsed.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return nil, errors.New("update manifest port is invalid")
+		}
 	}
 	if parsed.Scheme == "https" {
-		return nil
-	}
-	if parsed.Scheme != "http" {
-		return errors.New("test update manifest URL must use HTTPS or loopback HTTP")
+		return parsed, nil
 	}
 	host := strings.ToLower(parsed.Hostname())
-	if host == "localhost" {
-		return nil
+	if parsed.Scheme == "http" && (host == "localhost" || net.ParseIP(host).IsLoopback()) {
+		return parsed, nil
 	}
-	address := net.ParseIP(host)
-	if address == nil || !address.IsLoopback() {
-		return errors.New("test update manifest URL must use HTTPS or loopback HTTP")
-	}
-	return nil
+	return nil, errors.New("update manifest URL must use HTTPS or loopback HTTP")
 }

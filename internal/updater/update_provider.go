@@ -45,6 +45,17 @@ const (
 	updateModeProduction updateBuildMode = "production"
 )
 
+func (mode updateBuildMode) channel() string {
+	switch mode {
+	case updateModeTest:
+		return "test"
+	case updateModeProduction:
+		return "stable"
+	default:
+		return ""
+	}
+}
+
 type signedManifestProviderConfig struct {
 	Mode                   updateBuildMode
 	ManifestURL            string
@@ -106,15 +117,15 @@ type updateDownloadCandidate struct {
 }
 
 func newSignedManifestProvider(config signedManifestProviderConfig) (*signedManifestProvider, error) {
-	if config.Mode != updateModeTest && config.Mode != updateModeProduction {
+	if config.Mode.channel() == "" {
 		return nil, fmt.Errorf("unsupported update mode %q", config.Mode)
 	}
 	if len(config.PublicKey) != ed25519.PublicKeySize {
 		return nil, errors.New("update public key must be Ed25519")
 	}
-	manifestURL, err := url.Parse(config.ManifestURL)
-	if err != nil || !manifestURL.IsAbs() {
-		return nil, errors.New("update manifest URL is invalid")
+	manifestURL, err := parseManifestURL(config.ManifestURL)
+	if err != nil {
+		return nil, err
 	}
 	client := config.HTTPClient
 	if client == nil {
@@ -358,11 +369,7 @@ func (provider *signedManifestProvider) validateManifest(manifest *updateManifes
 	if manifest.SchemaVersion != 1 {
 		return errors.New("update manifest schema is unsupported")
 	}
-	expectedChannel := string(provider.mode)
-	if provider.mode == updateModeProduction {
-		expectedChannel = "stable"
-	}
-	if manifest.Channel != expectedChannel {
+	if expected := provider.mode.channel(); expected == "" || manifest.Channel != expected {
 		return errors.New("update manifest channel does not match this build")
 	}
 	version := "v" + manifest.Version
