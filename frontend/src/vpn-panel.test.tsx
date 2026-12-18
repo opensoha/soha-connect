@@ -187,7 +187,7 @@ beforeEach(() => {
   vi.mocked(api.createVPNIntent).mockResolvedValue({
     intentId: 'intent-vpn-1',
     token: 'opaque-token',
-    expiresAt: '2026-12-13T00:00:00Z',
+    expiresAt: new Date(Date.now() + 120000).toISOString(),
   })
   vi.mocked(host.disconnectNetwork).mockResolvedValue(baseStatus)
   vi.mocked(host.connectNetwork).mockResolvedValue({

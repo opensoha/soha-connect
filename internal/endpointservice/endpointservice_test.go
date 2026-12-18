@@ -161,6 +161,25 @@ func TestManagerConnectRenewDisconnect(t *testing.T) {
 	if control.revokeCalls != 1 || system.disableCalls == 0 || manager.Status().State != StateDisconnected {
 		t.Fatalf("disconnect revoke=%d disable=%d status=%#v", control.revokeCalls, system.disableCalls, manager.Status())
 	}
+	desired.ConfigurationVersion = 8
+	control.connectResult.ConfigurationVersion = 8
+	control.configuration.Payload, err = json.Marshal(desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err = manager.Connect(t.Context(), ConnectInput{SiteID: "site-1", NetworkSpaceID: "space-1", GatewayID: "gateway-b"})
+	if err != nil || status.ConfigurationVersion != 8 || status.State != StateConnected {
+		t.Fatalf("reconnect with version 8: %+v, %v", status, err)
+	}
+	desired.PolicyVersion++
+	if err := manager.rememberConfiguration(desired); err == nil {
+		t.Fatal("accepted modified version 8")
+	}
+	desired.ConfigurationVersion = 7
+	if err := manager.rememberConfiguration(desired); err == nil {
+		t.Fatal("accepted rollback to version 7")
+	}
+
 }
 
 func TestManagerConnectsDirectZTNAAndRenewsResourceLease(t *testing.T) {

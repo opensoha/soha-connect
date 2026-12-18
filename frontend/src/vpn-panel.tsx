@@ -1,7 +1,7 @@
-import { useId, useState } from 'react'
+import { useSyncExternalStore, useId, useState } from 'react'
 import { Alert, Button, Select } from 'antd'
 import { GlobalOutlined, LoadingOutlined, PoweroffOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { captureServerRequestScope, createVPNIntent, getVPNConnectionOptions, getVPNCurrentConnection } from '@/api'
 import { connectNetwork, disconnectNetwork, getNetworkStatus } from '@/native/host'
 import { ConnectionStage } from '@/components/connection-stage'
@@ -49,10 +49,12 @@ export function ManagedVPNPanel() {
   const recoveryScope = useAppStore(vpnRecoveryScope)
   const connectingOperations = useIsMutating({ mutationKey: ['vpn-connect'] })
   const supported = host?.app.platform === 'windows' || host?.app.platform === 'darwin'
-  const statusQuery = useQuery({ queryKey: ['network-status'], queryFn: getNetworkStatus, enabled: supported, retry: false, refetchInterval: 5000, refetchIntervalInBackground: false })
+  const online = useSyncExternalStore(onlineManager.subscribe, () => onlineManager.isOnline())
+  const statusQuery = useQuery({ networkMode: 'always', queryKey: ['network-status'], queryFn: getNetworkStatus, enabled: supported, retry: false, refetchInterval: 5000, refetchIntervalInBackground: false })
   const status = statusQuery.data
   const deviceId = status?.deviceId || host?.app.deviceId || ''
-  const optionsQuery = useQuery({ queryKey: ['vpn-options', host?.serverUrl, user, deviceId], queryFn: () => getVPNConnectionOptions(deviceId), enabled: Boolean(user && deviceId), retry: false, refetchInterval: 60000, refetchIntervalInBackground: false })
+  const optionsKey = ['vpn-options', host?.serverUrl, user, deviceId]
+  const optionsQuery = useQuery({ queryKey: optionsKey, queryFn: () => getVPNConnectionOptions(deviceId), enabled: Boolean(user && deviceId), retry: false, refetchInterval: 60000, refetchIntervalInBackground: false })
   const current = useQuery({ queryKey: ['vpn-current', user, deviceId], queryFn: () => getVPNCurrentConnection(deviceId), enabled: Boolean(user && deviceId && status?.sessionId), retry: false, refetchInterval: 10000, refetchIntervalInBackground: false })
   const details = current.data?.sessionId === status?.sessionId ? current.data : null
   const active = Boolean(status?.sessionId)
@@ -76,20 +78,62 @@ export function ManagedVPNPanel() {
     Boolean(status && (canRecoverVPN(recoveryPlan, status) || awaitingVPNPresence(recoveryPlan, status)))
   const operation = useMutation({
     mutationKey: ['vpn-connect'],
+    networkMode: 'always',
     mutationFn: async ({ disconnect, needsCleanup, targetProfile, targetSelection, deviceId, isCurrent }: VPNOperation) => {
       if (!isCurrent()) return
-      setRecovery(null)
-      if (needsCleanup) {
+      const clear = async () => {
+        setRecovery(null)
         const cleared = await disconnectNetwork()
         if (!isCurrent()) return
         client.setQueryData(['network-status'], cleared)
         if (cleared.state !== 'disconnected') throw new Error(net.vpnPreviousCleanupIncomplete)
-        if (disconnect) return cleared
+        return cleared
       }
-      if (!targetProfile || !deviceId) throw new Error(text.networkVPNWaitingPolicy)
+      if (disconnect) return clear()
+      if (!targetProfile || !deviceId || !onlineManager.isOnline()) throw new Error(text.networkVPNWaitingPolicy)
+      const targetReady = () => {
+        const options = client.getQueryState<typeof profiles>(optionsKey)
+        const target = options?.data?.find(p => p.profileId === targetProfile)
+        return onlineManager.isOnline() && options?.status === 'success' && options.fetchStatus === 'idle' &&
+          target?.available && (targetSelection === 'auto' || (target.allowManualSelection &&
+            target.candidates.some(c => c.available && c.gatewayId === targetSelection)))
+      }
+      if (!targetReady()) throw new Error(text.networkVPNWaitingPolicy)
+      if (needsCleanup) {
+        await optionsQuery.refetch({ throwOnError: true })
+        if (!isCurrent()) return
+        if (!targetReady()) throw new Error(text.networkVPNWaitingPolicy)
+      }
       const intent = await createVPNIntent({ deviceId, profileId: targetProfile, selection: targetSelection === 'auto' ? 'auto' : 'manual', ...(targetSelection === 'auto' ? {} : { gatewayId: targetSelection }) })
       if (!isCurrent()) return
-      const result = await connectNetwork({ intentId: intent.intentId, intentToken: intent.token, requestId: crypto.randomUUID() })
+      if (!targetReady() || !(Date.parse(intent.expiresAt) > Date.now()) ||
+          client.getQueryData<typeof status>(['network-status'])?.sessionId !== status?.sessionId) {
+        throw new Error(text.networkVPNWaitingPolicy)
+      }
+      if (needsCleanup && !await clear()) return
+      if (!isCurrent() || !onlineManager.isOnline()) return
+      setRecovery(null)
+      const connect = (grant: typeof intent) => connectNetwork({ intentId: grant.intentId, intentToken: grant.token, requestId: crypto.randomUUID() })
+      let result
+      try {
+        result = await connect(intent)
+      } catch (error) {
+        if (connected && activeProfileId && isCurrent() && onlineManager.isOnline()) {
+          const currentStatus = await getNetworkStatus()
+          if (isCurrent() && currentStatus.state === 'disconnected' && !currentStatus.sessionId && currentStatus.deviceId === deviceId) {
+            const manual = status?.selection === 'manual' && status.gatewayId
+            const previous = await createVPNIntent({ deviceId, profileId: activeProfileId, selection: manual ? 'manual' : 'auto', ...(manual ? { gatewayId: manual } : {}) })
+            if (isCurrent() && onlineManager.isOnline() && Date.parse(previous.expiresAt) > Date.now()) {
+              const restored = await connect(previous)
+              if (isCurrent()) {
+                client.setQueryData(['network-status'], restored)
+                setRecovery(createVPNRecoveryPlan(recoveryScope, activeProfileId, manual || 'auto', restored))
+              }
+            }
+          }
+        }
+        throw error
+      }
       if (!isCurrent()) return
       setRecovery(createVPNRecoveryPlan(recoveryScope, targetProfile, targetSelection, result))
       return result
@@ -141,7 +185,7 @@ export function ManagedVPNPanel() {
   const selectionResult = connected && status?.selectionReason && Object.prototype.hasOwnProperty.call(selectionReasons, status.selectionReason)
     ? selectionReasons[status.selectionReason]
     : null
-  const canConnect = supported && !busy && statusQuery.isSuccess && Boolean(profile?.available)
+  const canConnect = supported && online && optionsQuery.isSuccess && optionsQuery.fetchStatus === 'idle' && !busy && statusQuery.isSuccess && Boolean(profile?.available)
   const measuredAtMs = status?.probeMeasuredAt && (!status.profileId || status.profileId === profile?.profileId)
     ? Date.parse(status.probeMeasuredAt)
     : NaN

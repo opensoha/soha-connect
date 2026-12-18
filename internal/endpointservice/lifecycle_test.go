@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -251,4 +252,26 @@ func (*vpnRecoveryFixtureControl) ProbeVPN(context.Context, VPNManagedPrepareRes
 func (control *vpnRecoveryFixtureControl) ConnectManagedVPN(context.Context, VPNManagedConnectRequest) (VPNManagedConnectResult, error) {
 	control.commits++
 	return VPNManagedConnectResult{}, context.DeadlineExceeded
+}
+
+func TestPhysicalUplinkFingerprint(t *testing.T) {
+	a := nativeRoute{Destination: netip.MustParsePrefix("0.0.0.0/0"), Gateway: netip.MustParseAddr("192.168.1.1"), Interface: nativeInterface{Index: 1, Kind: "physical", Addresses: []netip.Prefix{netip.MustParsePrefix("192.168.1.2/24")}}, Metric: 10}
+	b := a
+	b.Interface.Index = 2
+	b.Metric = 20
+	fingerprint := physicalUplinkFingerprint([]nativeRoute{a, b})
+	tunnel := a
+	tunnel.Interface.Kind = "tunnel"
+	tunnel.Metric = 1
+	if physicalUplinkFingerprint([]nativeRoute{tunnel, b, a}) != fingerprint {
+		t.Fatal("tunnel changed physical exit")
+	}
+	b.Metric = 5
+	if physicalUplinkFingerprint([]nativeRoute{a, b}) == fingerprint {
+		t.Fatal("missed change of default exit")
+	}
+	a.Gateway = netip.MustParseAddr("192.168.1.254")
+	if physicalUplinkFingerprint([]nativeRoute{a}) == fingerprint {
+		t.Fatal("missed change of next hop")
+	}
 }

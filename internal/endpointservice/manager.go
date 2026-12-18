@@ -322,7 +322,7 @@ func (manager *Manager) disconnectLocked(ctx context.Context, reason string) (St
 		manager.leaseIDs = nil
 		manager.sessionUntil, manager.nextRenewAt = time.Time{}, time.Time{}
 		manager.vpnLoginScope = NativeUIScope{}
-		manager.appliedVersion = 0
+		manager.appliedVersion, manager.appliedHash, manager.appliedProjectionFingerprint = 0, "", ""
 		manager.status = Status{State: StateDisconnected, RuntimeID: manager.options.RuntimeID, DeviceID: manager.options.DeviceID}
 	}
 	manager.stateMu.Unlock()
@@ -738,7 +738,7 @@ func (manager *Manager) syncConfiguration(ctx context.Context) error {
 		manager.degrade("stale_configuration")
 		return errors.New("network control returned a stale endpoint configuration")
 	}
-	if desired.ConfigurationVersion == currentVersion && appliedHash != "" && configurationHash != appliedHash {
+	if desired.ConfigurationVersion == appliedVersion && appliedHash != "" && configurationHash != appliedHash {
 		return manager.rejectConfiguration(ctx, "configuration_version_reused")
 	}
 	projectionFingerprint := projectionRenewFingerprint(desired.Mihomo)
@@ -776,7 +776,7 @@ func (manager *Manager) syncConfiguration(ctx context.Context) error {
 			outcome := verifier.Verify(ctx, desired, now)
 			if outcome.Status != "applied" {
 				manager.stateMu.Lock()
-				manager.appliedVersion = 0
+				manager.appliedVersion, manager.appliedHash, manager.appliedProjectionFingerprint = 0, "", ""
 				manager.stateMu.Unlock()
 				reason := fallback(outcome.ReasonCode, "endpoint_configuration_failed")
 				if authorizationRevoked {

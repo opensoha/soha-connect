@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
@@ -96,6 +96,7 @@ describe('managed VPN recovery', () => {
     client.clear()
     container.remove()
     app.clearSession()
+    onlineManager.setOnline(true)
     online.mockRestore()
     vi.useRealTimers()
   })
@@ -110,7 +111,7 @@ describe('managed VPN recovery', () => {
     await flush()
   }
 
-  async function switchEntrance() {
+  async function switchEntrance(beforeClick?: () => void) {
     vi.mocked(getVPNConnectionOptions).mockResolvedValue([{
       profileId: 'vpn-profile', profileRevision: 1, name: 'VPN fixture', siteId: 'site-1',
       networkSpaceId: 'space-1', mode: 'external_vpn', selectionPolicyId: 'policy-1',
@@ -135,6 +136,7 @@ describe('managed VPN recovery', () => {
     const button = container.querySelector<HTMLButtonElement>('.vpn-switch-actions .ant-btn-primary')
     expect(button?.textContent).toContain('确认切换')
     expect(button?.disabled).toBe(false)
+    beforeClick?.()
     await act(async () => button?.click())
     await flush()
   }
@@ -237,6 +239,44 @@ describe('managed VPN recovery', () => {
     expect(useAppStore.getState().vpnRecovery).toBeNull()
   })
 
+  it.each(['refresh', 'removed', 'intent', 'expired'])('keeps the tunnel on failed switch preflight: %s', async failure => {
+    const plan = useAppStore.getState().vpnRecovery
+    await switchEntrance(() => {
+      if (failure === 'refresh') vi.mocked(getVPNConnectionOptions).mockRejectedValueOnce(new Error('503'))
+      if (failure === 'removed') vi.mocked(getVPNConnectionOptions).mockResolvedValueOnce([])
+      if (failure === 'intent') vi.mocked(createVPNIntent).mockRejectedValueOnce(new Error('503'))
+      if (failure === 'expired') vi.mocked(createVPNIntent).mockResolvedValueOnce({ ...intent, expiresAt: new Date().toISOString() })
+    })
+    expect(disconnectNetwork).not.toHaveBeenCalled()
+    expect(useAppStore.getState().vpnRecovery).toBe(plan)
+  })
+
+  it('disconnects locally while offline without queuing a retry', async () => {
+    vi.mocked(getVPNConnectionOptions).mockResolvedValue([])
+    vi.mocked(getVPNCurrentConnection).mockResolvedValue(null)
+    vi.mocked(disconnectNetwork).mockResolvedValue(disconnected)
+    await act(async () => root.render(<QueryClientProvider client={client}><ManagedVPNPanel /></QueryClientProvider>))
+    await flush()
+    await act(async () => onlineManager.setOnline(false))
+    await act(async () => container.querySelector<HTMLButtonElement>('.network-connect-button')!.click())
+    await flush()
+    expect(disconnectNetwork).toHaveBeenCalledOnce()
+    expect(useAppStore.getState().vpnRecovery).toBeNull()
+    await act(async () => onlineManager.setOnline(true))
+    await flush()
+    expect(disconnectNetwork).toHaveBeenCalledOnce()
+    expect(createVPNIntent).not.toHaveBeenCalled()
+  })
+
+  it('requests new authorization for the previous route after a failed native switch', async () => {
+    vi.mocked(disconnectNetwork).mockResolvedValue(disconnected)
+    vi.mocked(connectNetwork).mockRejectedValueOnce(new Error('new gateway failed')).mockResolvedValueOnce(connected)
+    await switchEntrance(() => vi.mocked(getNetworkStatus).mockResolvedValueOnce(disconnected))
+    expect(createVPNIntent).toHaveBeenLastCalledWith({ deviceId: connected.deviceId, profileId: connected.profileId, selection: 'auto' })
+    expect(connectNetwork).toHaveBeenCalledTimes(2)
+    expect(useAppStore.getState().vpnRecovery?.sessionId).toBe(connected.sessionId)
+  })
+
   it('stops a manual switch after sign-out starts during native cleanup', async () => {
     const cleanup = deferred<NetworkServiceStatus>()
     vi.mocked(disconnectNetwork).mockReturnValue(cleanup.promise)
@@ -245,7 +285,8 @@ describe('managed VPN recovery', () => {
     invalidateServerRequests()
     await act(async () => cleanup.resolve(disconnected))
     await flush()
-    expect(createVPNIntent).not.toHaveBeenCalled()
+    expect(createVPNIntent).toHaveBeenCalledOnce()
+    expect(connectNetwork).not.toHaveBeenCalled()
     expect(client.getQueryData(['network-status'])).toEqual(connected)
   })
 
