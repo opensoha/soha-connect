@@ -92,7 +92,7 @@ func TestDarwinNativeRestoreOnly(t *testing.T) {
 	if _, err = p.AcquireRestoreSession(ctx, nativeOwner{UserID: "502", SessionID: "77"}); err == nil {
 		t.Fatal("foreign owner accepted")
 	}
-	restore.Close()
+	closeFixture(t, restore)
 	if restore.Validate(ctx, true) == nil {
 		t.Fatal("closed handle accepted")
 	}
@@ -323,8 +323,22 @@ func TestDarwinNativeFlushFixedCommands(t *testing.T) {
 	if p.FlushResolverCache(cancelled, restore) == nil || calls != 0 {
 		t.Fatal("cancelled cache request executed")
 	}
-	restore.Close()
+	closeFixture(t, restore)
 	if p.FlushResolverCache(ctx, restore) == nil || calls != 0 {
 		t.Fatal("closed restore session ran cache commands")
+	}
+}
+
+func TestDarwinPhysicalInterfacesRequireMatchingService(t *testing.T) {
+	var network darwinNativeNetwork
+	if err := json.Unmarshal([]byte(`{"Services":[{"Interface":"en0","Type":"IEEE80211"},{"Interface":"en1","Type":"Ethernet"},{"Interface":"en2","Type":"VPN"},{"Interface":"utun0","Type":"Ethernet"}]}`), &network); err != nil {
+		t.Fatal(err)
+	}
+	devices := []nativeInterface{{Name: "en0", Kind: "physical"}, {Name: "en1", Kind: "physical"}, {Name: "en2", Kind: "physical"}, {Name: "en3", Kind: "physical"}, {Name: "utun0", Kind: "tunnel"}}
+	verifyDarwinPhysicalInterfaces(devices, network)
+	for i, want := range []string{"physical", "physical", "unknown", "unknown", "tunnel"} {
+		if devices[i].Kind != want {
+			t.Errorf("%s classified as %s, want %s", devices[i].Name, devices[i].Kind, want)
+		}
 	}
 }

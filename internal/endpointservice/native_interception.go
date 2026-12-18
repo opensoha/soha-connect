@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type nativeEnginePlan struct {
@@ -43,7 +45,7 @@ type nativeInterception struct {
 	uiScope                          NativeUIScope
 	uiPeerPID                        uint32
 	uiOwner                          nativeOwner
-	uiRetired                        map[string]bool
+	uiRetired                        retiredNativeUIEpochs
 	uiLease                          atomic.Int64
 	platform                         nativePlatform
 	guard                            *nativeGuard
@@ -136,7 +138,7 @@ func (e *CoordinatedExecutor) ConfigureNativeInterception(config Config, presenc
 		n.journal = nativeJournal{Version: 1, Pending: true}
 		n.status.ReasonCode = "native_journal_unreadable"
 	}
-	if n.journal.Pending || len(n.journal.Steps) > 0 || n.journal.CacheFlushPending || n.journal.DNSReleasePending || n.journal.Process != nil {
+	if n.journal.Pending || len(n.journal.Steps) > 0 || n.journal.CacheFlushPending || n.journal.DNSReleasePending || n.journal.Process != nil || n.journal.Quiesce != nil {
 		n.status.State = interceptionCleanupPending
 		n.status.CleanupPending = true
 		n.guard.blocked = true
@@ -177,7 +179,18 @@ func (e *CoordinatedExecutor) authenticateInterception(ctx context.Context, c ne
 func (e *CoordinatedExecutor) SetInterception(ctx context.Context, peer NativePeer, intent InterceptionIntent) (InterceptionStatus, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.setInterceptionLocked(ctx, peer, intent)
+}
+
+func (e *CoordinatedExecutor) setInterceptionLocked(ctx context.Context, peer NativePeer, intent InterceptionIntent) (InterceptionStatus, error) {
 	n := e.native
+	if peer.session != nil {
+		defer func() {
+			if n == nil || n.session != peer.session {
+				_ = peer.session.Close()
+			}
+		}()
+	}
 	if n == nil {
 		return InterceptionStatus{}, errors.New("native interception not configured")
 	}
@@ -185,11 +198,6 @@ func (e *CoordinatedExecutor) SetInterception(ctx context.Context, peer NativePe
 	if peer.session == nil || peer.pid == 0 || peer.owner != peer.session.Owner() || peer.owner.UserID == "" || peer.owner.SessionID == "" || peer.session.Validate(ctx, false) != nil {
 		return fail(errors.New("trusted current native UI required"))
 	}
-	defer func() {
-		if n.session != peer.session {
-			peer.session.Close()
-		}
-	}()
 	if n.invalidJournal {
 		return fail(errors.New("native recovery journal requires administrator repair"))
 	}
@@ -220,8 +228,13 @@ func (e *CoordinatedExecutor) SetInterception(ctx context.Context, peer NativePe
 		n.status.Generation = n.journal.Generation
 		n.status.DesiredSystemProxy = false
 		n.status.DesiredTUN = false
-		err := e.restoreNativeLocked(ctx, true)
-		return n.status, err
+		if err := e.restoreNativeLocked(ctx, true); err != nil {
+			return fail(err)
+		}
+		n.status.State = interceptionInactive
+		n.status.ReasonCode = ""
+		n.status.ObservedAt = time.Now().UTC()
+		return n.status, nil
 	}
 	if n.status.CleanupPending {
 		return fail(errors.New("native cleanup required"))
@@ -260,14 +273,17 @@ func (e *CoordinatedExecutor) SetInterception(ctx context.Context, peer NativePe
 			return fail(errors.New("native interception requires the verified supported kernel version"))
 		}
 	}
-	if n.session != nil {
-		if err := e.restoreNativeLocked(ctx, false); err != nil {
-			return fail(err)
-		}
-	}
 	effectiveIntent := vpnInterceptionIntent(intent, base)
 	if effectiveIntent.SystemProxy && !n.status.Capabilities.SystemProxy || effectiveIntent.TUN && !n.status.Capabilities.TUN {
 		return fail(errors.New("VPN interception preference is unavailable"))
+	}
+	if n.session != nil {
+		if err := e.restoreNativeWithSessionLocked(ctx, true, n.session == peer.session); err != nil {
+			return fail(err)
+		}
+		if !e.mihomoActive {
+			return fail(errors.New("valid native authorization required"))
+		}
 	}
 	snapshot, err := n.platform.Snapshot(ctx, peer.session)
 	if err != nil {
@@ -285,6 +301,12 @@ func (e *CoordinatedExecutor) SetInterception(ctx context.Context, peer NativePe
 
 func (e *CoordinatedExecutor) activateNativeLocked(ctx context.Context, session nativeSession, snapshot nativeSnapshot, base MihomoConfiguration, intent, effectiveIntent InterceptionIntent, subscriptionState *mihomoAppState, generation uint64) error {
 	n := e.native
+	if effectiveIntent.TUN {
+		if err := rejectShadowedVPNRoutes(snapshot, base.VPNInterface, base.VPNRoutes, base.VPNDefaultRoutes); err != nil {
+			n.status.ReasonCode = "native_route_conflict"
+			return err
+		}
+	}
 	var processIdentity *nativeOwnedProcessIdentity
 	if recovery, ok := n.platform.(nativeOwnedProcessRecovery); ok {
 		controller, ok := e.mihomo.(*MihomoController)
@@ -336,10 +358,13 @@ func (e *CoordinatedExecutor) activateNativeLocked(ctx context.Context, session 
 		err = session.Validate(ctx, false)
 	}
 	if err != nil {
+		if errors.Is(err, errNativeRoutePreflight) {
+			return errors.Join(err, e.abortNativeRoutePreflight())
+		}
 		cleanupErr := e.restoreNativeLocked(ctx, true)
-		n.status.ReasonCode = "native_apply_failed"
 		if !n.status.CleanupPending {
 			n.status.State = interceptionFailed
+			n.status.ReasonCode = "native_apply_failed"
 		}
 		return errors.Join(err, cleanupErr)
 	}
@@ -349,6 +374,34 @@ func (e *CoordinatedExecutor) activateNativeLocked(ctx context.Context, session 
 	n.status.ObservedAt = time.Now().UTC()
 	return nil
 }
+
+var errNativeRoutePreflight = errors.New("native routes failed preflight")
+
+func (e *CoordinatedExecutor) abortNativeRoutePreflight() error {
+	n := e.native
+	// Route planning finishes before the controller or any native settings are written.
+	journal := nativeJournal{Version: n.journal.Version, Generation: n.journal.Generation}
+	if err := saveNativeJournal(n.path, journal); err != nil {
+		n.guard.set(nil, true)
+		n.status.State = interceptionCleanupPending
+		n.status.CleanupPending = true
+		n.status.ReasonCode = "native_journal_write_failed"
+		n.status.ObservedAt = time.Now().UTC()
+		return err
+	}
+	n.journal = journal
+	n.dns.close()
+	n.dns = nil
+	n.session = nil
+	n.base, n.subscriptionState = nil, nil
+	n.guard.set(nil, false)
+	n.status.State = interceptionInactive
+	n.status.ReasonCode = "native_route_conflict"
+	n.status.DesiredSystemProxy, n.status.DesiredTUN = false, false
+	n.status.ObservedAt = time.Now().UTC()
+	return nil
+}
+
 func (e *CoordinatedExecutor) enableNativeLocked(ctx context.Context, s nativeSnapshot, c MihomoConfiguration, intent InterceptionIntent) error {
 	n := e.native
 	wg := TunnelReadback{}
@@ -438,24 +491,38 @@ func (e *CoordinatedExecutor) enableNativeLocked(ctx context.Context, s nativeSn
 			return errors.New("dual-stack physical defaults are ambiguous")
 		}
 	}
+	captureWG := wg
+	if c.VPNCoexistence != "" {
+		captureWG.Routes = slices.Clone(c.BypassCIDRs)
+		for _, prefix := range ep.RouteExcludes {
+			if !slices.Contains(captureWG.Routes, prefix.String()) {
+				captureWG.Routes = append(captureWG.Routes, prefix.String())
+			}
+		}
+	}
+	var captures, exceptions []netip.Prefix
 	if intent.TUN {
+		captures, exceptions, err = nativePlanCaptures(s, captureWG, controls, c.VPNInterface, c.VPNDefaultRoutes)
+		if err != nil {
+			return errors.Join(errNativeRoutePreflight, err)
+		}
 		ep.Device = "SohaMihomo"
 		if runtime.GOOS == "darwin" {
 			ep.Device = "utun233"
 		}
-		ep.FakeIPPool, err = chooseNativePool(s, wg)
+		ep.FakeIPPool, err = chooseNativePool(s, wg, c.Protection)
 		if err != nil {
-			return err
+			return errors.Join(errNativeRoutePreflight, err)
 		}
 		ep.TUNAddress = netip.PrefixFrom(ep.FakeIPPool.Addr().Next(), 30)
 		ep.FakeIPv6Pool, err = chooseNativeIPv6Pool(s, wg, c.Protection)
 		if err != nil {
-			return err
+			return errors.Join(errNativeRoutePreflight, err)
 		}
 		ep.TUNAddress6 = netip.PrefixFrom(ep.FakeIPv6Pool.Addr().Next(), 126)
 		for _, i := range s.Interfaces {
 			if i.Name == ep.Device {
-				return errors.New("native TUN interface already exists")
+				return errors.Join(errNativeRoutePreflight, errors.New("native TUN interface already exists"))
 			}
 		}
 		n.forward, err = listeners.reserve()
@@ -501,15 +568,6 @@ func (e *CoordinatedExecutor) enableNativeLocked(ctx context.Context, s nativeSn
 	}
 	binding = &nativeEgressBinding{snapshot: actual, session: n.session, wg: wg, until: c.EnforcementUntil, dns: dns, uiLease: &n.uiLease, splitDNS: c.splitDNSState}
 	n.guard.set(binding, false)
-	captureWG := wg
-	if c.VPNCoexistence != "" {
-		captureWG.Routes = slices.Clone(c.BypassCIDRs)
-		for _, p := range ep.RouteExcludes {
-			if !slices.Contains(captureWG.Routes, p.String()) {
-				captureWG.Routes = append(captureWG.Routes, p.String())
-			}
-		}
-	}
 	plan := nativeInterceptionPlan{SystemProxy: intent.SystemProxy, TUN: intent.TUN, LocalDNS: ep.LocalDNS, ProxyEndpoint: netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(c.MixedPort))}
 	if intent.SystemProxy && c.VPNCoexistence != "" {
 		plan.ProxyBypass = append(slices.Clone(c.BypassHosts), c.BypassCIDRs...)
@@ -554,10 +612,7 @@ func (e *CoordinatedExecutor) enableNativeLocked(ctx context.Context, s nativeSn
 		if !found || !found6 {
 			return errors.New("native TUN address mismatch")
 		}
-		plan.CapturePrefixes, _, err = nativePlanCaptures(s, captureWG, controls, c.VPNDefaultRoutes)
-		if err != nil {
-			return err
-		}
+		plan.CapturePrefixes = captures
 	}
 	if intent.TUN {
 		if err = e.verifyNativeListenerOwnership(ctx); err != nil {
@@ -647,8 +702,7 @@ func (e *CoordinatedExecutor) enableNativeLocked(ctx context.Context, s nativeSn
 		return err
 	}
 	if intent.TUN {
-		_, exceptions, err := nativePlanCaptures(s, captureWG, controls, c.VPNDefaultRoutes)
-		if err != nil {
+		if err := rejectShadowedVPNRoutes(actual, c.VPNInterface, c.VPNRoutes, c.VPNDefaultRoutes); err != nil {
 			return err
 		}
 		if err = verifyNativeCoverage(actual, plan.TUNInterface, plan.CapturePrefixes, exceptions); err != nil {
@@ -682,7 +736,7 @@ func (e *CoordinatedExecutor) enableNativeLocked(ctx context.Context, s nativeSn
 	}
 	return nil
 }
-func chooseNativePool(s nativeSnapshot, wg TunnelReadback) (netip.Prefix, error) {
+func chooseNativePool(s nativeSnapshot, wg TunnelReadback, protection *MihomoProtection) (netip.Prefix, error) {
 	for _, text := range []string{"198.18.0.0/16", "198.19.0.0/16"} {
 		p := netip.MustParsePrefix(text)
 		conflict := false
@@ -698,7 +752,11 @@ func chooseNativePool(s nativeSnapshot, wg TunnelReadback) (netip.Prefix, error)
 				conflict = true
 			}
 		}
-		for _, r := range wg.Routes {
+		protected := wg.Routes
+		if protection != nil {
+			protected = append(slices.Clone(protected), protection.CIDRs...)
+		}
+		for _, r := range protected {
 			if a, e := netip.ParsePrefix(r); e != nil || p.Overlaps(a) {
 				conflict = true
 			}
@@ -801,7 +859,7 @@ func (e *CoordinatedExecutor) restoreNativeWithSessionLocked(parent context.Cont
 	if n.invalidJournal {
 		return errors.New("native recovery journal requires administrator repair")
 	}
-	if n.session == nil && !n.journal.Pending && len(n.journal.Steps) == 0 && !n.journal.CacheFlushPending && !n.journal.DNSReleasePending {
+	if n.session == nil && !n.journal.Pending && len(n.journal.Steps) == 0 && !n.journal.CacheFlushPending && !n.journal.DNSReleasePending && n.journal.Process == nil && n.journal.Quiesce == nil {
 		return nil
 	}
 	if controller, ok := e.mihomo.(*MihomoController); ok {
@@ -826,6 +884,10 @@ func (e *CoordinatedExecutor) restoreNativeWithSessionLocked(parent context.Cont
 	}
 	if err := saveNativeJournal(n.path, n.journal); err != nil {
 		return pending("native_journal_write_failed", err)
+	}
+	if !keepSession && n.session != nil && n.session.Validate(ctx, true) != nil {
+		_ = n.session.Close()
+		n.session = nil
 	}
 	if n.session == nil && (len(n.journal.Steps) > 0 || n.journal.CacheFlushPending || n.journal.DNSReleasePending || n.journal.Process != nil || n.journal.Quiesce != nil) {
 		if n.platform == nil {
@@ -964,6 +1026,7 @@ func (e *CoordinatedExecutor) restoreNativeWithSessionLocked(parent context.Cont
 		if err := e.mihomo.Disable(ctx); err != nil {
 			return pending("native_engine_stop_failed", err)
 		}
+		e.mihomoActive = false
 	}
 	if n.journal.Process != nil {
 		if err := e.recoverNativeOwnedProcess(ctx, *n.journal.Process); err != nil {
@@ -1112,32 +1175,44 @@ func (e *CoordinatedExecutor) RunInterceptionMonitor(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			e.mu.Lock()
-			n := e.native
-			if n != nil && n.session != nil && n.status.State == interceptionActive {
-				check, cancel := context.WithTimeout(ctx, time.Second)
-				_, err := n.guard.state(check)
-				if err == nil {
-					err = e.verifyNativeLocked(check)
-				}
-				if err == nil && n.presence != nil {
-					state, _ := n.presence.Snapshot(time.Now())
-					if state != "online" {
-						err = errors.New("native UI offline")
-					}
-				}
-				if err != nil {
-					_ = e.restoreNativeLocked(check, true)
-					if !n.status.CleanupPending {
-						n.status.State = interceptionSuspended
-						n.status.ReasonCode = "native_session_or_network_changed"
-					}
-				}
-				cancel()
-			}
-			e.mu.Unlock()
+		case now := <-ticker.C:
+			e.monitorNativeInterception(ctx, now)
 		}
+	}
+}
+
+func (e *CoordinatedExecutor) monitorNativeInterception(ctx context.Context, now time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := e.native
+	if n == nil || ctx.Err() != nil {
+		return
+	}
+	if n.status.CleanupPending {
+		if !n.invalidJournal && n.platform != nil && n.status.ReasonCode != "native_control_scope_unavailable" &&
+			now.Sub(n.status.ObservedAt) >= 5*time.Second {
+			_ = e.restoreNativeLocked(ctx, false)
+		}
+		return
+	}
+	if n.session == nil || n.status.State != interceptionActive {
+		return
+	}
+	check, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_, err := n.guard.state(check)
+	if err == nil {
+		err = e.verifyNativeLocked(check)
+	}
+	if err == nil && n.presence != nil {
+		state, _ := n.presence.Snapshot(time.Time{})
+		if state != "online" {
+			err = errors.New("native UI offline")
+		}
+	}
+	if err != nil && ctx.Err() == nil && e.restoreNativeLocked(check, true) == nil {
+		n.status.State = interceptionSuspended
+		n.status.ReasonCode = "native_session_or_network_changed"
 	}
 }
 
@@ -1222,14 +1297,15 @@ func chooseNativeIPv6Pool(s nativeSnapshot, wg TunnelReadback, protection *Mihom
 	return netip.Prefix{}, errors.New("native IPv6 pool conflicts with existing network")
 }
 
+const (
+	nativeMihomoVersion       = "v1.19.34"
+	legacyNativeMihomoVersion = "v1.19.30"
+)
+
 func nativeKernelSupported(version string) bool {
-	for _, field := range strings.Fields(version) {
-		if field == "v1.19.30" {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Fields(version), nativeMihomoVersion)
 }
+
 func (e *CoordinatedExecutor) previewInterception(ctx context.Context, connection net.Conn) InterceptionStatus {
 	status := e.LocalProxyInterception()
 	if status.State == interceptionActive || status.CleanupPending || !status.Capabilities.SystemProxy && !status.Capabilities.TUN {
@@ -1238,14 +1314,14 @@ func (e *CoordinatedExecutor) previewInterception(ctx context.Context, connectio
 	peer, err := e.authenticateInterception(ctx, connection)
 	if err == nil && (peer.session == nil || peer.pid == 0 || peer.owner != peer.session.Owner()) {
 		if peer.session != nil {
-			peer.session.Close()
+			cleanup.Close(peer.session)
 		}
 		return status
 	}
 	if err != nil {
 		return status
 	}
-	defer peer.session.Close()
+	defer cleanup.Close(peer.session)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	snapshot, err := e.native.platform.Snapshot(ctx, peer.session)

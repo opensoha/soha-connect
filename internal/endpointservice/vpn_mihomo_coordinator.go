@@ -139,6 +139,25 @@ func (e *CoordinatedExecutor) nativeDNSListeners() nativeDNSListeners {
 	return systemNativeDNSListeners
 }
 
+type vpnDNSDialer interface {
+	dialVPNDNS(context.Context, string, netip.AddrPort, string) (net.Conn, error)
+}
+
+func vpnSplitDNSDial(w *Executor, dialer vpnDNSDialer, interfaceName string, static []string) func(context.Context, string, netip.AddrPort) (net.Conn, error) {
+	static = slices.Clone(static)
+	return func(ctx context.Context, network string, remote netip.AddrPort) (net.Conn, error) {
+		host := netip.PrefixFrom(remote.Addr(), remote.Addr().BitLen())
+		if !host.IsValid() || remote.Port() != 53 || !prefixWithinAny(host, static) {
+			return nil, errors.New("VPN DNS destination is outside the split DNS route scope")
+		}
+		name, routes, err := w.VPNBinding(ctx)
+		if err != nil || name != interfaceName || !slices.Equal(routes, static) {
+			return nil, errors.New("VPN DNS route binding changed")
+		}
+		return dialer.dialVPNDNS(ctx, network, remote, name)
+	}
+}
+
 func (e *CoordinatedExecutor) startSplitDNS(ctx context.Context, desired ConfigurationDesired, c *MihomoConfiguration) error {
 	if len(c.CorporateDNS) == 0 {
 		return nil
@@ -196,10 +215,12 @@ func (e *CoordinatedExecutor) startSplitDNS(ctx context.Context, desired Configu
 			}
 		}
 	}
+	dialer, ok := w.system.(vpnDNSDialer)
+	if !ok {
+		return errors.New("VPN split DNS socket binding is unavailable")
+	}
 	start, stop := e.dynamicVPNRouteWorker(d)
-	p, err := e.nativeDNSListeners().start(nil, nil, d.until, func(ctx context.Context, network string, remote netip.AddrPort) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, remote.String())
-	}, d)
+	p, err := e.nativeDNSListeners().start(nil, nil, d.until, vpnSplitDNSDial(w, dialer, c.VPNInterface, static), d)
 	if err != nil {
 		stop()
 		return err

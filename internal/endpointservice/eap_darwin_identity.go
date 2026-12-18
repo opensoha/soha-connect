@@ -24,6 +24,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type DarwinEAPSystem struct {
@@ -184,12 +186,18 @@ func (system *DarwinEAPSystem) ExportProfile(ctx context.Context, requestID stri
 	return EAPStagedProfile{EAPArtifact: EAPArtifact{Path: path, SHA256: fmt.Sprintf("%x", sha256.Sum256(raw))}, IdentitySHA256: identityHash}, nil
 }
 
-func (system *DarwinEAPSystem) eapPKCS12(ctx context.Context, requestID string, certificate EAPCertificateResult, password string) ([]byte, error) {
+func (system *DarwinEAPSystem) eapPKCS12(ctx context.Context, requestID string, certificate EAPCertificateResult, password string) (payload []byte, resultErr error) {
 	directory, err := os.MkdirTemp(system.directory, ".eap-p12-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(directory)
+	defer func() {
+		if err := os.RemoveAll(directory); err != nil {
+			clear(payload)
+			payload = nil
+			resultErr = errors.Join(resultErr, err)
+		}
+	}()
 	if err := os.WriteFile(filepath.Join(directory, "certificate.pem"), []byte(certificate.CertificatePEM), 0o600); err != nil {
 		return nil, err
 	}
@@ -216,7 +224,7 @@ func (system *DarwinEAPSystem) exportEAPFile(raw []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer root.Close()
+	defer cleanup.Close(root)
 	relative := filepath.Join("Library", "Application Support", "Soha", "EAP")
 	for _, path := range []string{"Library", filepath.Join("Library", "Application Support"), filepath.Join("Library", "Application Support", "Soha"), relative} {
 		err := root.Mkdir(path, 0o700)

@@ -102,6 +102,7 @@ type pack03DynamicSystem struct {
 	plan          TunnelPlan
 	updateStarted chan struct{}
 	updateRelease chan struct{}
+	dnsDials      int
 }
 
 func (s *pack03DynamicSystem) Apply(ctx context.Context, plan TunnelPlan) error {
@@ -110,6 +111,11 @@ func (s *pack03DynamicSystem) Apply(ctx context.Context, plan TunnelPlan) error 
 }
 
 func (s *pack03DynamicSystem) TunnelInterface(context.Context) (string, error) { return "wg0", nil }
+
+func (s *pack03DynamicSystem) dialVPNDNS(context.Context, string, netip.AddrPort, string) (net.Conn, error) {
+	s.dnsDials++
+	return nil, errors.New("fixture forbids resolver network traffic")
+}
 
 func (s *pack03DynamicSystem) SetDynamicVPNRoutes(_ context.Context, routes []dynamicVPNRoute) error {
 	if s.updateRelease != nil {
@@ -235,7 +241,36 @@ func TestPack03DynamicWildcardRoutesRefreshActiveMihomoAndNative(t *testing.T) {
 				t.Error(err)
 			}
 		}()
-		status, err := e.SetInterception(t.Context(), peer, InterceptionIntent{RequestID: "enable", SystemProxy: true, TUN: true})
+		resolver := netip.MustParseAddrPort("10.20.0.53:53")
+		dnsDial := e.splitDNS.dial
+		if _, err := dnsDial(t.Context(), "udp", resolver); err == nil || system.dnsDials != 1 {
+			t.Fatal("authorized resolver query did not reach the bound dialer", err)
+		}
+		if _, err := dnsDial(t.Context(), "udp", netip.MustParseAddrPort("203.0.113.2:53")); err == nil || system.dnsDials != 1 {
+			t.Fatal("out-of-scope resolver query reached the dialer", err)
+		}
+		foreignInterface := nativeInterface{ID: "foreign", Name: "utun88", Kind: "tunnel"}
+		base.snap.Routes = append(base.snap.Routes, nativeRoute{
+			Destination: netip.MustParsePrefix("10.20.0.0/24"),
+			Interface:   foreignInterface,
+		})
+		rejected, err := e.SetInterception(t.Context(), NativePeer{
+			owner: peer.owner, pid: peer.pid, session: &nativeTestSession{owner: peer.owner},
+		}, InterceptionIntent{RequestID: "reject-vpn-shadow", SystemProxy: true, TUN: true})
+		if err == nil || rejected.ReasonCode != "native_route_conflict" || rejected.CleanupPending ||
+			engine.configuration.NativePlan != nil || base.writes != 0 {
+			t.Fatal("foreign route conflict applied part of native interception", rejected, err)
+		}
+		base.snap.Routes[len(base.snap.Routes)-1].Destination = netip.MustParsePrefix("172.22.0.0/16")
+		rejected, err = e.SetInterception(t.Context(), NativePeer{
+			owner: peer.owner, pid: peer.pid, session: &nativeTestSession{owner: peer.owner},
+		}, InterceptionIntent{RequestID: "reject-unowned-route", SystemProxy: true, TUN: true})
+		if err == nil || rejected.State != interceptionInactive || rejected.ReasonCode != "native_route_conflict" || rejected.CleanupPending ||
+			engine.configuration.NativePlan != nil || base.writes != 0 || e.native.journal.Pending {
+			t.Fatal("unowned TUN conflict failed to abort without settings changes", rejected, err)
+		}
+		base.snap.Routes = base.snap.Routes[:len(base.snap.Routes)-1]
+		status, err := e.SetInterception(t.Context(), peer, InterceptionIntent{RequestID: "enable", SystemProxy: true, TUN: true, ExpectedGeneration: rejected.Generation})
 		if err != nil || !status.SystemProxy || !status.TUN {
 			t.Fatalf("native activation failed: %+v, %v", status, err)
 		}
@@ -334,6 +369,9 @@ func TestPack03DynamicWildcardRoutesRefreshActiveMihomoAndNative(t *testing.T) {
 		}
 		if !peer.session.(*nativeTestSession).closed || base.value.Present || len(system.plan.dynamicRoutes) != 0 {
 			t.Fatal("VPN disable left native or WireGuard route state")
+		}
+		if _, err := dnsDial(t.Context(), "udp", resolver); err == nil || system.dnsDials != 1 {
+			t.Fatal("disabled VPN permitted stale resolver dial", err)
 		}
 		if err := answer(10, &dnsmessage.AResource{A: v4.Addr().As4()}); err == nil {
 			t.Fatal("a DNS answer escaped its retired VPN session")

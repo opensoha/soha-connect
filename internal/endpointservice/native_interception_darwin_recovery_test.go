@@ -130,7 +130,7 @@ func TestDarwinNativeRecoveryRefusals(t *testing.T) {
 			case "audit":
 				c.audit = func(uint32) ([8]uint32, error) { v := f.token; v[7]++; return v, nil }
 			case "session":
-				f.session.Close()
+				closeFixture(t, f.session)
 			case "confirmation":
 				c.terminate = func(uint32) error { f.terminationCalls++; return nil }
 			}
@@ -181,7 +181,11 @@ func TestDarwinNativeRecoveryPrivateImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(base) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(base); err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	})
 	dir := filepath.Join(base, "launch-fixture")
 	if err = os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -205,8 +209,12 @@ func TestDarwinNativeRecoveryPrivateImage(t *testing.T) {
 	if _, err = darwinRecoveryVerifyFiles(proof); err == nil {
 		t.Fatal("nonprivate launch accepted")
 	}
-	os.Chmod(dir, 0700)
-	os.Remove(proof.ExecutablePath)
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Errorf("fixture os.Chmod: %v", err)
+	}
+	if err := os.Remove(proof.ExecutablePath); err != nil {
+		t.Errorf("fixture os.Remove: %v", err)
+	}
 	if err = os.Symlink(filepath.Join(dir, "config.yaml"), proof.ExecutablePath); err != nil {
 		t.Fatal(err)
 	}

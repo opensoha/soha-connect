@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +25,20 @@ type testSoftwareCatalog struct {
 
 func (catalog testSoftwareCatalog) List(context.Context, string) ([]softwareCatalogItem, error) {
 	return catalog.items, nil
+}
+
+func authenticatedSoftwareTestHost(t *testing.T, serverURL string, config *configStore) *appHost {
+	t.Helper()
+	host, err := newTestAppHost(http.NotFoundHandler(), serverURL, config, false, "test", AppInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !host.markAuthenticated(host.target.Load(), "refresh", authResponseScope{
+		generation: host.nativeUIScopeSnapshot().Generation, userID: "user", sessionID: "session",
+	}) {
+		t.Fatal("initial login rejected")
+	}
+	return host
 }
 
 func TestServerSoftwareCatalogForwardsAuthorizationThroughInstall(t *testing.T) {
@@ -64,7 +80,7 @@ func TestServerSoftwareCatalogForwardsAuthorizationThroughInstall(t *testing.T) 
 	}
 	catalog.client = server.Client()
 	opened := make(chan string, 1)
-	library := newSoftwareLibrary(catalog)
+	library := newSoftwareLibrary(authenticatedSoftwareTestHost(t, server.URL, nil), catalog)
 	library.client = server.Client()
 	library.downloadDir = t.TempDir()
 	library.openFile = func(path string) error {
@@ -142,6 +158,7 @@ func TestActiveServerSoftwareCatalogFollowsHostTarget(t *testing.T) {
 		t.Fatalf("initial catalog = %#v, error = %v", items, err)
 	}
 
+	originalTarget := context.WithValue(context.Background(), proxyTargetContextKey{}, host.target.Load())
 	targetB, err := url.Parse(serverB.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +167,10 @@ func TestActiveServerSoftwareCatalogFollowsHostTarget(t *testing.T) {
 	items, err = catalog.List(context.Background(), "")
 	if err != nil || len(items) != 1 || items[0].Name != "Server B Tool" {
 		t.Fatalf("switched catalog = %#v, error = %v", items, err)
+	}
+	items, err = catalog.List(originalTarget, "")
+	if err != nil || len(items) != 1 || items[0].Name != "Server A Tool" {
+		t.Fatalf("scoped catalog = %#v, error = %v", items, err)
 	}
 }
 
@@ -162,7 +183,7 @@ func TestSoftwareCatalogListHidesDownloadMetadata(t *testing.T) {
 		FileName: "soha.pkg",
 		Size:     1024,
 	}
-	library := newSoftwareLibrary(testSoftwareCatalog{items: []softwareCatalogItem{{
+	library := newSoftwareLibrary(nil, testSoftwareCatalog{items: []softwareCatalogItem{{
 		ID:          "soha-tools",
 		Name:        "Soha Tools",
 		Description: "Developer tools",
@@ -201,7 +222,7 @@ func TestSoftwareInstallDownloadsVerifiesAndOpensPackage(t *testing.T) {
 
 	opened := make(chan string, 1)
 	fileName := installerFileName(runtime.GOOS)
-	library := newSoftwareLibrary(testSoftwareCatalog{items: []softwareCatalogItem{{
+	library := newSoftwareLibrary(authenticatedSoftwareTestHost(t, server.URL, nil), testSoftwareCatalog{items: []softwareCatalogItem{{
 		ID:        "verified-tool",
 		Name:      "Verified Tool",
 		Publisher: "OpenSoha",
@@ -273,8 +294,156 @@ func TestSoftwareInstallDownloadsVerifiesAndOpensPackage(t *testing.T) {
 	}
 }
 
+func TestSoftwareInstallRequiresSession(t *testing.T) {
+	host, err := newTestAppHost(http.NotFoundHandler(), "https://current.example.com", nil, false, "test", AppInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.setRuntimeAPI(&appRuntime{software: newSoftwareLibrary(host, nil), networkDisabled: true})
+	serveSoftwareTestRequest(t, host, http.MethodPost, "/app/v1/software/verified-tool/install", "{}", http.StatusUnauthorized)
+}
+
+func TestSoftwareInstallFollowsAuthenticatedSession(t *testing.T) {
+	const source = "https://current.example.com"
+	const target = "https://next.example.com"
+	payload := "verified software package"
+	digest := sha256.Sum256([]byte(payload))
+	catalog := testSoftwareCatalog{items: []softwareCatalogItem{{
+		ID: "verified-tool", Name: "Verified Tool", Publisher: "OpenSoha", Version: "1.0.0",
+		Artifacts: []softwareArtifact{{
+			Platform: runtime.GOOS, Arch: runtime.GOARCH, URL: "https://packages.example.com/tool",
+			SHA256: hex.EncodeToString(digest[:]), FileName: installerFileName(runtime.GOOS), Size: int64(len(payload)),
+		}},
+	}}}
+	for _, scenario := range []struct {
+		name      string
+		cancelled bool
+		change    func(*testing.T, *appHost)
+	}{
+		{name: "local sign-out", cancelled: true, change: func(t *testing.T, host *appHost) {
+			serveSoftwareTestRequest(t, host, http.MethodPost, "/app/v1/session/clear", "{}", http.StatusOK)
+		}},
+		{name: "failed upstream logout", cancelled: true, change: func(t *testing.T, host *appHost) {
+			host.proxy.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusBadGateway, Body: http.NoBody}, nil
+			})
+			serveSoftwareTestRequest(t, host, http.MethodPost, "/api/v1/auth/logout", "{}", http.StatusBadGateway)
+		}},
+		{name: "same account signs in again", cancelled: true, change: func(t *testing.T, host *appHost) {
+			serveSoftwareTestRequest(t, host, http.MethodPost, "/app/v1/session/clear", "{}", http.StatusOK)
+			if !host.markAuthenticated(host.target.Load(), "second-refresh", authResponseScope{
+				generation: host.nativeUIScopeSnapshot().Generation, userID: "user", sessionID: "second-session",
+			}) {
+				t.Fatal("new login rejected")
+			}
+		}},
+		{name: "server switch preparation", cancelled: true, change: func(t *testing.T, host *appHost) {
+			host.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				body := map[string]string{
+					"/api/v1/healthz":            `{"status":"ok"}`,
+					"/api/v1/readyz":             `{"status":"ready"}`,
+					"/api/v1/auth/login-options": `{"data":{"verification":{"sliderEnabled":false}}}`,
+				}[r.URL.Path]
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			serveSoftwareTestRequest(t, host, http.MethodPost, "/app/v1/connections/switch", `{"serverUrl":"`+target+`"}`, http.StatusOK)
+			if !host.hasPendingSwitch() || host.target.Load().String() != source {
+				t.Fatal("switch was not prepared before activation")
+			}
+		}},
+		{name: "refresh changes account", cancelled: true, change: func(t *testing.T, host *appHost) {
+			if !host.markRefreshed(host.target.Load(), "refresh", "changed-refresh", authResponseScope{
+				generation: host.nativeUIScopeSnapshot().Generation, userID: "other-user", sessionID: "other-session",
+			}) {
+				t.Fatal("identity-changing refresh rejected")
+			}
+		}},
+		{name: "refresh preserves account and session", change: func(t *testing.T, host *appHost) {
+			if !host.markRefreshed(host.target.Load(), "refresh", "rotated-refresh", authResponseScope{
+				generation: host.nativeUIScopeSnapshot().Generation, userID: "user", sessionID: "session",
+			}) {
+				t.Fatal("refresh rejected")
+			}
+		}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			host := authenticatedSoftwareTestHost(t, source, newConfigStore(filepath.Join(t.TempDir(), "config.json")))
+			library := newSoftwareLibrary(host, catalog)
+			library.downloadDir = t.TempDir()
+			host.setRuntimeAPI(&appRuntime{software: library, networkDisabled: true})
+			started := make(chan *http.Request, 1)
+			release := make(chan struct{})
+			var unblock sync.Once
+			resume := func() { unblock.Do(func() { close(release) }) }
+			defer resume()
+			library.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				started <- r
+				<-release
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(payload))}, nil
+			})}
+			opened := make(chan string, 1)
+			library.openFile = func(path string) error {
+				opened <- path
+				return nil
+			}
+			body := serveSoftwareTestRequest(t, host, http.MethodPost, "/app/v1/software/verified-tool/install", "{}", http.StatusAccepted)
+			var install softwareTaskResponse
+			if err := json.Unmarshal(body, &install); err != nil {
+				t.Fatal(err)
+			}
+			var download *http.Request
+			select {
+			case download = <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("download did not start")
+			}
+			scenario.change(t, host)
+			contextErr := download.Context().Err()
+			// A transport may deliver an already-verified artifact after cancellation.
+			resume()
+			result := waitSoftwareTestTask(t, library, install.Task.ID)
+
+			if scenario.cancelled {
+				if contextErr == nil || result.State != softwareTaskFailed || !strings.Contains(result.Message, "安装已取消") || len(opened) != 0 {
+					t.Fatalf("old download context = %v, task = %+v, installer launches = %d", contextErr, result, len(opened))
+				}
+				entries, err := os.ReadDir(library.downloadDir)
+				if err != nil || len(entries) != 0 {
+					t.Fatalf("cancelled package retained: %v, %v", entries, err)
+				}
+			} else if contextErr != nil || result.State != softwareTaskCompleted || len(opened) != 1 {
+				t.Fatalf("same-session download context = %v, task = %+v, installer launches = %d", contextErr, result, len(opened))
+			}
+		})
+	}
+}
+
+func serveSoftwareTestRequest(t *testing.T, host *appHost, method, path, body string, want int) []byte {
+	t.Helper()
+	response := httptest.NewRecorder()
+	host.ServeHTTP(response, newJSONRequest(method, path, body))
+	if response.Code != want {
+		t.Fatalf("%s status = %d, want %d: %s", path, response.Code, want, response.Body)
+	}
+	return response.Body.Bytes()
+}
+
+func waitSoftwareTestTask(t *testing.T, library *softwareLibrary, id string) softwareInstallTask {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		library.tasksMu.RLock()
+		task := library.tasks[id]
+		library.tasksMu.RUnlock()
+		if task.State == softwareTaskCompleted || task.State == softwareTaskFailed {
+			return task
+		}
+	}
+	t.Fatal("timed out waiting for install task")
+	return softwareInstallTask{}
+}
+
 func TestSoftwareCatalogRejectsInsecureDownloadURL(t *testing.T) {
-	library := newSoftwareLibrary(testSoftwareCatalog{items: []softwareCatalogItem{{
+	library := newSoftwareLibrary(nil, testSoftwareCatalog{items: []softwareCatalogItem{{
 		ID:        "unsafe-tool",
 		Name:      "Unsafe Tool",
 		Publisher: "Example",
@@ -314,5 +483,129 @@ func installerFileName(platform string) string {
 		return "verified-tool.pkg"
 	default:
 		return "verified-tool.AppImage"
+	}
+}
+
+func TestSoftwareListShowsLatestCompatibleVersionAndLocalUpdateStatus(t *testing.T) {
+	fileName := installerFileName(runtime.GOOS)
+	if runtime.GOOS == "linux" {
+		fileName = "reports.deb"
+	}
+
+	makePackage := func(id, version, platform, name string) serverSoftwarePackage {
+		return serverSoftwarePackage{
+			ID: id, SoftwareID: "com.example.reports", Name: name, Publisher: "Example",
+			Version: version, Platform: platform, Arch: runtime.GOARCH, FileName: fileName,
+			SHA256: strings.Repeat("a", 64), SizeBytes: 10,
+		}
+	}
+	current := makePackage("current", "2.10.0", runtime.GOOS, "Reports")
+	old := makePackage("old", "2.9.0", runtime.GOOS, "Reports")
+	foreignArch := makePackage("foreign", "3.0.0", runtime.GOOS, "Reports")
+	foreignArch.Arch = "other"
+	opaque := makePackage("opaque", "enterprise-r7", runtime.GOOS, "Reports")
+	unknown := makePackage("unknown", "1.0.0", runtime.GOOS, "Different product")
+	unknown.SoftwareID = "com.example.unknown"
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/api/v1/software/packages" || request.Header.Get("Authorization") != "Bearer test" {
+			t.Errorf("unexpected catalog request: %s", request.URL)
+			http.Error(writer, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		switch request.URL.Query().Get("cursor") {
+		case "":
+			_ = json.NewEncoder(writer).Encode(map[string]any{"items": []serverSoftwarePackage{old, foreignArch}, "nextCursor": "next"})
+		case "next":
+			_ = json.NewEncoder(writer).Encode(map[string]any{"items": []serverSoftwarePackage{current, opaque, unknown}})
+		default:
+			t.Errorf("unexpected cursor: %s", request.URL)
+			http.Error(writer, "unexpected cursor", http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	catalog, err := newServerSoftwareCatalog(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	library := newSoftwareLibrary(nil, catalog)
+	index := make(installedSoftwareVersions)
+	key := installationKey(softwareCatalogItem{
+		SoftwareID: current.SoftwareID, Name: current.Name, Publisher: current.Publisher,
+	}, softwareArtifact{Platform: runtime.GOOS, FileName: fileName})
+	if key.name == "" {
+		t.Skip("native installation identity unavailable on this target")
+	}
+	library.installedSoftware = func(context.Context) installedSoftwareVersions { return index }
+
+	for _, test := range []struct {
+		name      string
+		installed string
+		available bool
+	}{
+		{name: "older local version is upgradable", installed: "2.9.0", available: true},
+		{name: "latest already installed", installed: "2.10.0", available: false},
+		{name: "newer installation is current", installed: "3.0.0", available: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			index[key] = test.installed
+			request := httptest.NewRequest(http.MethodGet, "/app/v1/software", nil)
+			request.Header.Set("Authorization", "Bearer test")
+			response := httptest.NewRecorder()
+			library.ServeHTTP(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("list failed: %d %s", response.Code, response.Body.String())
+			}
+			var list softwareListResponse
+			if err := json.NewDecoder(response.Body).Decode(&list); err != nil {
+				t.Fatal(err)
+			}
+			if len(list.Items) != 3 || list.Items[0].ID != current.ID || list.Items[1].ID != opaque.ID || list.Items[2].ID != unknown.ID {
+				t.Fatalf("unexpected compatible package selection: %#v", list.Items)
+			}
+			pkg := list.Items[0]
+			if pkg.InstalledVersion != test.installed || pkg.UpdateAvailable == nil || *pkg.UpdateAvailable != test.available {
+				t.Fatalf("installed match = %#v, want %s and updateAvailable %t", pkg, test.installed, test.available)
+			}
+			if pkg := list.Items[1]; pkg.InstalledVersion != test.installed || pkg.UpdateAvailable != nil {
+				t.Fatalf("opaque version produced a definite upgrade conclusion: %#v", pkg)
+			}
+			if pkg := list.Items[2]; pkg.InstalledVersion != "" || pkg.UpdateAvailable != nil {
+				t.Fatalf("unmatched package claimed an installation: %#v", pkg)
+			}
+		})
+	}
+}
+
+func TestServerSoftwareCatalogRejectsRepeatedCursor(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(`{"items":[],"nextCursor":"repeated"}`))
+	}))
+	defer server.Close()
+	catalog, err := newServerSoftwareCatalog(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.List(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "invalid server software catalog cursor") {
+		t.Fatalf("expected a repeated cursor error, got %v", err)
+	}
+}
+
+func TestInstalledSoftwareRejectsConflictingPackageIdentities(t *testing.T) {
+	first := compatibleSoftware{
+		item:     softwareCatalogItem{SoftwareID: "app-a", Name: "Editor", Publisher: "Example"},
+		artifact: softwareArtifact{Platform: "windows", FileName: "editor.msi"},
+	}
+	key := installationKey(first.item, first.artifact)
+	installed := installedSoftwareVersions{key: "1.2.3"}
+	other := first
+	other.item.ID = "new-package"
+	installed.excludeAmbiguousPackages([]compatibleSoftware{first, other})
+	if installed[key] != "1.2.3" {
+		t.Fatal("same application was treated as a conflict")
+	}
+	other.item.SoftwareID = "app-b"
+	installed.excludeAmbiguousPackages([]compatibleSoftware{first, other})
+	if installed[key] != "" {
+		t.Fatal("different software ids matched the same uninstall entry")
 	}
 }

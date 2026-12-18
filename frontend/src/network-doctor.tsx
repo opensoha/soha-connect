@@ -15,6 +15,7 @@ import {
   healNetworkDoctor,
   runNetworkDoctor,
 } from "@/native/host";
+import { useDoctorRemediation } from "@/i18n/network-i18n";
 import type {
   NetworkDoctorCheck,
   NetworkDoctorExportResult,
@@ -92,6 +93,7 @@ function checkedAtLabel(value: string) {
 
 export function NetworkDoctorPanel({ className }: { className?: string }) {
   const text = useText();
+  const remediation = useDoctorRemediation();
   const [report, setReport] = useState<NetworkDoctorReport | null>(null);
   const [heal, setHeal] = useState<NetworkDoctorHealReport | null>(null);
   const [exportResult, setExportResult] = useState<NetworkDoctorExportResult | null>(null);
@@ -264,7 +266,7 @@ export function NetworkDoctorPanel({ className }: { className?: string }) {
               <p className="network-doctor-summary">{check.summary}</p>
               {check.status !== "ok" && check.remediation ? (
                 <p className="network-doctor-remediation" role="note">
-                  <strong>{text.networkDoctorRemediation}:</strong> {check.remediation}
+                  <strong>{text.networkDoctorRemediation}:</strong> {remediation(check.code, check.remediation)}
                 </p>
               ) : null}
               {check.code ? <span className="network-doctor-code">{check.code}</span> : null}

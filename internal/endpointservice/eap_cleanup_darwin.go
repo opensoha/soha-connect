@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 func (system *DarwinEAPSystem) Cleanup(ctx context.Context, job EAPCleanup) error {
@@ -67,7 +69,7 @@ func (system *DarwinEAPSystem) removeEAPArtifact(artifact EAPArtifact) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer cleanup.Close(root)
 	receipt, err := system.loadExportReceipt(artifact)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -85,7 +87,7 @@ func (system *DarwinEAPSystem) removeEAPArtifact(artifact EAPArtifact) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
 		return errors.New("obsolete EAP export has an invalid file type or size")

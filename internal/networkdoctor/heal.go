@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
 const dnsFlushTimeout = 6 * time.Second

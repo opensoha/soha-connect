@@ -14,11 +14,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type nativeQuiesceAPI struct {
 	mu                                          sync.Mutex
-	secret                                      string
+	secret, kernel                              string
 	tun                                         nativeTunReadback
 	mixed                                       int
 	quiet, observed                             bool
@@ -46,24 +48,25 @@ func (a *nativeQuiesceAPI) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	case "GET /configs":
 		raw, _ := json.Marshal(a.tun)
+		var fields map[string]any
+		_ = json.Unmarshal(raw, &fields)
+		if a.kernel == nativeMihomoVersion {
+			fields["dns-mode"] = a.tun.DNSMode
+		}
 		if a.quiet && a.badAfter {
-			var m map[string]any
-			json.Unmarshal(raw, &m)
-			m["mtu"] = 9000
-			raw, _ = json.Marshal(m)
+			fields["mtu"] = 9000
 		}
 		if a.quiet && a.unknownAfter {
-			var m map[string]any
-			json.Unmarshal(raw, &m)
-			m["unknown-native-field"] = true
-			raw, _ = json.Marshal(m)
+			fields["unknown-native-field"] = true
 		}
 		mixed := a.mixed
 		if a.quiet {
 			a.observed = true
 		}
 		a.mu.Unlock()
-		json.NewEncoder(w).Encode(map[string]any{"mixed-port": mixed, "port": 0, "socks-port": 0, "redir-port": 0, "tproxy-port": 0, "mode": "rule", "bind-address": "127.0.0.1", "allow-lan": false, "ipv6": true, "tun": json.RawMessage(raw)})
+		if err := json.NewEncoder(w).Encode(map[string]any{"mixed-port": mixed, "port": 0, "socks-port": 0, "redir-port": 0, "tproxy-port": 0, "mode": "rule", "bind-address": "127.0.0.1", "allow-lan": false, "ipv6": true, "tun": fields}); err != nil {
+			return
+		}
 		return
 	case "PUT /configs":
 		a.puts++
@@ -124,7 +127,7 @@ func (a *nativeQuiesceAPI) serve(w http.ResponseWriter, r *http.Request) {
 			if ok {
 				conn, _, err := h.Hijack()
 				if err == nil {
-					conn.Close()
+					cleanup.Close(conn)
 				}
 			}
 			return
@@ -218,11 +221,11 @@ func (p *nativeQuiesceRecoveryPlatform) RecoverOwnedProcess(_ context.Context, _
 	p.gone = true
 	return "gone", nil
 }
-func nativeQuiesceRecoveryFixture(t *testing.T, before bool) (*CoordinatedExecutor, *nativeQuiesceRecoveryPlatform, *nativeQuiesceAPI, *nativeRecoveryWG, *[]string) {
+func nativeQuiesceRecoveryFixture(t *testing.T, before bool, kernel string) (*CoordinatedExecutor, *nativeQuiesceRecoveryPlatform, *nativeQuiesceAPI, *nativeRecoveryWG, *[]string) {
 	t.Helper()
 	e, base, w, events := nativeRecoveryFixture(t)
 	secret := strings.Repeat("q", 32)
-	api := &nativeQuiesceAPI{secret: secret, mixed: 12345}
+	api := &nativeQuiesceAPI{secret: secret, kernel: kernel, mixed: 12345}
 	server := httptest.NewServer(http.HandlerFunc(api.serve))
 	t.Cleanup(server.Close)
 	controller, err := NewMihomoController(server.URL, secret)
@@ -234,7 +237,7 @@ func nativeQuiesceRecoveryFixture(t *testing.T, before bool) (*CoordinatedExecut
 	proof := nativeOwnedProcessProof{PID: 90001, ProcessEpoch: strings.Repeat("b", 32), BinarySHA256: strings.Repeat("a", 64), ExecutablePath: filepath.Join(launch, "mihomo"), LaunchDirectory: launch}
 	proof.Arguments = []string{proof.ExecutablePath, "-d", launch, "-f", filepath.Join(launch, "config.yaml")}
 	record := nativeOwnedProcessIdentity{Proof: proof, Incarnation: "fixture-owned-process-incarnation"}
-	controller.process = &mihomoProcess{directory: directory, config: MihomoProcessConfig{Ownership: "soha_owned", SHA256: proof.BinarySHA256, Version: "Mihomo Meta v1.19.30"}, status: MihomoProcessStatus{Ownership: "soha_owned", State: "stopped"}}
+	controller.process = &mihomoProcess{directory: directory, config: MihomoProcessConfig{Ownership: "soha_owned", SHA256: proof.BinarySHA256, Version: "Mihomo Meta " + kernel}, status: MihomoProcessStatus{Ownership: "soha_owned", State: "stopped"}}
 	p := &nativeQuiesceRecoveryPlatform{nativeRecoveryPlatform: base, api: api, record: record, endpoint: netip.MustParseAddrPort(strings.TrimPrefix(server.URL, "http://"))}
 	p.snap.Interfaces[0].Addresses = append(p.snap.Interfaces[0].Addresses, netip.MustParsePrefix("fd04:122::2/64"))
 	e.mihomo = controller
@@ -246,7 +249,7 @@ func nativeQuiesceRecoveryFixture(t *testing.T, before bool) (*CoordinatedExecut
 	next := cloneMihomoConfiguration(original)
 	next.NativePlan = &nativeEnginePlan{TUN: true, Device: "utun233", FakeIPPool: netip.MustParsePrefix("198.19.0.0/16"), FakeIPv6Pool: netip.MustParsePrefix("fdfe:dcba:9875::/48"), TUNAddress6: netip.MustParsePrefix("fdfe:dcba:9875::1/126"), DNSUpstream: netip.MustParseAddrPort("127.0.0.1:32001")}
 	binding := nativeBindingHash(e.native.identity, original)
-	plan := &nativeDNSQuiescePlan{DNS: true, Version: 1, Kernel: "v1.19.30", Binding: binding, Controller: server.URL, ControllerBinding: nativeControllerBinding(server.URL, secret), Process: record, Upstream: next.NativePlan.DNSUpstream, Before: nativeQuiesceState(original), After: nativeQuiesceState(next)}
+	plan := &nativeDNSQuiescePlan{DNS: true, Version: 1, Kernel: kernel, Binding: binding, Controller: server.URL, ControllerBinding: nativeControllerBinding(server.URL, secret), Process: record, Upstream: next.NativePlan.DNSUpstream, Before: nativeQuiesceState(kernel, original), After: nativeQuiesceState(kernel, next)}
 	api.tun = plan.After.Tun
 	if before {
 		api.tun = plan.Before.Tun
@@ -270,7 +273,7 @@ func nativeQuiesceRecoveryFixture(t *testing.T, before bool) (*CoordinatedExecut
 func TestNativeInterceptionDNSQuiesceRecoveryTwoStates(t *testing.T) {
 	for _, before := range []bool{true, false} {
 		t.Run(map[bool]string{true: "before", false: "after"}[before], func(t *testing.T) {
-			e, p, api, _, events := nativeQuiesceRecoveryFixture(t, before)
+			e, p, api, _, events := nativeQuiesceRecoveryFixture(t, before, nativeMihomoVersion)
 			if err := e.restoreNativeLocked(context.Background(), false); err != nil {
 				t.Fatal(err)
 			}
@@ -289,7 +292,7 @@ func TestNativeInterceptionDNSQuiesceRecoveryTwoStates(t *testing.T) {
 	}
 }
 func TestNativeInterceptionDNSQuiesceWaitsHandlersBeforeOSRestore(t *testing.T) {
-	e, p, api, w, events := nativeQuiesceRecoveryFixture(t, false)
+	e, p, api, w, events := nativeQuiesceRecoveryFixture(t, false, nativeMihomoVersion)
 	api.hold = make(chan struct{})
 	api.seen = make(chan struct{})
 	done := make(chan error, 1)
@@ -313,7 +316,7 @@ func TestNativeInterceptionDNSQuiesceWaitsHandlersBeforeOSRestore(t *testing.T) 
 func TestNativeInterceptionDNSQuiesceFailuresDoNotCrossBarrier(t *testing.T) {
 	for _, kind := range []string{"api", "unknown-receipt", "readback", "unknown-field", "owner", "binding", "environment"} {
 		t.Run(kind, func(t *testing.T) {
-			e, p, api, w, events := nativeQuiesceRecoveryFixture(t, false)
+			e, p, api, w, events := nativeQuiesceRecoveryFixture(t, false, nativeMihomoVersion)
 			switch kind {
 			case "api":
 				api.failPut = true
@@ -345,7 +348,7 @@ func TestNativeInterceptionDNSQuiesceFailuresDoNotCrossBarrier(t *testing.T) {
 	}
 }
 func TestNativeInterceptionDNSQuiesceGoneDoesNotWriteForeignController(t *testing.T) {
-	e, p, api, _, _ := nativeQuiesceRecoveryFixture(t, false)
+	e, p, api, _, _ := nativeQuiesceRecoveryFixture(t, false, nativeMihomoVersion)
 	p.gone = true
 	if err := e.restoreNativeLocked(context.Background(), false); err != nil {
 		t.Fatal(err)
@@ -357,7 +360,7 @@ func TestNativeInterceptionDNSQuiesceGoneDoesNotWriteForeignController(t *testin
 	}
 }
 func TestNativeInterceptionDNSQuiesceJournalRejectsUntrustedMaterial(t *testing.T) {
-	e, _, _, _, _ := nativeQuiesceRecoveryFixture(t, false)
+	e, _, _, _, _ := nativeQuiesceRecoveryFixture(t, false, nativeMihomoVersion)
 	raw, err := json.Marshal(e.native.journal)
 	if err != nil {
 		t.Fatal(err)
@@ -374,5 +377,52 @@ func TestNativeInterceptionDNSQuiesceJournalRejectsUntrustedMaterial(t *testing.
 		if err := saveNativeJournal(e.native.path, j); err == nil {
 			t.Fatal("untrusted quiesce material persisted")
 		}
+	}
+}
+
+func TestNativeInterceptionUpgradeRestoresLegacyJournal(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		t.Run(map[bool]string{false: "old engine alive", true: "old engine gone"}[gone], func(t *testing.T) {
+			e, platform, api, _, events := nativeQuiesceRecoveryFixture(t, false, legacyNativeMihomoVersion)
+			controller := e.mihomo.(*MihomoController)
+			controller.process.config.Version = "Mihomo Meta " + nativeMihomoVersion
+			controller.process.config.SHA256 = strings.Repeat("d", 64)
+			platform.gone = gone
+			var err error
+			e.native.journal, err = loadNativeJournal(e.native.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.restoreNativeLocked(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			if !platform.held || e.native.journal.Pending || e.native.journal.Quiesce != nil ||
+				!reflect.DeepEqual(*events, []string{"proxy", "dns", "wg6", "wg4", "flush", "release", "route"}) {
+				t.Fatal("legacy journal did not complete owned restore", *events)
+			}
+			if gone && api.requests != 0 {
+				t.Fatal("recovery sent an HTTP request after the legacy process was proved gone")
+			}
+		})
+	}
+}
+
+func TestNativeInterceptionMonitorRetriesCleanupWithoutReapplyingTakeover(t *testing.T) {
+	e, platform, api, _, events := nativeQuiesceRecoveryFixture(t, false, nativeMihomoVersion)
+	api.failPut = true
+	if err := e.restoreNativeLocked(t.Context(), true); err == nil || !e.native.status.CleanupPending {
+		t.Fatal("expected failed cleanup", err)
+	}
+	pendingAt := e.native.status.ObservedAt
+	before := api.puts
+	e.monitorNativeInterception(t.Context(), pendingAt.Add(time.Second))
+	if api.puts != before || len(*events) != 0 {
+		t.Fatal("failed cleanup was retried before the retry interval")
+	}
+	api.failPut = false
+	e.monitorNativeInterception(t.Context(), pendingAt.Add(5*time.Second))
+	if !platform.held || api.puts != before+1 || e.native.status.CleanupPending ||
+		e.native.status.State != interceptionInactive || e.mihomoActive || e.native.journal.Pending {
+		t.Fatal("pending cleanup was not retried through the restore-only path", e.native.status)
 	}
 }

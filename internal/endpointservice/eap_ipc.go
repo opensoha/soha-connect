@@ -6,6 +6,8 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 func runAdmissionIPCAction(ctx context.Context, manager *Manager, request IPCRequest) (*AdmissionStatus, error) {
@@ -63,7 +65,7 @@ func CallAdmissionIPC(ctx context.Context, action string, input *AdmissionInput)
 	if err != nil {
 		return AdmissionStatus{}, err
 	}
-	defer connection.Close()
+	defer cleanup.Close(connection)
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = connection.SetDeadline(deadline)
 	}

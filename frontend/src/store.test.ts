@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { selectAssistantOwner, useAppStore } from "@/store";
+import { useAppStore } from "@/store";
 
 describe("app preferences persistence", () => {
   beforeEach(() => {
@@ -12,11 +12,6 @@ describe("app preferences persistence", () => {
       themeMode: "system",
       locale: "zh_CN",
       portalCardSize: "standard",
-      networkConnection: {
-        selectedWifiKey: "",
-        wifiAutoConnect: false,
-        wiredAutoConnect: false,
-      },
     });
   });
 
@@ -36,57 +31,14 @@ describe("app preferences persistence", () => {
     useAppStore.getState().setThemeMode("dark");
     useAppStore.getState().setLocale("en_US");
     useAppStore.getState().setPortalCardSize("compact");
-    useAppStore
-      .getState()
-      .setNetworkConnection({
-        selectedWifiKey: '["site-1","Soha-Staff"]',
-        wifiAutoConnect: true,
-      });
 
     const persisted = localStorage.getItem("soha-app-preferences") || "";
     expect(persisted).toContain("dark");
     expect(persisted).toContain("en_US");
     expect(persisted).toContain("compact");
-    expect(persisted).toContain("Soha-Staff");
+    expect(persisted).not.toContain("networkConnection");
     expect(persisted).not.toContain("secret-access-token");
     expect(persisted).not.toContain("admin@soha.local");
-  });
-
-  it("isolates the same user ID on different servers", () => {
-    const user = {
-      userId: "same-user",
-      userName: "user",
-      email: "",
-      roles: [],
-      teams: [],
-      projects: [],
-      tags: [],
-    };
-    useAppStore.setState({
-      bootstrap: {
-        user,
-        currentUser: user,
-        permissionSnapshot: { permissionKeys: [] },
-        branding: {},
-      },
-    });
-    const current = useAppStore.getState();
-    const first = selectAssistantOwner({
-      ...current,
-      host: { serverUrl: "https://first.example" } as NonNullable<
-        typeof current.host
-      >,
-    });
-    const second = selectAssistantOwner({
-      ...current,
-      host: { serverUrl: "https://second.example" } as NonNullable<
-        typeof current.host
-      >,
-    });
-    expect(first).not.toBe(second);
-    expect(
-      selectAssistantOwner({ ...current, bootstrap: null }),
-    ).toBeUndefined();
   });
 
   it("drops the previous service identity and VPN grant state when the host changes", () => {
@@ -123,11 +75,13 @@ describe("app preferences persistence", () => {
     useAppStore
       .getState()
       .setVPNRecovery({
+        scope: "old-scope",
+        deviceId: "old-device",
+        sessionId: "old-vpn-session",
         profileId: "old-profile",
         selection: "",
         max: 1,
         cooldown: 1,
-        failures: 0,
         attempts: 0,
         nextAt: 0,
       });
@@ -141,7 +95,6 @@ describe("app preferences persistence", () => {
       vpnRecovery: null,
       themeMode: "dark",
     });
-    expect(selectAssistantOwner(useAppStore.getState())).toBeUndefined();
   });
 
   it("falls back when persisted preferences contain unsupported values", async () => {
@@ -158,14 +111,9 @@ describe("app preferences persistence", () => {
     expect(useAppStore.getState().themeMode).toBe("system");
     expect(useAppStore.getState().locale).toBe("zh_CN");
     expect(useAppStore.getState().portalCardSize).toBe("standard");
-    expect(useAppStore.getState().networkConnection).toEqual({
-      selectedWifiKey: "",
-      wifiAutoConnect: false,
-      wiredAutoConnect: false,
-    });
   });
 
-  it("restores supported preferences from the persisted state envelope", async () => {
+  it("restores supported preferences and ignores removed legacy networkConnection fields", async () => {
     localStorage.setItem(
       "soha-app-preferences",
       JSON.stringify({
@@ -188,10 +136,6 @@ describe("app preferences persistence", () => {
     expect(useAppStore.getState().themeMode).toBe("dark");
     expect(useAppStore.getState().locale).toBe("en_US");
     expect(useAppStore.getState().portalCardSize).toBe("compact");
-    expect(useAppStore.getState().networkConnection).toEqual({
-      selectedWifiKey: '["site-1","Soha-Staff"]',
-      wifiAutoConnect: true,
-      wiredAutoConnect: true,
-    });
+    expect("networkConnection" in useAppStore.getState()).toBe(false);
   });
 });

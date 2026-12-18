@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type nativeDNSForward struct {
@@ -35,7 +37,7 @@ func (s nativeDNSListeners) reserve() (*nativeDNSForward, error) {
 	}
 	udp, err := s.udp("udp6", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("[::1]:53")))
 	if err != nil {
-		tcp.Close()
+		cleanup.Close(tcp)
 		f.close()
 		return nil, errors.New("native IPv6 DNS UDP port occupied")
 	}
@@ -62,11 +64,11 @@ func (f *nativeDNSForward) releaseIPv4() {
 		return
 	}
 	if f.v4tcp != nil {
-		f.v4tcp.Close()
+		cleanup.Close(f.v4tcp)
 		f.v4tcp = nil
 	}
 	if f.v4udp != nil {
-		f.v4udp.Close()
+		cleanup.Close(f.v4udp)
 		f.v4udp = nil
 	}
 }

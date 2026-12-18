@@ -28,6 +28,21 @@ def verify_companion(path, version=None):
         return manifest
 
 
+def verify_staged(assets, manifest):
+    expected = set(manifest["files"]) | {"manifest.json"}
+    if assets.is_symlink() or not assets.is_dir() or {p.name for p in assets.iterdir()} != expected:
+        raise ValueError("Unexpected or missing staged assets")
+    for name in expected:
+        target = assets / name
+        if target.is_symlink() or not target.is_file():
+            raise ValueError("Invalid staged asset")
+        if name == "manifest.json":
+            if json.loads(target.read_text()) != manifest:
+                raise ValueError("Staged assets differ from the companion")
+        elif hashlib.sha256(target.read_bytes()).hexdigest() != manifest["files"][name]:
+            raise ValueError("Staged asset checksum mismatch")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("companion", type=Path)
@@ -39,9 +54,4 @@ if __name__ == "__main__":
         raise SystemExit("Cannot determine package version")
     manifest = verify_companion(args.companion, match.group(1))
     if args.assets:
-        if args.assets.is_symlink() or json.loads((args.assets / "manifest.json").read_text()) != manifest:
-            raise SystemExit("Staged assets differ from the companion")
-        for name, expected in manifest["files"].items():
-            target = args.assets / name
-            if not target.is_file() or target.is_symlink() or hashlib.sha256(target.read_bytes()).hexdigest() != expected:
-                raise SystemExit("Staged asset checksum mismatch")
+        verify_staged(args.assets, manifest)

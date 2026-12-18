@@ -34,7 +34,7 @@ func udpEchoConnection(t *testing.T) net.Conn {
 	}
 	t.Cleanup(func() { _ = front.Close(); _ = back.Close() })
 	go func() {
-		defer back.Close()
+		defer closeFixture(t, back)
 		buffer := make([]byte, proxytransport.MaxDatagramBytes)
 		for {
 			n, err := back.Read(buffer)
@@ -79,7 +79,7 @@ func checkUDPFragment(t *testing.T, port int, secret string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer control.Close()
+	defer closeFixture(t, control)
 	_ = control.SetDeadline(time.Now().Add(time.Second))
 	_, _ = control.Write([]byte{5, 1, 2})
 	reply := make([]byte, 2)
@@ -103,7 +103,7 @@ func checkUDPFragment(t *testing.T, port int, secret string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer udp.Close()
+	defer closeFixture(t, udp)
 	packet := []byte{0, 0, 1, 1, 8, 8, 8, 8, 0, 53, 'x'}
 	_ = udp.SetDeadline(time.Now().Add(30 * time.Millisecond))
 	_, _ = udp.Write(packet)
@@ -137,7 +137,7 @@ func TestMihomoGuardedUDPNodeNarrowAndStop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer packetHandler.Close()
+			defer closeFixture(t, packetHandler)
 			relay := httptest.NewTLSServer(packetHandler)
 			defer relay.Close()
 			config.Projection.Endpoints[0].URL = relay.URL
@@ -152,7 +152,11 @@ func TestMihomoGuardedUDPNodeNarrowAndStop(t *testing.T) {
 			controller.transportTLS = relay.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 			config.ControllerPort = controller.port
 			e, _ := NewCoordinatedExecutor(&stoppedWireGuardFixture{fakeConfigurationExecutor: fakeConfigurationExecutor{outcome: ApplyOutcome{Status: "applied"}}}, controller, filepath.Join(t.TempDir(), "app.json"))
-			defer e.Disable(context.Background())
+			defer func() {
+				if err := e.Disable(context.Background()); err != nil {
+					t.Errorf("fixture cleanup: %v", err)
+				}
+			}()
 			if result := e.Apply(context.Background(), ConfigurationDesired{Mihomo: &config, PolicyVersion: config.Protection.PolicyVersion, ValidUntil: config.EnforcementUntil}, now); result.Status != "applied" {
 				t.Fatal(result)
 			}
@@ -312,7 +316,7 @@ func TestMihomoUDPRenewalCapsAndCannotReviveExpired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer back.Close()
+	defer closeFixture(t, back)
 	go func() {
 		buffer := make([]byte, 32)
 		for {
@@ -330,7 +334,7 @@ func TestMihomoUDPRenewalCapsAndCannotReviveExpired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tracked.Close()
+	defer closeFixture(t, tracked)
 	newUntil := now.Add(800 * time.Millisecond)
 	projection.Credential.ExpiresAt = newUntil
 	gate.refreshProjection(&projection)

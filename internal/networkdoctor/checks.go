@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
 type interfaceDetail struct {
@@ -45,7 +45,7 @@ func (doctor *Doctor) checkNIC(ctx context.Context) CheckItem {
 		item.Status = CheckError
 		item.Code = "nic_enumeration_failed"
 		item.Summary = "Unable to enumerate local network interfaces."
-		item.Remediation = "Restart the Soha App. If the adapter list remains unavailable, check the operating system network service and restart the computer."
+		item.Remediation = "Restart Soha Connect. If the adapter list remains unavailable, check the operating system network service and restart the computer."
 		item.Details = map[string]any{"error": errSummary(err)}
 		return item
 	}
@@ -325,7 +325,7 @@ func (doctor *Doctor) checkWintunRuntime(ctx context.Context) CheckItem {
 				item.Status = CheckError
 				item.Code = "wintun_components_missing"
 				item.Summary = "The bundled Wintun or mihomo component could not be verified."
-				item.Remediation = "Repair the Soha installation so wintun.dll and mihomo/mihomo.exe are present, then run the check again."
+				item.Remediation = "Repair the Soha Connect installation so wintun.dll and mihomo/mihomo.exe are present, then run the check again."
 				details["componentError"] = errSummary(componentErr)
 				return item
 			}
@@ -378,7 +378,7 @@ func (doctor *Doctor) checkWintunRuntime(ctx context.Context) CheckItem {
 		item.Status = CheckError
 		item.Code = "wintun_components_missing"
 		item.Summary = "Runtime components are invalid: " + componentIssue + "."
-		item.Remediation = "Repair the Soha installation so the pinned Wintun and mihomo components are restored."
+		item.Remediation = "Repair the Soha Connect installation so the pinned Wintun and mihomo components are restored."
 		return item
 	}
 	if runtimeStatus.State == "connected" && doctor.platform != "windows" && !tunnelUp {
@@ -448,7 +448,7 @@ func (doctor *Doctor) checkCertificates(ctx context.Context) CheckItem {
 	target, parseErr := url.Parse(doctor.serverURL)
 	if parseErr != nil || target.Hostname() == "" {
 		item.Status = CheckError
-		item.Code = "certificates_tls_failed"
+		item.Code = "certificates_invalid_server"
 		item.Summary = "The server URL is invalid, so TLS and enrollment state cannot be verified."
 		item.Remediation = "Set a valid Soha Server address, then run the check again."
 		details["error"] = "invalid_server_url"
@@ -502,14 +502,14 @@ func (doctor *Doctor) checkCertificates(ctx context.Context) CheckItem {
 				if days <= 0 {
 					setIssue(CheckError, "certificates_admission_expired", "Renew this device's EAP certificate or enroll the device again, then run the check again.")
 				} else if days < 30 {
-					setIssue(CheckWarning, "certificates_expiring", "Renew this device's EAP certificate before it expires.")
+					setIssue(CheckWarning, "certificates_admission_expiring", "Renew this device's EAP certificate before it expires.")
 				}
 			}
 			actionRequired := false
 			for _, profile := range admission.Profiles {
 				switch profile.State {
 				case "authorization_expired":
-					setIssue(CheckError, "certificates_admission_expired", "Renew this device's EAP authorization or enroll the device again, then run the check again.")
+					setIssue(CheckError, "certificates_authorization_expired", "Renew this device's EAP authorization or enroll the device again, then run the check again.")
 				case "drift", "action_required", "installation_required", "activation_pending":
 					actionRequired = true
 				}
@@ -541,7 +541,7 @@ func (doctor *Doctor) checkCertificates(ctx context.Context) CheckItem {
 			case "revoked", "removed", "recovery_required", "conflict", "rejected", "expired":
 				setIssue(CheckError, "certificates_enrollment_revoked", "Enroll this device again or ask your administrator to restore its network access.")
 			case "", "unavailable":
-				setIssue(CheckWarning, "certificates_enrollment_unavailable", "Complete this device's enrollment, then run the check again.")
+				setIssue(CheckWarning, "certificates_enrollment_required", "Complete this device's enrollment, then run the check again.")
 			default:
 				setIssue(CheckWarning, "certificates_enrollment_incomplete", "Complete the pending device enrollment or approval, then run the check again.")
 			}

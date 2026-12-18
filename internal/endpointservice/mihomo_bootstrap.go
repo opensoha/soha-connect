@@ -77,7 +77,7 @@ func prepareMihomoBootstrap(ctx context.Context, configuration *MihomoConfigurat
 		if configuration.DirectProjection != nil && !identifierPattern.MatchString(name) {
 			return errors.New("direct projection node identity is invalid")
 		}
-		if strings.HasPrefix(name, "soha-owned-outbound-") || !validMihomoName(name) || seen[name] || name == configuration.SelectorGroup || reservedMihomoName(name) && !(configuration.SourceType == "manual_node" && name == mihomoManualProxyName) {
+		if strings.HasPrefix(name, "soha-owned-outbound-") || !validMihomoName(name) || seen[name] || name == configuration.SelectorGroup || reservedMihomoName(name) && (configuration.SourceType != "manual_node" || name != mihomoManualProxyName) {
 			return errors.New("subscription node identity is unsafe")
 		}
 		seen[name] = true
@@ -199,4 +199,11 @@ func bootstrapConfiguration(egress []guardedEgress) MihomoConfiguration {
 		c.Egress = egress[0]
 	}
 	return c
+}
+
+// A preflight pins one reload only. Future refreshes must resolve the source again.
+func (c *MihomoConfiguration) clearBootstrap() {
+	c.BootstrapNodes = nil
+	c.GuardUDPExplicit = nil
+	c.GuardSourceNodes = nil
 }

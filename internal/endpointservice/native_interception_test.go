@@ -178,6 +178,54 @@ func TestNativeInterceptionRejectsMissingOrStaleNativePeer(t *testing.T) {
 		})
 	}
 }
+func TestNativeInterceptionClosesCanceledRequestSession(t *testing.T) {
+	e, p, peer := nativeTestExecutor(t)
+	retained := &nativeTestSession{owner: peer.owner}
+	e.native.session = retained
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requestSession := &cancellableNativeTestSession{nativeTestSession: &nativeTestSession{owner: peer.owner}}
+	peer.session = requestSession
+
+	e.mu.Lock()
+	started, result := make(chan struct{}), make(chan error, 1)
+	go func() {
+		close(started)
+		_, err := e.SetInterception(ctx, peer, InterceptionIntent{RequestID: "enable", SystemProxy: true})
+		result <- err
+	}()
+	<-started
+	cancel()
+	e.mu.Unlock()
+	if err := <-result; err == nil || !requestSession.closed || retained.closed || p.writes != 0 {
+		t.Fatalf("canceled request leaked its session, closed the retained session, or wrote settings: %v", err)
+	}
+}
+
+type cancellableNativeTestSession struct{ *nativeTestSession }
+
+func (s *cancellableNativeTestSession) Validate(ctx context.Context, restore bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.nativeTestSession.Validate(ctx, restore)
+}
+
+func TestNativeInterceptionWithoutConfigurationClosesRequestSessions(t *testing.T) {
+	e := &CoordinatedExecutor{}
+	owner := nativeOwner{UserID: "501", SessionID: "session-a"}
+	session := &nativeTestSession{owner: owner}
+	peer := NativePeer{owner: owner, pid: 42, session: session}
+	if _, err := e.SetInterception(t.Context(), peer, InterceptionIntent{RequestID: "enable", SystemProxy: true}); err == nil || !session.closed {
+		t.Fatalf("interception did not close the request session: %v", err)
+	}
+	session = &nativeTestSession{owner: owner}
+	peer.session = session
+	if _, err := e.SetNativeUIScope(t.Context(), peer, NativeUIScope{}); err == nil || !session.closed {
+		t.Fatalf("UI scope did not close the request session: %v", err)
+	}
+}
+
 func TestNativeInterceptionUnknownWriteAndCancellationRestore(t *testing.T) {
 	for _, kind := range []string{"lost-receipt", "cancel"} {
 		t.Run(kind, func(t *testing.T) {
@@ -218,7 +266,7 @@ func TestNativeInterceptionExternalChangeIsPreserved(t *testing.T) {
 func TestNativeInterceptionPoolConflictAndGeneration(t *testing.T) {
 	e, p, peer := nativeTestExecutor(t)
 	p.snap.Interfaces[0].Addresses = append(p.snap.Interfaces[0].Addresses, netip.MustParsePrefix("198.18.0.1/15"))
-	if _, err := chooseNativePool(p.snap, TunnelReadback{}); err == nil {
+	if _, err := chooseNativePool(p.snap, TunnelReadback{}, nil); err == nil {
 		t.Fatal("overlapping fake-IP pool accepted")
 	}
 	if _, err := e.SetInterception(context.Background(), peer, InterceptionIntent{RequestID: "wrong-generation", ExpectedGeneration: 7, SystemProxy: true}); err == nil {
@@ -278,7 +326,7 @@ func TestNativeInterceptionRestartRestoresWithoutReenabling(t *testing.T) {
 	old := e.native
 	old.dns.close()
 	old.dns = nil
-	old.session.Close()
+	closeFixture(t, old.session)
 	old.session = nil
 	journal, err := loadNativeJournal(old.path)
 	if err != nil {
@@ -386,7 +434,7 @@ func TestNativeInterceptionKnownLoopbackOriginIsNarrow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeFixture(t, listener)
 	target := listener.Addr().(*net.TCPAddr).AddrPort()
 	g := e.native.guard
 	g.internal = map[netip.AddrPort]bool{target: true}
@@ -395,7 +443,7 @@ func TestNativeInterceptionKnownLoopbackOriginIsNarrow(t *testing.T) {
 	if err != nil {
 		t.Fatal("registered local control origin rejected", err)
 	}
-	conn.Close()
+	closeFixture(t, conn)
 	unknown := netip.AddrPortFrom(target.Addr(), target.Port()+1)
 	if _, err = g.DialPinned(context.Background(), "tcp", unknown); err == nil {
 		t.Fatal("arbitrary loopback target was admitted")
@@ -416,5 +464,38 @@ func TestNativeInterceptionUnavailableCapabilityPreservesOrdinaryUIPresence(t *t
 	}
 	if err := presence.Observe(nil, time.Now()); err != nil || calls != 1 {
 		t.Fatal("ordinary presence regressed", err, calls)
+	}
+}
+
+func TestNativeInterceptionMonitorUsesCurrentPresenceAfterDelayedTick(t *testing.T) {
+	e, platform, peer := nativeTestExecutor(t)
+	status, err := e.SetInterception(t.Context(), peer, InterceptionIntent{RequestID: "monitor-heartbeat", SystemProxy: true})
+	if err != nil || status.State != interceptionActive {
+		t.Fatal("fixture failed to enable interception", status, err)
+	}
+
+	observed := time.Now()
+	e.native.presence = &UIProcessPresence{lastObserved: observed}
+	e.monitorNativeInterception(t.Context(), observed.Add(-time.Second))
+	if e.native.status.State != interceptionActive || platform.restores != 0 {
+		t.Fatal("heartbeat received after monitor tick interrupted an active takeover", e.native.status)
+	}
+}
+
+func TestNativeInterceptionFakeIPAvoidsProtectedCIDRs(t *testing.T) {
+	protection := &MihomoProtection{CIDRs: []string{"198.18.0.0/20"}}
+	got, err := chooseNativePool(nativeSnapshot{}, TunnelReadback{}, protection)
+	if err != nil || got != netip.MustParsePrefix("198.19.0.0/16") {
+		t.Fatalf("fake IP pool overlaps protected routes: %v %v", got, err)
+	}
+}
+
+func TestNativeInterceptionDisableClearsRecoverableInactiveFailure(t *testing.T) {
+	e, _, peer := nativeTestExecutor(t)
+	e.native.status.State = interceptionFailed
+	e.native.status.ReasonCode = "native_apply_failed"
+	status, err := e.SetInterception(t.Context(), peer, InterceptionIntent{RequestID: "reset-preflight"})
+	if err != nil || status.State != interceptionInactive || status.ReasonCode != "" || status.CleanupPending {
+		t.Fatal("off request left the controls in recovery", status, err)
 	}
 }

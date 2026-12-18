@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/netip"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 // Only this unpredictable owned hostname may traverse a verified fake-IP TUN
@@ -81,7 +83,7 @@ func (c *MihomoController) nativeProbeFamily(ctx context.Context, iface nativeIn
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer cleanup.Close(conn)
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
 	localIP, err := netip.ParseAddrPort(conn.LocalAddr().String())
 	if err != nil {
@@ -103,7 +105,7 @@ func (c *MihomoController) nativeProbeFamily(ctx context.Context, iface nativeIn
 	if err != nil {
 		return err
 	}
-	response.Body.Close()
+	cleanup.Close(response.Body)
 	after := c.egress.proxyProbes.Load() + c.egress.directProbes.Load()
 	for _, b := range c.egress.bridges {
 		after += b.probes.Load()

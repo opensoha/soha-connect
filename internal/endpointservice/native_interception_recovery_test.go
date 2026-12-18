@@ -244,7 +244,7 @@ func TestNativeInterceptionFamilyPartialWriteRecoversIndependently(t *testing.T)
 }
 func TestNativeInterceptionCapturePreservesWGWithoutLANBypass(t *testing.T) {
 	s := nativeSnapshot{Interfaces: []nativeInterface{{ID: "physical", Kind: "physical", Addresses: []netip.Prefix{netip.MustParsePrefix("192.0.2.2/24")}}}, Routes: []nativeRoute{{Destination: netip.MustParsePrefix("0.0.0.0/0"), Interface: nativeInterface{ID: "physical", Kind: "physical"}, Gateway: netip.MustParseAddr("192.0.2.1")}, {Destination: netip.MustParsePrefix("192.0.2.0/24"), Interface: nativeInterface{ID: "physical", Kind: "physical"}}, {Destination: netip.MustParsePrefix("10.0.0.0/16"), Interface: nativeInterface{ID: "wg", Kind: "tunnel"}}}}
-	captures, exceptions, err := nativePlanCaptures(s, TunnelReadback{Routes: []string{"10.0.0.0/16"}}, nil)
+	captures, exceptions, err := nativePlanCaptures(s, TunnelReadback{Routes: []string{"10.0.0.0/16"}}, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestNativeInterceptionCapturePreservesWGWithoutLANBypass(t *testing.T) {
 	}
 	foreign := nativeRoute{Destination: netip.MustParsePrefix("192.0.2.50/32"), Interface: nativeInterface{ID: "physical", Kind: "physical"}}
 	s.Routes = append(s.Routes, foreign)
-	if _, _, err = nativePlanCaptures(s, TunnelReadback{Routes: []string{"10.0.0.0/16"}}, nil); err == nil {
+	if _, _, err = nativePlanCaptures(s, TunnelReadback{Routes: []string{"10.0.0.0/16"}}, nil, "", nil); err == nil {
 		t.Fatal("uncoverable foreign host route accepted")
 	}
 }

@@ -32,7 +32,11 @@ func TestMihomoProjectionRenewalKeepsOwnedProcessAndFailsClosed(t *testing.T) {
 	}
 	configuration.ControllerPort = controller.port
 	e, _ := NewCoordinatedExecutor(&fakeConfigurationExecutor{outcome: ApplyOutcome{Status: "applied"}}, controller, filepath.Join(t.TempDir(), "app.json"))
-	defer e.Disable(context.Background())
+	defer func() {
+		if err := e.Disable(context.Background()); err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	}()
 	desired := ConfigurationDesired{PolicyVersion: configuration.Protection.PolicyVersion, ValidUntil: configuration.EnforcementUntil, Mihomo: &configuration}
 	if outcome := e.Apply(context.Background(), desired, now); outcome.Status != "applied" {
 		t.Fatalf("mapped apply=%#v", outcome)
@@ -76,8 +80,8 @@ func TestMihomoProjectionRenewalKeepsOwnedProcessAndFailsClosed(t *testing.T) {
 }
 func TestMihomoOldProjectionConnectionCannotExtendCredentialLease(t *testing.T) {
 	left, right := netPipe(t)
-	defer left.Close()
-	defer right.Close()
+	defer closeFixture(t, left)
+	defer closeFixture(t, right)
 	until := time.Now().Add(100 * time.Millisecond)
 	conn := &projectionConnection{Conn: left, reader: bufio.NewReader(left), validUntil: until}
 	if err := conn.SetDeadline(time.Now().Add(time.Minute)); err != nil {
@@ -146,9 +150,10 @@ func TestMihomoLocallyStoppedPollPreservesWireGuardAndRejectsAppliedReceipt(t *t
 			desired := ConfigurationDesired{ConfigurationVersion: 5, PolicyVersion: 3, ValidUntil: now.Add(3 * time.Minute), AccessProfile: "full", ProtectedResourceIDs: []string{}, NetworkLeases: []NetworkLease{}, ResourceLeases: []ResourceLease{}, Mihomo: &configuration}
 			raw, _ := json.Marshal(desired)
 			var responseMode atomic.Int32
-			if failure == "conflict" {
+			switch failure {
+			case "conflict":
 				responseMode.Store(1)
-			} else if failure == "timeout" {
+			case "timeout":
 				responseMode.Store(2)
 			}
 			var calls, invalid atomic.Int32

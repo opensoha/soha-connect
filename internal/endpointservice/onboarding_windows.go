@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/opensoha/soha-app/internal/authenticode"
+	"github.com/opensoha/soha-connect/internal/authenticode"
 	"golang.org/x/sys/windows"
 )
 
@@ -177,7 +177,7 @@ func verifyWindowsOnboardingPeer(conn net.Conn, executable, publisher string) (o
 	name := make([]uint16, 32768)
 	size := uint32(len(name))
 	if err := windows.QueryFullProcessImageName(process, 0, &name[0], &size); err != nil || !strings.EqualFold(filepath.Clean(windows.UTF16ToString(name[:size])), executable) {
-		return onboardingPeer{}, errors.New("endpoint onboarding requires the installed Soha App")
+		return onboardingPeer{}, errors.New("endpoint onboarding requires the installed Soha Connect app")
 	}
 	if err := verifyWindowsPublishedImage(executable, publisher); err != nil {
 		return onboardingPeer{}, err

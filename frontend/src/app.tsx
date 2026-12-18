@@ -1,21 +1,16 @@
-import { VPNRecovery } from "@/vpn-recovery"
-import { AdmissionContinuity } from "@/admission-continuity"
-import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { VPNRecovery } from '@/vpn-recovery'
+import { AdmissionContinuity } from '@/admission-continuity'
 import {
-  AppstoreOutlined,
-  CloudDownloadOutlined,
-  EnvironmentOutlined,
-  GlobalOutlined,
-  HomeOutlined,
-  InboxOutlined,
-  LogoutOutlined,
-  MessageOutlined,
-  ReloadOutlined,
-  RobotOutlined,
-  SettingOutlined,
-  UserOutlined,
-} from '@ant-design/icons'
-import { Alert, App, Avatar, Badge, Button, Result, Spin, Tooltip } from 'antd'
+  Component,
+  type ErrorInfo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+import { ConnectIcon } from '@/components/connect-icon'
+import { Alert, App, Avatar, Badge, Button, Popover, Result, Spin, Tooltip } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   MemoryRouter,
@@ -31,17 +26,24 @@ import {
   ApiError,
   buildWebSpaceURL,
   getBootstrap,
-  listPortalInboxItems,
+  invalidateServerRequests,
   logoutServer,
   registerEndpointDevice,
   restoreSession,
   setSessionListener,
 } from '@/api'
 import { applyBranding } from '@/branding'
+import { ConnectionPage, LoginPage } from '@/auth-pages'
+import {
+  CommandPalette,
+  type CommandScope,
+  GLOBAL_SEARCH_EVENT,
+} from '@/components/command-palette'
+import { useGlobalSearch } from '@/components/use-global-search'
+import { WindowControls, WindowDragStrip } from '@/components/window-controls'
+import { HomePage } from '@/home-page'
 import { useText } from '@/i18n'
-import { AssistantPage } from '@/assistant'
-import { InboxPage } from '@/inbox-page'
-import { MeshCompanion } from '@/mesh-companion'
+import { isMobilePlatform, MobileSettingsPage, MobileShell } from '@/mobile-shell'
 import {
   checkServer,
   clearHostSession,
@@ -50,23 +52,29 @@ import {
   getUpdateStatus,
   installUpdate,
   openBrowserURL,
+  toggleMaximizeMainWindow,
+  updateHostTrayState,
 } from '@/native/host'
 import {
-  ConnectionPage,
-  HomePage,
-  LoginPage,
   NetworkPage,
   ProfilePage,
+  ProxyPage,
+  SecurityPage,
   SettingsPage,
   SoftwarePage,
+  VPNPage,
   connectionMessage,
 } from '@/pages'
-import { PortalApplicationPage, PortalPage } from '@/portal-pages'
+import { PortalApplicationPage } from '@/portal-pages'
+import { SpacePage } from '@/space/space-page'
+import { useSpaceActivityBeacon } from '@/space/use-space-activity-beacon'
+import { useSpacePeopleIndex } from '@/space/use-space-people-index'
 import { useAppStore } from '@/store'
 import { avatarURL, displayName } from '@/types'
 
 export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {}) {
   const text = useText()
+  const mobile = useAppStore((state) => isMobilePlatform(state.host?.app.platform))
   return (
     <ErrorBoundary
       reloadLabel={text.reload}
@@ -75,26 +83,27 @@ export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {
     >
       <MemoryRouter initialEntries={initialEntries}>
         <SessionBridge />
-        <MeshInboxNavigation />
+        {!mobile ? <TrayStateSync /> : null}
         <Routes>
-          <Route path="/companion" element={<MeshCompanion />} />
           <Route path="/" element={<StartupPage />} />
           <Route path="/connect" element={<ConnectionPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route element={<AuthGuard />}>
-            <Route element={<DesktopShell />}>
+            <Route element={mobile ? <MobileShell /> : <DesktopShell />}>
               <Route path="/home" element={<HomePage />} />
-              <Route path="/portal" element={<PortalPage />} />
-              <Route path="/inbox" element={<InboxPage />} />
-              <Route path="/chat" element={<AssistantPage ordinary />} />
-              <Route path="/assistant" element={<AssistantPage />} />
-              <Route path="/portal/applications/:applicationId" element={<PortalApplicationPage />} />
-              <Route path="/network" element={<NetworkPage />} />
-              <Route path="/vpn" element={<Navigate to="/network?tab=vpn" replace />} />
-              <Route path="/proxy" element={<Navigate to="/network?tab=proxy" replace />} />
+              <Route path="/space" element={mobile ? <Navigate to="/home" replace /> : <SpacePage />} />
+              <Route path="/portal" element={<PortalRedirect />} />
+              <Route
+                path="/portal/applications/:applicationId"
+                element={<PortalApplicationPage />}
+              />
+              <Route path="/network" element={mobile ? <Navigate to="/home" replace /> : <NetworkPage />} />
+              <Route path="/vpn" element={mobile ? <Navigate to="/home" replace /> : <VPNPage />} />
+              <Route path="/proxy" element={mobile ? <Navigate to="/home" replace /> : <ProxyPage />} />
+              <Route path="/security" element={mobile ? <Navigate to="/home" replace /> : <SecurityPage />} />
               <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/software" element={<SoftwarePage />} />
-              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/software" element={mobile ? <Navigate to="/home" replace /> : <SoftwarePage />} />
+              <Route path="/settings" element={mobile ? <MobileSettingsPage /> : <SettingsPage />} />
             </Route>
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -104,19 +113,35 @@ export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {
   )
 }
 
-function MeshInboxNavigation() {
-  const navigate = useNavigate()
-  const location = useLocation()
+function PortalRedirect() {
+  const { search } = useLocation()
+  return <Navigate replace to={`/home${search}`} />
+}
+
+function shortHostLabel(serverUrl?: string | null): string {
+  if (!serverUrl) return ''
+  try {
+    return new URL(serverUrl).host
+  } catch {
+    return serverUrl
+  }
+}
+
+function TrayStateSync() {
+  const locale = useAppStore((state) => state.locale)
+  const connectionStatus = useAppStore((state) => state.connection?.status ?? 'checking')
+  const serverUrl = useAppStore((state) => state.host?.serverUrl ?? '')
+  const hostedAlias = useAppStore((state) => state.host?.hostedAllocation?.alias ?? '')
+  const serverLabel = hostedAlias || shortHostLabel(serverUrl)
+
   useEffect(() => {
-    if (location.pathname === '/companion') return
-    const openInbox = () => {
-      const params = new URLSearchParams(location.pathname === '/assistant' ? location.search : '')
-      params.set('mesh', 'inbox')
-      navigate(`/assistant?${params}`)
-    }
-    window.addEventListener('soha-mesh-open-inbox', openInbox)
-    return () => window.removeEventListener('soha-mesh-open-inbox', openInbox)
-  }, [navigate, location.pathname, location.search])
+    void updateHostTrayState({
+      locale,
+      connectionStatus,
+      serverLabel,
+    }).catch(() => undefined)
+  }, [connectionStatus, locale, serverLabel])
+
   return null
 }
 
@@ -139,10 +164,7 @@ function StartupPage() {
         const host = await getHostState()
         if (!active) return
         setHost(host)
-        if (
-          host.configurationSource === 'hosted' &&
-          host.hostedAllocation?.status !== 'resolved'
-        ) {
+        if (host.configurationSource === 'hosted' && host.hostedAllocation?.status !== 'resolved') {
           setConnection({
             status: 'unconfigured',
             serverUrl: host.serverUrl,
@@ -154,9 +176,10 @@ function StartupPage() {
         setConnection({ status: 'checking', serverUrl: host.serverUrl })
         const checked = await checkServer(host.serverUrl)
         if (!active) return
-        const connection = host.configurationSource === 'default' && checked.status === 'offline'
-          ? { ...checked, status: 'unconfigured' as const, code: 'server_not_configured' }
-          : checked
+        const connection =
+          host.configurationSource === 'default' && checked.status === 'offline'
+            ? { ...checked, status: 'unconfigured' as const, code: 'server_not_configured' }
+            : checked
         setConnection(connection)
         if (connection.status !== 'online') {
           navigate('/login', { replace: true })
@@ -194,29 +217,38 @@ function StartupPage() {
     }
   }, [attempt, commitSession, navigate, setConnection, setHost])
 
+  const hostPlatform = useAppStore((state) => state.host?.app.platform)
   const text = useText()
   if (failed) {
     return (
-      <Result
-        extra={(
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={() => setAttempt((current) => current + 1)}
-            type="primary"
-          >
-            {text.retry}
-          </Button>
-        )}
-        status="warning"
-        subTitle={text.startupFailedHelp}
-        title={text.startupFailed}
-      />
+      <div className="startup-shell" data-platform={hostPlatform}>
+        <WindowDragStrip />
+        <div className="startup-shell-body">
+          <Result
+            extra={
+              <Button
+                icon={<ConnectIcon name="refresh-cw" />}
+                onClick={() => setAttempt((current) => current + 1)}
+                type="primary"
+              >
+                {text.retry}
+              </Button>
+            }
+            status="warning"
+            subTitle={text.startupFailedHelp}
+            title={text.startupFailed}
+          />
+        </div>
+      </div>
     )
   }
   return (
-    <div className="startup-state" role="status">
-      <Spin size="large" />
-      <span>{text[label]}</span>
+    <div className="startup-shell" data-platform={hostPlatform}>
+      <WindowDragStrip />
+      <div className="startup-state" role="status">
+        <Spin size="large" />
+        <span>{text[label]}</span>
+      </div>
     </div>
   )
 }
@@ -245,10 +277,38 @@ function SessionBridge() {
 
 function AuthGuard() {
   const session = useAppStore((state) => state.session)
-  return session ? <><VPNRecovery /><AdmissionContinuity /><Outlet /></> : <Navigate to="/login" replace />
+  const mobile = useAppStore((state) => isMobilePlatform(state.host?.app.platform))
+  return session ? (
+    <>
+      {!mobile ? <><VPNRecovery /><AdmissionContinuity /></> : null}
+      <Outlet />
+    </>
+  ) : (
+    <Navigate to="/login" replace />
+  )
 }
 
 function DesktopShell() {
+  return <DesktopShellInner />
+}
+
+function WindowChromeBar({ isCustomFrame }: { isCustomFrame: boolean }) {
+  return (
+    <header
+      className="window-chrome-bar"
+      onDoubleClick={(event) => {
+        if (!isCustomFrame) return
+        const target = event.target as HTMLElement | null
+        if (target?.closest('button, a, input, select, .window-controls')) return
+        void toggleMaximizeMainWindow().catch(() => undefined)
+      }}
+    >
+      <WindowControls variant="header" />
+    </header>
+  )
+}
+
+function DesktopShellInner() {
   const navigate = useNavigate()
   const location = useLocation()
   const queryClient = useQueryClient()
@@ -262,10 +322,15 @@ function DesktopShell() {
   const clearSession = useAppStore((state) => state.clearSession)
   const [checkingConnection, setCheckingConnection] = useState(false)
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState('')
+  const [commandOpen, setCommandOpen] = useState(false)
+  const [commandScope, setCommandScope] = useState<CommandScope>('all')
+  const [commandQuery, setCommandQuery] = useState('')
+  const [connectionPopoverOpen, setConnectionPopoverOpen] = useState(false)
   const connectionCheckPending = useRef(false)
   const workspace = useRef<HTMLElement>(null)
   const user = bootstrap?.currentUser || session?.user
   const name = displayName(user) || text.account
+
   const updateQuery = useQuery({
     queryKey: ['update-status'],
     queryFn: getUpdateStatus,
@@ -273,9 +338,16 @@ function DesktopShell() {
     refetchInterval: 60_000,
     retry: false,
   })
-  const nativeOnboardingSupported = ['windows', 'darwin', 'linux'].includes(host?.app.platform ?? '')
+  const nativeOnboardingSupported = ['windows', 'darwin', 'linux'].includes(
+    host?.app.platform ?? '',
+  )
   const deviceRegistration = useQuery({
-    queryKey: ['endpoint-device-registration', host?.serverUrl, host?.app.deviceId, session?.user.userId],
+    queryKey: [
+      'endpoint-device-registration',
+      host?.serverUrl,
+      host?.app.deviceId,
+      session?.user.userId,
+    ],
     queryFn: async ({ signal }) => {
       const deviceId = host!.app.deviceId!
       const hostname = host!.app.hostname || ''
@@ -289,7 +361,12 @@ function DesktopShell() {
       try {
         await registerEndpointDevice(deviceId, registration)
       } catch (error) {
-        if (!nativeOnboardingSupported || !session?.accessToken || !(error instanceof ApiError) || error.status !== 409) {
+        if (
+          !nativeOnboardingSupported ||
+          !session?.accessToken ||
+          !(error instanceof ApiError) ||
+          error.status !== 409
+        ) {
           throw error
         }
         const handoff = await endpointOnboarding('handoff', session.accessToken, signal)
@@ -302,13 +379,24 @@ function DesktopShell() {
     staleTime: Infinity,
     retry: 1,
   })
-  const enrollmentKey = ['endpoint-onboarding', host?.serverUrl, host?.app.deviceId, session?.user.userId]
+  const enrollmentKey = [
+    'endpoint-onboarding',
+    host?.serverUrl,
+    host?.app.deviceId,
+    session?.user.userId,
+  ]
   const onboarding = useQuery({
     queryKey: enrollmentKey,
     queryFn: ({ signal }) => endpointOnboarding('sync', session!.accessToken, signal),
-    enabled: nativeOnboardingSupported && deviceRegistration.isSuccess && Boolean(session?.accessToken),
+    enabled:
+      nativeOnboardingSupported && deviceRegistration.isSuccess && Boolean(session?.accessToken),
     retry: false,
-    refetchInterval: (query) => ['removed', 'expired', 'rejected', 'conflict', 'revoked'].includes(query.state.data?.state || '') ? false : 15_000,
+    refetchInterval: (query) =>
+      ['removed', 'expired', 'rejected', 'conflict', 'revoked'].includes(
+        query.state.data?.state || '',
+      )
+        ? false
+        : 15_000,
     refetchIntervalInBackground: true,
     refetchOnWindowFocus: false,
   })
@@ -324,7 +412,11 @@ function DesktopShell() {
   })
   const onboardingState = onboarding.data?.state
   useEffect(() => {
-    if (onboardingState === 'enrolled' || onboardingState === 'revoked' || onboardingState === 'removed') {
+    if (
+      onboardingState === 'enrolled' ||
+      onboardingState === 'revoked' ||
+      onboardingState === 'removed'
+    ) {
       void queryClient.invalidateQueries({ queryKey: ['network-status'] })
     }
   }, [onboardingState, queryClient])
@@ -361,7 +453,58 @@ function DesktopShell() {
     workspace.current?.focus()
   }, [location.pathname])
 
+  const routeDefaultScope = useCallback((pathname: string): CommandScope => {
+    if (pathname.startsWith('/home') || pathname.startsWith('/portal')) return 'apps'
+    if (pathname.startsWith('/software')) return 'software'
+    if (pathname.startsWith('/space')) return 'people'
+    return 'all'
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey)) return
+      const key = event.key.toLowerCase()
+      if (key === 'k') {
+        event.preventDefault()
+        setCommandOpen((open) => {
+          if (!open) {
+            setCommandScope('all')
+            setCommandQuery('')
+          }
+          return !open
+        })
+        return
+      }
+      if (key === 'f') {
+        const active = document.activeElement as HTMLElement | null
+        const inEditable = Boolean(
+          active &&
+          (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable),
+        )
+        if (inEditable) return
+        event.preventDefault()
+        setCommandScope(routeDefaultScope(location.pathname))
+        setCommandQuery('')
+        setCommandOpen(true)
+      }
+    }
+    const onGlobalSearch = (event: Event) => {
+      const detail = (event as CustomEvent<{ scope?: CommandScope; query?: string }>).detail
+      setCommandScope(detail?.scope || 'all')
+      setCommandQuery(detail?.query ?? '')
+      setCommandOpen(true)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
+    }
+  }, [location.pathname, routeDefaultScope])
+
   const logout = async () => {
+    useAppStore.getState().setVPNRecovery(null)
+    invalidateServerRequests()
     await queryClient.cancelQueries()
     let remoteFailed = false
     try {
@@ -382,17 +525,10 @@ function DesktopShell() {
 
   const permissionKeys = bootstrap?.permissionSnapshot.permissionKeys ?? []
   const canAccessPortal = permissionKeys.includes('identity.portal.view')
-  const canChat = permissionKeys.includes('observe.ai.chat')
-  const inboxSummary = useQuery({
-    queryKey: ['portal', 'inbox', 'summary'],
-    queryFn: () => listPortalInboxItems({ view: 'actionable', limit: 1 }),
-    enabled: Boolean(session && canAccessPortal),
-    staleTime: 60_000,
-    retry: false,
-  })
-  const actionableInboxCount = inboxSummary.data?.counts.totalActionable ?? 0
+  useSpaceActivityBeacon(Boolean(session && canAccessPortal))
+  const spacePeople = useSpacePeopleIndex(Boolean(session && canAccessPortal && commandOpen))
 
-  const openSpaceMapInBrowser = () => {
+  const openSpaceMapInBrowser = useCallback(() => {
     const serverURL = host?.serverUrl || ''
     if (!serverURL) {
       message.error(text.spaceMapOpenFailed)
@@ -404,51 +540,113 @@ function DesktopShell() {
     } catch {
       message.error(text.spaceMapOpenFailed)
     }
+  }, [host?.serverUrl, message, text.spaceMapOpenFailed])
+
+  const triggerUpdateAction = () => {
+    if (!availableUpdate) return
+    if (availableUpdate.installMode === 'external') {
+      if (availableUpdate.releaseURL) {
+        void openBrowserURL(availableUpdate.releaseURL).catch((error) => {
+          message.error(error instanceof Error ? error.message : text.updateFailed)
+        })
+      }
+      return
+    }
+    if (availableUpdate.installMode === 'self') installMutation.mutate()
   }
 
-  const navigation = [
-    { path: '/home', label: text.home, icon: <HomeOutlined /> },
-    { path: '/portal', label: text.portal, icon: <AppstoreOutlined /> },
+  type PrimaryNavEntry = {
+    path: string
+    label: string
+    icon: ReactNode
+  }
+
+  const workNavigation: PrimaryNavEntry[] = [
+    { path: '/home', label: text.home, icon: <ConnectIcon name="home" /> },
     ...(canAccessPortal
-      ? [
-          {
-            path: '/inbox',
-            label: text.inbox,
-            icon: (
-              <Badge
-                className="nav-inbox-badge"
-                count={actionableInboxCount}
-                overflowCount={99}
-                size="small"
-              >
-                <InboxOutlined />
-              </Badge>
-            ),
-          },
-        ]
+      ? [{ path: '/space', label: text.navSpace, icon: <ConnectIcon name="map" /> }]
       : []),
-    ...(canChat
-      ? [
-          { path: '/chat', label: text.chat, icon: <MessageOutlined /> },
-          { path: '/assistant', label: text.assistant, icon: <RobotOutlined /> },
-        ]
-      : []),
-    { path: '/software', label: text.software, icon: <CloudDownloadOutlined /> },
-    { path: '/network', label: text.network, icon: <GlobalOutlined /> },
-    { path: '/profile', label: text.profile, icon: <UserOutlined /> },
+  ]
+
+  const endpointNavigation: PrimaryNavEntry[] = [
+    { path: '/network', label: text.navNetwork, icon: <ConnectIcon name="wifi" /> },
+    { path: '/vpn', label: text.navVPN, icon: <ConnectIcon name="globe" /> },
+    { path: '/proxy', label: text.navProxy, icon: <ConnectIcon name="network" /> },
+    { path: '/security', label: text.navSecurity, icon: <ConnectIcon name="shield" /> },
+    { path: '/software', label: text.navSoftware, icon: <ConnectIcon name="cloud-download" /> },
     {
       path: '/settings',
       label: text.settings,
-      icon: <Badge className="nav-update-badge" dot={Boolean(availableUpdate)}><SettingOutlined /></Badge>,
+      icon: (
+        <Badge className="nav-update-badge" dot={Boolean(availableUpdate)}>
+          <ConnectIcon name="settings" />
+        </Badge>
+      ),
     },
   ]
+
+  const {
+    items: commandItems,
+    scopes: commandScopes,
+    loading: commandLoading,
+  } = useGlobalSearch({
+    open: commandOpen,
+    activeScope: commandScope,
+    query: commandQuery,
+    canAccessPortal,
+    spacePeople,
+    navigate,
+    openSpaceMapInBrowser,
+  })
+
   const connectionCopy = connection
     ? connectionMessage(connection, text)
     : { title: text.checking, description: text.offlineHelp }
-  const connectionClass = checkingConnection ? 'checking' : (connection?.status || 'checking')
+  const connectionClass = checkingConnection ? 'checking' : connection?.status || 'checking'
+  const showUpdatePill = Boolean(
+    availableUpdate?.availableVersion &&
+    dismissedUpdateVersion !== availableUpdate.availableVersion,
+  )
+  const isMac = host?.app.platform === 'darwin'
+  const isCustomFrame = host?.app.platform === 'windows' || host?.app.platform === 'linux'
+
+  const connectionPopoverContent = (
+    <div className="connection-popover">
+      <div className="connection-popover-header">
+        <strong>{text.connectionDetails}</strong>
+        <span className={`connection-status-chip ${connectionClass}`}>
+          {checkingConnection ? text.checking : connectionCopy.title}
+        </span>
+      </div>
+      <div className="connection-popover-url" title={host?.serverUrl}>
+        {host?.serverUrl || '-'}
+      </div>
+      <p className="connection-popover-desc">{connectionCopy.description}</p>
+      <div className="connection-popover-actions">
+        <Button
+          icon={<ConnectIcon name="refresh-cw" />}
+          loading={checkingConnection}
+          onClick={() => void refreshConnection()}
+          size="small"
+        >
+          {text.retry}
+        </Button>
+        <Button
+          icon={<ConnectIcon name="arrow-left-right" />}
+          onClick={() => {
+            setConnectionPopoverOpen(false)
+            navigate('/settings')
+          }}
+          size="small"
+        >
+          {text.switchServerShortcut}
+        </Button>
+      </div>
+    </div>
+  )
 
   return (
-    <div className="desktop-shell" data-platform={host?.app.platform}>
+    <div className="desktop-shell rail-shell" data-platform={host?.app.platform}>
       <NavLink
         className="skip-link"
         onClick={(event) => {
@@ -459,145 +657,229 @@ function DesktopShell() {
       >
         {text.skipToContent}
       </NavLink>
-      <aside className="sidebar">
-        <div aria-hidden="true" className="sidebar-drag-region" />
-        {host?.app.platform === 'darwin' && (
-          <div className="sidebar-brand" aria-hidden="true">
-            <img alt="" src="/logo.svg" width={24} height={24} />
-            <span>Soha</span>
-          </div>
-        )}
-        <nav aria-label={text.desktopNavigation}>
-          {navigation.map((item) => (
-            <NavLink
-              className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-              key={item.path}
-              to={item.path}
+
+      <WindowChromeBar isCustomFrame={isCustomFrame} />
+
+      <div className="shell-body">
+        <aside className="sidebar rail-sidebar">
+          <NavLink className="rail-brand" to="/home" aria-label={text.appName} title={text.appName}>
+            <img src="/logo.svg" alt="" width="32" height="32" />
+          </NavLink>
+          <div className="rail-middle">
+            <Tooltip
+              placement="right"
+              title={`${text.commandPaletteTrigger} (${isMac ? '⌘K' : 'Ctrl+K'})`}
             >
-              {item.icon}
-              <span>{item.label}</span>
-            </NavLink>
-          ))}
-          {canAccessPortal ? (
-            <Tooltip placement="right" title={text.spaceMapTooltip}>
               <button
-                aria-label={text.spaceMapTooltip}
-                className="nav-item nav-item-action"
-                onClick={openSpaceMapInBrowser}
+                aria-label={text.commandPaletteTrigger}
+                className="rail-search-btn"
+                onClick={() => {
+                  setCommandScope('all')
+                  setCommandQuery('')
+                  setCommandOpen(true)
+                }}
                 type="button"
               >
-                <EnvironmentOutlined />
-                <span>{text.spaceMap}</span>
+                <span className="rail-nav-icon">
+                  <ConnectIcon name="search" />
+                </span>
+                <span className="rail-search-kbd visually-hidden">
+                  {isMac ? '⌘K' : text.railSearchLabel}
+                </span>
               </button>
             </Tooltip>
-          ) : null}
-        </nav>
-        <div className="sidebar-footer">
-          <div className="user-card">
-            <button className="user-summary" onClick={() => navigate('/profile')} type="button">
-              <Avatar icon={<UserOutlined />} size={34} src={avatarURL(user)} />
-              <span>
-                <strong>{name}</strong>
-                <small>{user?.email || ''}</small>
-              </span>
-            </button>
-            <Tooltip placement="right" title={text.logout}>
-              <Button
-                aria-label={text.logout}
-                className="user-logout"
-                danger
-                icon={<LogoutOutlined />}
-                onClick={() => void logout()}
-                title={text.logout}
-                type="text"
-              />
+
+            <div aria-hidden="true" className="rail-divider" />
+
+            <nav aria-label={text.desktopNavigation} className="rail-nav">
+              {workNavigation.map((item) => (
+                <Tooltip key={item.path} placement="right" title={item.label}>
+                  <NavLink
+                    className={({ isActive }) =>
+                      `nav-item rail-nav-item${isActive ? ' active' : ''}`
+                    }
+                    aria-label={item.label}
+                    to={item.path}
+                  >
+                    <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
+                    <span className="nav-item-label rail-nav-label visually-hidden">
+                      {item.label}
+                    </span>
+                  </NavLink>
+                </Tooltip>
+              ))}
+
+              <div aria-hidden="true" className="rail-divider" />
+
+              {endpointNavigation.map((item) => (
+                <Tooltip key={item.path} placement="right" title={item.label}>
+                  <NavLink
+                    className={({ isActive }) =>
+                      `nav-item rail-nav-item${isActive ? ' active' : ''}`
+                    }
+                    aria-label={item.label}
+                    to={item.path}
+                  >
+                    <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
+                    <span className="nav-item-label rail-nav-label visually-hidden">
+                      {item.label}
+                    </span>
+                  </NavLink>
+                </Tooltip>
+              ))}
+            </nav>
+          </div>
+
+          <div className="rail-footer">
+            <div className="connection-controls rail-connection-controls">
+              <Popover
+                content={connectionPopoverContent}
+                onOpenChange={setConnectionPopoverOpen}
+                open={connectionPopoverOpen}
+                placement="rightBottom"
+                trigger="click"
+              >
+                <button
+                  aria-live="polite"
+                  className={`rail-status-btn connection-indicator ${connectionClass}`}
+                  role="status"
+                  title={`${connectionCopy.title} · ${host?.serverUrl || connectionCopy.description}`}
+                  type="button"
+                >
+                  <ConnectIcon name="desktop" />
+                  <span className={`rail-status-dot ${connectionClass}`} />
+                  <span className="rail-status-label visually-hidden">
+                    {checkingConnection ? text.checking : connectionCopy.title}
+                  </span>
+                </button>
+              </Popover>
+              {connection?.status !== 'online' ? (
+                <Tooltip placement="right" title={text.retry}>
+                  <Button
+                    aria-label={text.retry}
+                    className="connection-retry-btn"
+                    icon={<ConnectIcon name="refresh-cw" />}
+                    loading={checkingConnection}
+                    onClick={() => void refreshConnection()}
+                    size="small"
+                    title={text.retry}
+                    type="text"
+                  />
+                </Tooltip>
+              ) : null}
+            </div>
+
+            <Tooltip placement="right" title={`${name} · ${text.profile}`}>
+              <NavLink
+                aria-label={text.profile}
+                className={({ isActive }) =>
+                  `rail-avatar-btn user-summary${isActive ? ' active' : ''}`
+                }
+                title={text.profile}
+                to="/profile"
+              >
+                <Avatar icon={<ConnectIcon name="user" />} size={32} src={avatarURL(user)} />
+                <span className="visually-hidden">{text.profile}</span>
+              </NavLink>
             </Tooltip>
           </div>
-        </div>
-      </aside>
-      <main
-        aria-label={text.mainContent}
-        className="workspace"
-        id="main-content"
-        ref={workspace}
-        tabIndex={-1}
-      >
-        <header className="titlebar">
-          <div className="connection-controls">
-            <span
-              aria-live="polite"
-              className={`connection-indicator ${connectionClass}`}
-              role="status"
-              title={connectionCopy.description}
-            >
-              <i /> {checkingConnection ? text.checking : connectionCopy.title}
-            </span>
-            {connection?.status !== 'online' ? (
-              <Button
-                aria-label={text.retry}
-                icon={<ReloadOutlined />}
-                loading={checkingConnection}
-                onClick={() => void refreshConnection()}
-                size="small"
-                title={text.retry}
-                type="text"
+        </aside>
+
+        <div className="workspace-column">
+          <main
+            aria-label={text.mainContent}
+            className="workspace workspace-main soha-solid-surface"
+            id="main-content"
+            ref={workspace}
+            tabIndex={-1}
+          >
+            {showUpdatePill && availableUpdate ? (
+              <div className="update-banner" role="status" style={{ margin: '10px 20px 0' }}>
+                <Alert
+                  action={
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      {availableUpdate.installMode !== 'disabled' ? (
+                        <Button
+                          loading={installMutation.isPending}
+                          onClick={triggerUpdateAction}
+                          size="small"
+                          type="primary"
+                        >
+                          {availableUpdate.installMode === 'external'
+                            ? availableUpdate.installerFormat
+                              ? text.downloadUpdateInstaller
+                              : text.openRelease
+                            : text.installUpdate}
+                        </Button>
+                      ) : null}
+                      <Button
+                        aria-label={text.cancel}
+                        icon={<ConnectIcon name="x" />}
+                        onClick={() =>
+                          setDismissedUpdateVersion(availableUpdate.availableVersion || '')
+                        }
+                        size="small"
+                        type="text"
+                      />
+                    </div>
+                  }
+                  showIcon
+                  title={`${text.updateAvailable} ${availableUpdate.availableVersion}`}
+                  type="info"
+                />
+              </div>
+            ) : null}
+
+            {deviceRegistration.isError ? (
+              <Alert
+                className="endpoint-registration-alert"
+                showIcon
+                style={{ margin: '10px 20px 0' }}
+                title={text.networkDeviceRegistrationFailed}
+                type="warning"
               />
             ) : null}
-          </div>
-          <span className="server-label" title={host?.serverUrl}>{host?.serverUrl}</span>
-        </header>
-        {availableUpdate?.availableVersion && dismissedUpdateVersion !== availableUpdate.availableVersion ? (
-          <Alert
-            action={availableUpdate.installMode !== 'disabled' ? (
-              <Button
-                loading={installMutation.isPending}
-                onClick={() => {
-                  if (availableUpdate.installMode === 'external') {
-                    if (availableUpdate.releaseURL) {
-                      void openBrowserURL(availableUpdate.releaseURL).catch((error) => {
-                        message.error(error instanceof Error ? error.message : text.updateFailed)
-                      })
-                    }
-                    return
-                  }
-                  if (availableUpdate.installMode === 'self') installMutation.mutate()
-                }}
-                size="small"
-                type="primary"
-              >
-                {availableUpdate.installMode === 'external'
-                  ? (availableUpdate.installerFormat ? text.downloadUpdateInstaller : text.openRelease)
-                  : text.installUpdate}
-              </Button>
-            ) : undefined}
-            className="update-banner"
-            closable={{
-              closeIcon: true,
-              onClose: () => setDismissedUpdateVersion(availableUpdate.availableVersion || ''),
-            }}
-            showIcon
-            title={`${text.updateAvailable} ${availableUpdate.availableVersion}`}
-            type="info"
-          />
-        ) : null}
-        <div className="workspace-scroll">
-          {deviceRegistration.isError ? (
-            <Alert className="endpoint-registration-alert" showIcon title={text.networkDeviceRegistrationFailed} type="warning" />
-          ) : null}
-          <Outlet context={{ status: onboarding.data, working: onboarding.isFetching || changeOnboarding.isPending,
-            retry: () => onboarding.refetch(), change: changeOnboarding.mutateAsync }} />
+
+            <Outlet
+              context={{
+                status: onboarding.data,
+                working: onboarding.isFetching || changeOnboarding.isPending,
+                retry: () => onboarding.refetch(),
+                change: changeOnboarding.mutateAsync,
+                logout,
+              }}
+            />
+          </main>
         </div>
-      </main>
+      </div>
+
+      <CommandPalette
+        activeScope={commandScope}
+        emptyText={text.commandPaletteEmpty}
+        footerHint={text.searchHintFooter}
+        items={commandItems}
+        loading={commandLoading}
+        onClose={() => setCommandOpen(false)}
+        onQueryChange={setCommandQuery}
+        onScopeChange={setCommandScope}
+        open={commandOpen}
+        placeholder={text.commandPalettePlaceholder}
+        query={commandQuery}
+        scopes={commandScopes}
+      />
     </div>
   )
 }
 
-class ErrorBoundary extends Component<{
-  children: ReactNode
-  reloadLabel: string
-  subTitle: string
-  title: string
-}, { failed: boolean }> {
+class ErrorBoundary extends Component<
+  {
+    children: ReactNode
+    reloadLabel: string
+    subTitle: string
+    title: string
+  },
+  { failed: boolean }
+> {
   state = { failed: false }
 
   static getDerivedStateFromError() {
@@ -609,12 +891,19 @@ class ErrorBoundary extends Component<{
   render() {
     if (!this.state.failed) return this.props.children
     return (
-      <Result
-        extra={<Button onClick={() => window.location.reload()}>{this.props.reloadLabel}</Button>}
-        status="error"
-        subTitle={this.props.subTitle}
-        title={this.props.title}
-      />
+      <div className="startup-shell">
+        <WindowDragStrip />
+        <div className="startup-shell-body">
+          <Result
+            extra={
+              <Button onClick={() => window.location.reload()}>{this.props.reloadLabel}</Button>
+            }
+            status="error"
+            subTitle={this.props.subTitle}
+            title={this.props.title}
+          />
+        </div>
+      </div>
     )
   }
 }

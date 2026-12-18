@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -408,7 +409,7 @@ func readFileBounded(path string, limit int64, secret bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(entry, opened) {
 		return nil, errors.New("file changed while opening")

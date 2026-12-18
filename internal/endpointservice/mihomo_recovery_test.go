@@ -66,14 +66,18 @@ func testMihomoFreshCredentialColdRecovery(t *testing.T, mode string) {
 		if wrongBoot {
 			copy.ProcessEpoch = "other-boot"
 		}
-		json.NewEncoder(w).Encode(copy)
+		if err := json.NewEncoder(w).Encode(copy); err != nil {
+			t.Errorf("fixture json.NewEncoder: %v", err)
+		}
 	}))
 	defer controlServer.Close()
 	_, fixture := newMihomoControllerFixture(t, strings.Repeat("s", 32))
 	kernelServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/version" {
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"version":"fixture-v1"}`)
+			if _, err := io.WriteString(w, `{"version":"fixture-v1"}`); err != nil {
+				t.Errorf("fixture io.WriteString: %v", err)
+			}
 			return
 		}
 		fixture.serveHTTP(w, r)
@@ -85,7 +89,11 @@ func testMihomoFreshCredentialColdRecovery(t *testing.T, mode string) {
 	configuration.ControllerPort = controller.port
 	wg := &stoppedWireGuardFixture{fakeConfigurationExecutor: fakeConfigurationExecutor{outcome: ApplyOutcome{Status: "applied", ReadbackHash: emptyReadbackHash()}}}
 	e, _ := NewCoordinatedExecutor(wg, controller, filepath.Join(t.TempDir(), "app.json"))
-	defer e.Disable(context.Background())
+	defer func() {
+		if err := e.Disable(context.Background()); err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	}()
 	desired := ConfigurationDesired{ConfigurationVersion: 5, PolicyVersion: 3, ValidUntil: now.Add(3 * time.Minute), AccessProfile: "full", ProtectedResourceIDs: []string{}, NetworkLeases: []NetworkLease{}, ResourceLeases: []ResourceLease{}, Mihomo: &configuration}
 	raw, _ := json.Marshal(desired)
 	client, err := NewControlClient(controlServer.URL, "endpoint-1", controlServer.Client(), time.Minute)

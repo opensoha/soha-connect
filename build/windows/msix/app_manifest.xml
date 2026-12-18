@@ -14,9 +14,9 @@
     ProcessorArchitecture="arm64" />
   
   <Properties>
-    <DisplayName>Soha</DisplayName>
+    <DisplayName>Soha Connect</DisplayName>
     <PublisherDisplayName>OpenSoha</PublisherDisplayName>
-    <Description>SohaCrossPlatformClient</Description>
+    <Description>Soha Connect</Description>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   
@@ -31,8 +31,8 @@
   <Applications>
     <Application Id="com.opensoha.app" Executable="soha-app" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Soha"
-        Description="SohaCrossPlatformClient"
+        DisplayName="Soha Connect"
+        Description="Soha Connect"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">

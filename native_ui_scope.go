@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
 type nativeUIScope = endpointservice.NativeUIScope
@@ -67,8 +68,17 @@ func verifiedAuthScope(body []byte, generation uint64) authResponseScope {
 }
 
 // sessionMu owns scope and the credential generation as one authentication state.
-func (h *appHost) invalidateNativeUIScopeLocked() {
+func (h *appHost) advanceNativeUIScopeGenerationLocked() {
 	h.nativeScope.Generation++
+	if h.cancelSoftwareInstall != nil {
+		h.cancelSoftwareInstall()
+		h.cancelSoftwareInstall = nil
+		h.softwareInstallCtx = nil
+	}
+}
+
+func (h *appHost) invalidateNativeUIScopeLocked() {
+	h.advanceNativeUIScopeGenerationLocked()
 	h.nativeScope.UserID = ""
 	h.nativeScope.SessionID = ""
 	h.nativeScope.Authenticated = false
@@ -85,6 +95,22 @@ func (h *appHost) nativeUIScopeSnapshot() nativeUIScope {
 	h.sessionMu.Lock()
 	defer h.sessionMu.Unlock()
 	return h.nativeScope
+}
+
+func (h *appHost) releaseNativeUIScope(runtimeAPI *appRuntime) error {
+	h.sessionMu.Lock()
+	if h.nativeScope.Generation == ^uint64(0) {
+		h.sessionMu.Unlock()
+		return errors.New("native scope generation exhausted")
+	}
+	h.invalidateNativeUIScopeLocked()
+	scope := h.nativeScope
+	h.sessionMu.Unlock()
+
+	// The app context is already cancelled. Allow both admission and interception to release.
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+	defer cancel()
+	return runtimeAPI.setNativeUIScope(ctx, scope)
 }
 
 // The runtime may perform IPC: never call it while holding any host lock.

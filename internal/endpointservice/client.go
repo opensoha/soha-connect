@@ -15,8 +15,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 const maxRuntimeResponseBytes = 1 << 20
@@ -151,7 +154,7 @@ func (client *ControlClient) MihomoSource(ctx context.Context, profileID string)
 		return MihomoSource{}, fmt.Errorf("get mihomo source: %w", err)
 	}
 	if !strings.Contains(strings.ToLower(response.Header.Get("Cache-Control")), "no-store") {
-		response.Body.Close()
+		cleanup.Close(response.Body)
 		return MihomoSource{}, errors.New("network control returned a cacheable mihomo source")
 	}
 	raw, err := readRuntimeResponse(response, http.StatusOK)
@@ -410,7 +413,7 @@ func (client *TelemetryClient) Heartbeat(ctx context.Context, status Status) err
 	if err != nil {
 		return errors.Join(metricsErr, fmt.Errorf("send endpoint heartbeat: %w", err))
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	if response.StatusCode != http.StatusAccepted {
 		return errors.Join(metricsErr, fmt.Errorf("network ingest returned HTTP %d", response.StatusCode))
@@ -465,7 +468,7 @@ func readRuntimeResponse(response *http.Response, expectedStatus int) ([]byte, e
 	return readRuntimeResponseLimit(response, expectedStatus, maxRuntimeResponseBytes)
 }
 func readRuntimeResponseLimit(response *http.Response, expectedStatus, limit int) ([]byte, error) {
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	if response.StatusCode != expectedStatus {
 		var envelope struct {
 			Error struct {
@@ -488,8 +491,17 @@ func readRuntimeResponseLimit(response *http.Response, expectedStatus, limit int
 		return nil, errors.New("network runtime returned a non-JSON response")
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
-	if err != nil || len(raw) > limit {
+	if len(raw) > limit {
 		return nil, errors.New("network runtime response exceeded the safe limit")
+	}
+	if err != nil {
+		// Preserve transport classification without propagating arbitrary reader details.
+		for _, cause := range []error{io.ErrUnexpectedEOF, syscall.ECONNRESET, context.DeadlineExceeded, context.Canceled} {
+			if errors.Is(err, cause) {
+				return nil, fmt.Errorf("network runtime response interrupted: %w", cause)
+			}
+		}
+		return nil, errors.New("network runtime response read failed")
 	}
 	return raw, nil
 }

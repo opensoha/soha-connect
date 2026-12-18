@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 func (client *ControlClient) projectionPath(id string) string {
@@ -46,7 +48,7 @@ func (client *ControlClient) MihomoProjection(ctx context.Context, id string) (a
 	}
 	cache := strings.FieldsFunc(strings.ToLower(response.Header.Get("Cache-Control")), func(r rune) bool { return r == ',' || r == ' ' })
 	if !slices.Contains(cache, "private") || !slices.Contains(cache, "no-store") {
-		response.Body.Close()
+		cleanup.Close(response.Body)
 		return p, errors.New("projection requires private no-store")
 	}
 	raw, err := readRuntimeResponse(response, http.StatusOK)
@@ -73,7 +75,7 @@ func (client *ControlClient) ReportMihomoProjection(ctx context.Context, id stri
 	if err != nil {
 		return errors.New("projection receipt unavailable")
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusNoContent {
 		return errors.New("projection receipt rejected")
@@ -151,7 +153,7 @@ func validProjectionHash(hash string) bool {
 		return false
 	}
 	for _, c := range hash[7:] {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
@@ -229,7 +231,7 @@ func (c *MihomoController) projectionTLS(ctx context.Context, p *api.NetworkProx
 	}
 	secured := tls.Client(conn, config)
 	if err = secured.HandshakeContext(ctx); err != nil {
-		conn.Close()
+		cleanup.Close(conn)
 		return nil, errors.New("internal endpoint TLS rejected")
 	}
 	return secured, nil
@@ -241,7 +243,7 @@ func (c *MihomoController) dialProjection(ctx context.Context, p *api.NetworkPro
 	}
 	username, err := proxytransport.EncodeMappedUsername(p.Credential.CredentialID, nodeID)
 	if err != nil {
-		secured.Close()
+		cleanup.Close(secured)
 		return nil, errors.New("invalid scoped credential identity")
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -252,14 +254,14 @@ func (c *MihomoController) dialProjection(ctx context.Context, p *api.NetworkPro
 	request := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: target}, Host: target, Header: http.Header{}}
 	request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+p.Credential.Secret)))
 	if err = request.Write(secured); err != nil {
-		secured.Close()
+		cleanup.Close(secured)
 		return nil, errors.New("internal endpoint handshake failed")
 	}
 	bounded := &projectionHeaderReader{reader: secured, remaining: 16 << 10, header: true}
 	reader := bufio.NewReader(bounded)
 	response, err := http.ReadResponse(reader, request)
 	if err != nil || response.StatusCode != http.StatusOK {
-		secured.Close()
+		cleanup.Close(secured)
 		return nil, errors.New("internal endpoint authorization rejected")
 	}
 	bounded.header = false
@@ -402,7 +404,7 @@ func (client *ControlClient) MihomoDirectProjection(ctx context.Context, id stri
 	}
 	cache := strings.FieldsFunc(strings.ToLower(response.Header.Get("Cache-Control")), func(r rune) bool { return r == ',' || r == ' ' })
 	if !slices.Contains(cache, "private") || !slices.Contains(cache, "no-store") {
-		response.Body.Close()
+		cleanup.Close(response.Body)
 		return p, errors.New("direct projection requires private no-store")
 	}
 	raw, err := readRuntimeResponseLimit(response, http.StatusOK, 2<<20)

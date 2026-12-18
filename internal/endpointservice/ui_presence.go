@@ -6,6 +6,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 const uiPresenceTTL = 30 * time.Second
@@ -32,7 +34,7 @@ func (presence *UIProcessPresence) Observe(connection net.Conn, now time.Time) e
 		if peer.session == nil {
 			return errors.New("missing native UI session")
 		}
-		defer peer.session.Close()
+		defer cleanup.Close(peer.session)
 	} else if err := presence.verify(connection); err != nil {
 		return err
 	}
@@ -47,6 +49,9 @@ func (presence *UIProcessPresence) Snapshot(now time.Time) (string, *time.Time) 
 		return "unknown", nil
 	}
 	presence.mu.Lock()
+	if now.IsZero() {
+		now = time.Now()
+	}
 	last := presence.lastObserved
 	presence.mu.Unlock()
 	if last.IsZero() {
@@ -87,15 +92,4 @@ func RunNativeUIPresenceWithScope(ctx context.Context, current func() NativeUISc
 			return
 		}
 	}
-}
-
-func ReleaseAdmissionUIScope(scope NativeUIScope) {
-	if scope.Generation == ^uint64(0) {
-		return
-	}
-	scope.Authenticated = false
-	scope.Generation++
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = CallAdmissionUIScopeIPC(ctx, scope)
 }

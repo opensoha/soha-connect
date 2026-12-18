@@ -1,14 +1,42 @@
 import { useLayoutEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { canSwitchToStrictWifi } from "@/admission-continuity-policy";
 import { getNetworkAdmissionChoices } from "@/api";
 import { getAdmissionStatus, getNetworkLinkStatus, runAdmissionAction } from "@/native/host";
 import { networkChoiceScope, readNetworkChoicePreferences } from "@/network-choice-preferences";
 import { useAppStore } from "@/store";
+import type { AdmissionStatus, NetworkConnectionOption, NetworkConnectionOptions, NetworkLinkStatus } from "@/types";
 
 const probeInterval = 5_000;
 const resumeGap = 25_000;
 const maxAttempts = 2;
+const offlineWindow = 60_000;
+
+function networkUnavailable(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "network_error";
+}
+
+function locallyAuthorized(state: AdmissionStatus, updatedAt: number) {
+  const now = Date.now();
+  return now >= updatedAt && now - updatedAt < offlineWindow &&
+    Date.parse(state.validUntil ?? "") > now && Date.parse(state.certificateUntil ?? "") > now;
+}
+
+function canAutoConnect(option: NetworkConnectionOption, link: NetworkLinkStatus) {
+  return option.accessMedium === "wifi" && Boolean(option.ssid?.trim()) &&
+    option.autoConnect === true && option.accessProfile !== "deny" && option.accessProfile !== "quarantine" &&
+    link.known === true && !link.connected && !link.demo &&
+    (!option.strictOnline || canSwitchToStrictWifi(option, link, Date.now()));
+}
+
+function installedTLS(option: NetworkConnectionOption, state: AdmissionStatus) {
+  return state.supported && !state.demo && state.profiles.some((profile) =>
+    profile.id === option.accessNetworkId && profile.siteId === option.siteId && profile.ssid === option.ssid &&
+    profile.accessMedium === "wifi" && profile.state === "installed" && profile.supported !== false &&
+    (profile.eapMethod === "tls" || profile.eapMethod === undefined) && profile.credentialInteraction === undefined &&
+    state.adapters.some((adapter) => adapter.id === profile.adapterId && adapter.medium === "wifi" && adapter.enabled),
+  );
+}
 
 export function AdmissionContinuity() {
   const server = useAppStore((state) => state.host?.serverUrl ?? "");
@@ -26,6 +54,10 @@ export function AdmissionContinuity() {
     let wasConnected: boolean | undefined;
     let attempts = 0;
     let lastAttempt = 0;
+    let manualRevision = 0;
+    const admissionKey = ["network-admission", scope];
+    const operationKey = ["network-admission-operation", scope];
+    const optionsKey = ["network-connection-options", scope];
     const isCurrent = () => {
       const state = useAppStore.getState();
       return !disposed && scope === networkChoiceScope(state.host?.serverUrl ?? "", state.host?.app.deviceId ?? "", state.session?.user.userId ?? "");
@@ -36,7 +68,10 @@ export function AdmissionContinuity() {
       if (now - lastProbe >= resumeGap) attempts = 0;
       lastProbe = now;
       const preference = readNetworkChoicePreferences(scope);
-      if (preference.autoConnect.length === 0 || client.isMutating({ mutationKey: ["network-admission-operation", scope] })) return;
+      if (preference.autoConnect.length === 0 || client.isMutating({ mutationKey: operationKey })) return;
+      const accessToken = useAppStore.getState().session?.accessToken;
+      const revision = manualRevision;
+      const initialAdmission = client.getQueryState<AdmissionStatus>(admissionKey);
       running = true;
       try {
         const link = await getNetworkLinkStatus();
@@ -45,16 +80,44 @@ export function AdmissionContinuity() {
           wasConnected = link.connected;
           attempts = 0;
         }
-        if (link.connected || attempts >= maxAttempts || now - lastAttempt < 10_000) return;
-        const authorized = await client.fetchQuery({
-          queryKey: ["network-connection-options", scope],
-          queryFn: () => getNetworkAdmissionChoices(device),
-          staleTime: 0,
-        });
-        if (!isCurrent()) return;
+        const cached = client.getQueryState<NetworkConnectionOptions>(optionsKey);
+        if (link.connected) {
+          if (!link.openWifiSsid && onlineManager.isOnline()) {
+            await client.fetchQuery({
+              queryKey: optionsKey,
+              queryFn: () => getNetworkAdmissionChoices(device),
+              staleTime: offlineWindow / 2,
+              networkMode: "always",
+              retry: false,
+            });
+          }
+          return;
+        }
+        if (attempts >= maxAttempts || now - lastAttempt < 10_000 || (cached && cached.fetchStatus !== "idle")) return;
+        const authority = () => client.getQueryState<NetworkConnectionOptions>(optionsKey);
+        const sameSession = () => isCurrent() && accessToken === useAppStore.getState().session?.accessToken;
+        let offline = !onlineManager.isOnline();
+        if (!offline) {
+          // A transport failure must not invalidate or refresh the last confirmed policy.
+          try {
+            const fresh = await getNetworkAdmissionChoices(device);
+            if (!sameSession() || authority() !== cached) return;
+            client.setQueryData(optionsKey, fresh);
+          } catch (error) {
+            if (!sameSession() || authority() !== cached) return;
+            if (!networkUnavailable(error)) {
+              await client.invalidateQueries({ queryKey: optionsKey, exact: true, refetchType: "none" });
+              return;
+            }
+            offline = true;
+          }
+        }
+        const authorization = authority();
+        if (!sameSession() || authorization?.status !== "success" || authorization.isInvalidated || !authorization.data) return;
+        const authorized = authorization.data;
         const candidates = authorized.items.filter((option) =>
-          option.accessNetworkId && option.autoConnect && preference.autoConnect.includes(option.accessNetworkId) &&
-          canSwitchToStrictWifi(option, link, Date.now()),
+          option.accessNetworkId && preference.autoConnect.includes(option.accessNetworkId) &&
+          (!offline || (!option.strictOnline && option.policyVersion > 0)) && canAutoConnect(option, link),
         );
         if (candidates.length === 0) return;
         const state = await getAdmissionStatus();
@@ -63,22 +126,25 @@ export function AdmissionContinuity() {
           const preferred = Number(right.accessNetworkId === preference.preferred) - Number(left.accessNetworkId === preference.preferred);
           return preferred || (left.recommendationPriority ?? Infinity) - (right.recommendationPriority ?? Infinity);
         });
-        const target = candidates.find((option) => state.profiles.some((profile) =>
-          profile.id === option.accessNetworkId && profile.siteId === option.siteId && profile.ssid === option.ssid &&
-          profile.accessMedium === "wifi" && profile.state === "installed" && profile.supported !== false &&
-          (profile.eapMethod === "tls" || profile.eapMethod === undefined) && profile.credentialInteraction === undefined &&
-          state.adapters.some((adapter) => adapter.id === profile.adapterId && adapter.medium === "wifi" && adapter.enabled),
-        ));
+        const target = candidates.find((option) => installedTLS(option, state));
         const profileId = target?.accessNetworkId;
         if (!target || !profileId) return;
         const current = await getNetworkLinkStatus();
-        if (!isCurrent() || client.isMutating({ mutationKey: ["network-admission-operation", scope] }) ||
+        const currentAdmission = client.getQueryState<AdmissionStatus>(admissionKey);
+        if (authority() !== authorization || (offline && !locallyAuthorized(state, authorization.dataUpdatedAt))) return;
+        if (!sameSession() ||
+          manualRevision !== revision || client.isMutating({ mutationKey: operationKey }) ||
+          (currentAdmission !== initialAdmission && currentAdmission &&
+            (currentAdmission.status !== "success" || !currentAdmission.data || !installedTLS(target, currentAdmission.data))) ||
           !readNetworkChoicePreferences(scope).autoConnect.includes(profileId) ||
-          !canSwitchToStrictWifi(target, current, Date.now())) return;
+          !canAutoConnect(target, current)) return;
         attempts++;
         lastAttempt = Date.now();
         const result = await runAdmissionAction("connect", { profileId });
-        if (isCurrent()) client.setQueryData(["network-admission", scope], result);
+        if (isCurrent() && manualRevision === revision) {
+          client.setQueryData(admissionKey, result);
+          void client.invalidateQueries({ queryKey: ["native-network-link"] });
+        }
       } catch {
         // A later probe can retry once. The native network page renders connection errors and status.
       } finally {
@@ -86,6 +152,16 @@ export function AdmissionContinuity() {
       }
     };
     const wake = () => { void probe(); };
+    const unwatchLink = client.getQueryCache().subscribe((event) => {
+      if (event.type !== "updated" || event.action.type !== "success" || event.query.queryKey[0] !== "native-network-link") return;
+      const link = event.query.state.data as NetworkLinkStatus | undefined;
+      if (link?.known === true && !link.demo) wake();
+    });
+    const unwatchActions = client.getMutationCache().subscribe((event) => {
+      if (event.type !== "updated" || event.action.type !== "pending") return;
+      const key = event.mutation.options.mutationKey;
+      if (key?.[0] === operationKey[0] && key[1] === scope) manualRevision++;
+    });
     const timer = window.setInterval(wake, probeInterval);
     window.addEventListener("focus", wake);
     window.addEventListener("online", wake);
@@ -97,6 +173,8 @@ export function AdmissionContinuity() {
       window.removeEventListener("focus", wake);
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", wake);
+      unwatchLink();
+      unwatchActions();
     };
   }, [client, device, platform, scope]);
   return null;

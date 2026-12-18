@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 const (
@@ -111,7 +113,7 @@ func (h *appHost) handleDesktopAuth(writer http.ResponseWriter, request *http.Re
 	}
 
 	callbacks := make(chan desktopAuthCallback, 1)
-	serveErrors := make(chan error, 1)
+	serveErrors := make(chan struct{}, 1)
 	callbackServer := &http.Server{
 		Handler:           newDesktopCallbackHandler(callbackPath, attempt.AttemptID, callbacks),
 		ReadHeaderTimeout: 3 * time.Second,
@@ -119,7 +121,7 @@ func (h *appHost) handleDesktopAuth(writer http.ResponseWriter, request *http.Re
 	}
 	go func() {
 		if err := callbackServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serveErrors <- err
+			serveErrors <- struct{}{}
 		}
 	}()
 	defer func() {
@@ -211,7 +213,7 @@ func (h *appHost) createDesktopAuthAttempt(
 	if err != nil {
 		return desktopAuthAttempt{}, newDesktopAuthError(http.StatusBadGateway, "upstream_unavailable", "Soha Server is unavailable")
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	body, err := readDesktopAuthBody(response.Body)
 	if err != nil {
 		return desktopAuthAttempt{}, newDesktopAuthError(http.StatusBadGateway, "desktop_auth_contract_mismatch", "Invalid Soha Server desktop login response")
@@ -251,7 +253,7 @@ func (h *appHost) exchangeDesktopAuth(
 	if err != nil {
 		return desktopAuthExchange{}, newDesktopAuthError(http.StatusBadGateway, "upstream_unavailable", "Soha Server is unavailable")
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	body, err := readDesktopAuthBody(response.Body)
 	if err != nil {
 		return desktopAuthExchange{}, newDesktopAuthError(http.StatusBadGateway, "desktop_auth_contract_mismatch", "Invalid Soha Server desktop login response")
@@ -318,7 +320,7 @@ func newDesktopCallbackHandler(path, attemptID string, callbacks chan<- desktopA
 		select {
 		case callbacks <- callback:
 			writer.WriteHeader(http.StatusOK)
-			_, _ = io.WriteString(writer, "Authentication complete. You may return to Soha.")
+			_, _ = io.WriteString(writer, "Authentication complete. You may return to Soha Connect.")
 		default:
 			http.Error(writer, "Desktop login callback was already received", http.StatusConflict)
 		}

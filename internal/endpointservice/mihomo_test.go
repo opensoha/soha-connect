@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +14,24 @@ import (
 
 	"go.yaml.in/yaml/v3"
 )
+
+func TestMihomoCompletedProbeDeadlineReportsClosedConnection(t *testing.T) {
+	conn := newMihomoProbeConn()
+	defer closeFixture(t, conn)
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: probe.invalid\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := io.ReadAll(conn)
+	if err != nil || !strings.HasPrefix(string(reply), "HTTP/1.1 204 ") {
+		t.Fatalf("probe response %q: %v", reply, err)
+	}
+	if err := conn.SetDeadline(time.Now().Add(time.Minute)); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("renewing a completed probe returned %v, want net.ErrClosed", err)
+	}
+}
 
 func TestMihomoControllerAppliesSafeProxyOnlyConfiguration(t *testing.T) {
 	const secret = "test-mihomo-controller-secret-123456"
@@ -310,4 +330,30 @@ func (runtime *fakeMihomoRuntime) ApplySubscription(_ context.Context, configura
 	}
 	runtime.lastSelectedProxy = selectedProxy
 	return MihomoAppStatus{Mode: configuration.Mode, ProfileID: configuration.ProfileID, ProfileRevision: configuration.ProfileRevision, Configured: true, SelectedProxy: selectedProxy, Proxies: slices.Clone(runtime.proxies)}, nil
+}
+
+func TestLocalSubscriptionSelectionAndRefresh(t *testing.T) {
+	r := &fakeMihomoRuntime{proxies: []string{"edge-a", "edge-b"}}
+	e := &CoordinatedExecutor{mihomo: r, appStatePath: filepath.Join(t.TempDir(), "app")}
+	c := appMihomoConfiguration(9090)
+	c.EnforcementUntil = time.Now().Add(time.Minute)
+	e.proxyDesired = &c
+	state := mihomoAppState{Version: mihomoAppStateVersion, ProfileID: c.ProfileID, ProfileRevision: c.ProfileRevision, SubscriptionURL: "https://example.test/proxy"}
+	if _, err := e.applyMihomoAppState(t.Context(), c, state); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.rememberLocalSelection("edge-b"); err != nil {
+		t.Fatal(err)
+	}
+	if e.currentMihomoReadback().SelectedProxy != "edge-b" || e.previousMihomo.Configuration.SelectedProxy != "" {
+		t.Fatal("selection leaked into managed state")
+	}
+	if err := e.reapplyProxy(t.Context(), *e.proxyDesired); err != nil || r.lastSelectedProxy != "edge-b" {
+		t.Fatal(err, r.lastSelectedProxy)
+	}
+	disabled := r.disableCalls
+	c.SelectedProxy = "invalid"
+	if err := e.reapplyProxy(t.Context(), c); err == nil || r.disableCalls != disabled || !e.mihomoActive {
+		t.Fatal("invalid candidate disrupted active proxy")
+	}
 }

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type nativeDNSProxy struct {
@@ -70,7 +72,7 @@ func (s nativeDNSListeners) start(scopes []nativeResolverScope, records []DNSRec
 	endpoint := tcp.Addr().(*net.TCPAddr).AddrPort()
 	udp, err := s.udp("udp4", net.UDPAddrFromAddrPort(endpoint))
 	if err != nil {
-		tcp.Close()
+		cleanup.Close(tcp)
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -103,8 +105,8 @@ func (p *nativeDNSProxy) close() {
 		return
 	}
 	p.cancel()
-	p.tcp.Close()
-	p.udp.Close()
+	cleanup.Close(p.tcp)
+	cleanup.Close(p.udp)
 	p.workers.Wait()
 }
 func (p *nativeDNSProxy) serveUDP(ctx context.Context) {
@@ -153,20 +155,20 @@ func (p *nativeDNSProxy) serveTCP(ctx context.Context) {
 			return
 		}
 		if p.quiesced.Load() {
-			c.Close()
+			cleanup.Close(c)
 			continue
 		}
 		select {
 		case p.sem <- struct{}{}:
 		default:
-			c.Close()
+			cleanup.Close(c)
 			continue
 		}
 		p.workers.Add(1)
 		go func() {
 			defer p.workers.Done()
 			defer func() { <-p.sem }()
-			defer c.Close()
+			defer cleanup.Close(c)
 			_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 			var length [2]byte
 			if _, err := io.ReadFull(c, length[:]); err != nil {
@@ -392,7 +394,7 @@ func (p *nativeDNSProxy) query(ctx context.Context, network string, server netip
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close()
+	defer cleanup.Close(c)
 	actual, e := netip.ParseAddrPort(c.RemoteAddr().String())
 	if e != nil || actual != server {
 		return nil, errors.New("DNS upstream endpoint changed")
@@ -402,7 +404,7 @@ func (p *nativeDNSProxy) query(ctx context.Context, network string, server netip
 		deadline = d
 	}
 	_ = c.SetDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { c.Close() })
+	stop := context.AfterFunc(ctx, func() { cleanup.Close(c) })
 	defer stop()
 	var raw []byte
 	if network == "tcp" {

@@ -3,15 +3,15 @@
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { type NavigateFunction, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { App as AntApp } from 'antd'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GLOBAL_SEARCH_EVENT } from '@/components/command-palette'
 import { PortalApplicationPage, PortalPage } from '@/portal-pages'
 import {
   ApiError,
   getPortalApplication,
   getPortalBootstrap,
-  getPortalColleagueApps,
   launchPortalApplication,
   setPortalFavorite,
 } from '@/api'
@@ -34,7 +34,6 @@ vi.mock('@/api', async (importOriginal) => {
     },
     getPortalApplication: vi.fn(),
     getPortalBootstrap: vi.fn(),
-    getPortalColleagueApps: vi.fn(),
     launchPortalApplication: vi.fn(),
     setPortalFavorite: vi.fn(),
   }
@@ -95,6 +94,12 @@ const bootstrap = {
 }
 
 const roots: Root[] = []
+let testNavigate: NavigateFunction | null = null
+
+function RouteCapture() {
+  testNavigate = useNavigate()
+  return null
+}
 
 async function renderPortal(path = '/portal') {
   const container = document.createElement('div')
@@ -107,6 +112,7 @@ async function renderPortal(path = '/portal') {
       <AntApp>
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={[path]}>
+            <RouteCapture />
             <Routes>
               <Route path="/portal" element={<PortalPage />} />
               <Route
@@ -135,12 +141,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(getPortalBootstrap).mockResolvedValue(bootstrap)
   vi.mocked(getPortalApplication).mockResolvedValue(application)
-  vi.mocked(getPortalColleagueApps).mockResolvedValue({
-    items: [],
-    authors: [],
-    myAppsCount: 0,
-    total: 0,
-  })
   vi.mocked(setPortalFavorite).mockResolvedValue({ ...application, favorite: true })
   vi.mocked(launchPortalApplication).mockResolvedValue({
     application,
@@ -184,28 +184,47 @@ describe('desktop provider portal', () => {
     await waitForText(container, 'Soha Console')
     expect(container.querySelector('.page-heading')).toBeNull()
     expect(container.querySelector('h1.visually-hidden')?.textContent).toBe('应用门户')
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="搜索应用"]')!
+    expect(input.value).toBe('')
 
-    const search = container.querySelector<HTMLInputElement>('input[placeholder="搜索应用"]')
+    const searchEvents: Array<{ scope?: string }> = []
+    const onGlobalSearch = (event: Event) => {
+      searchEvents.push((event as CustomEvent<{ scope?: string }>).detail)
+    }
+    window.addEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
     await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'workspace-slug')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'ＳＨＣ  recommended')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(container.textContent).toContain('Soha Console')
-
+    expect(container.textContent).not.toContain('Favorite Console')
+    expect(searchEvents).toEqual([])
     await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'proxy')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
     })
+    expect(input.value).toBe('ＳＨＣ  recommended')
+    const favorites = container.querySelectorAll<HTMLElement>('.ant-segmented-item')[1]
+    await act(async () => favorites.click())
+    expect(container.textContent).toContain('没有匹配的应用')
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(input.value).toBe('')
+    expect(container.textContent).toContain('Favorite Console')
+    expect(container.textContent).not.toContain('Soha Console')
+    expect(getPortalBootstrap).toHaveBeenCalledOnce()
+    window.removeEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
+    expect(searchEvents).toEqual([])
+    expect(container.textContent).not.toContain('全局搜索')
+
+    await act(async () => testNavigate?.('/portal?q=workspace-slug'))
+    expect(container.textContent).toContain('Soha Console')
+    expect(input.value).toBe('workspace-slug')
+
+    await act(async () => testNavigate?.('/portal?q=proxy'))
     expect(container.textContent).toContain('Soha Console')
 
-    await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'missing')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-
+    await act(async () => testNavigate?.('/portal?q=missing'))
     await waitForText(container, '没有匹配的应用')
     expect(container.textContent).not.toContain('Operations console')
   })
@@ -356,225 +375,12 @@ describe('desktop provider portal', () => {
     expect(container.textContent).toContain('default')
   })
 
-  it('shows Web my-apps shortcut when permitted or myAppsCount > 0 and opens safe Web URL', async () => {
-    vi.mocked(getPortalColleagueApps).mockResolvedValue({
-      items: [],
-      authors: [],
-      myAppsCount: 2,
-      total: 0,
-    })
-
-    const container = await renderPortal()
-    await waitForText(container, '我的作品 (2)')
-
-    const myAppsButton = container.querySelector<HTMLButtonElement>('button[aria-label="我的作品"]')
-    expect(myAppsButton).not.toBeNull()
-    await act(async () => myAppsButton?.click())
-
-    await vi.waitFor(() =>
-      expect(openBrowserURL).toHaveBeenCalledWith('https://soha.example.com/portal/my-apps'),
-    )
-  })
-
-  it('browses colleague works, distinguishes same-name authors by department, drills into author works, and validates external URLs', async () => {
-    const zhangMarket = {
-      userId: 'user-zhang-market',
-      displayName: '张伟',
-      teamNames: ['市场部'],
-      visibleAppCount: 2,
-    }
-    const zhangFinance = {
-      userId: 'user-zhang-finance',
-      displayName: '张伟',
-      teamNames: ['财务部'],
-      visibleAppCount: 1,
-    }
-    const scheduleTool = {
-      id: 'hosted-schedule',
-      name: '市场排班看板',
-      description: '大促活动排班与值班日历',
-      kind: 'static' as const,
-      dnsLabel: 'schedule-1a2b',
-      host: 'schedule-1a2b.apps.example.com',
-      url: 'https://schedule-1a2b.apps.example.com/',
-      author: {
-        userId: zhangMarket.userId,
-        displayName: zhangMarket.displayName,
-        teamNames: zhangMarket.teamNames,
-      },
-      updatedAt: '2026-11-21T03:00:00Z',
-    }
-    const unsafeTool = {
-      ...scheduleTool,
-      id: 'hosted-unsafe',
-      name: 'Unsafe Tool',
-      kind: 'dynamic' as const,
-      url: 'javascript:alert(1)',
-    }
-
-    let authorRevoked = false
-    vi.mocked(getPortalColleagueApps).mockImplementation(async (params) => {
-      if (params?.offset === 24) {
-        return {
-          items: [{ ...scheduleTool, id: 'hosted-next', name: '第二页作品' }],
-          authors: [],
-          myAppsCount: 0,
-          total: 25,
-        }
-      }
-      if (params?.authorUserId === 'user-zhang-market') {
-        if (authorRevoked) return { items: [], authors: [], myAppsCount: 0, total: 0 }
-        return {
-          items: [scheduleTool],
-          authors: [],
-          selectedAuthor: zhangMarket,
-          myAppsCount: 0,
-          total: 1,
-        }
-      }
-      if (params?.kind === 'dynamic') {
-        return {
-          items: [unsafeTool],
-          authors: [],
-          myAppsCount: 0,
-          total: 1,
-        }
-      }
-      if (params?.query === '张伟') {
-        return {
-          items: [scheduleTool],
-          authors: [zhangMarket, zhangFinance],
-          myAppsCount: 0,
-          total: 1,
-        }
-      }
-      return {
-        items: [scheduleTool],
-        authors: [],
-        myAppsCount: 0,
-        total: 25,
-      }
-    })
-
-    const container = await renderPortal()
+  it.each(['colleague_works', 'my_apps'])('shows the catalog for the retired %s tab', async (tab) => {
+    const container = await renderPortal(`/portal?tab=${tab}&author=legacy-user&kind=static`)
     await waitForText(container, 'Soha Console')
 
-    const colleagueTab = [...container.querySelectorAll<HTMLElement>('.ant-segmented-item')].find(
-      (item) => item.textContent?.includes('同事作品'),
-    )
-    await act(async () => colleagueTab?.click())
-    await waitForText(container, '市场排班看板')
-    expect(container.textContent).toContain('大促活动排班与值班日历')
-    expect(container.textContent).toContain('静态页面')
-    expect(container.textContent).toContain('市场部')
-
-    const pageTwo = container.querySelector<HTMLElement>('.ant-pagination-item-2')
-    expect(pageTwo).not.toBeNull()
-    await act(async () => pageTwo?.click())
-    await waitForText(container, '第二页作品')
-    expect(getPortalColleagueApps).toHaveBeenCalledWith(expect.objectContaining({ limit: 24, offset: 24 }))
-
-    // Search author name to display disambiguated author cards
-    const search = container.querySelector<HTMLInputElement>(
-      'input[aria-label="搜索作品名称或发布者姓名"]',
-    )
-    await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, '张伟')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await waitForText(container, '财务部')
-    expect(getPortalColleagueApps).toHaveBeenCalledWith(expect.objectContaining({ query: '张伟', offset: 0 }))
-    expect(container.textContent).toContain('2 个可见作品')
-    expect(container.textContent).toContain('1 个可见作品')
-
-    // Drill into 市场部 张伟's author view
-    const marketAuthorCard = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="张伟 市场部"]',
-    )
-    expect(marketAuthorCard).not.toBeNull()
-    await act(async () => marketAuthorCard?.click())
-    await waitForText(container, '返回同事作品')
-    expect(getPortalColleagueApps).toHaveBeenCalledWith(
-      expect.objectContaining({ authorUserId: 'user-zhang-market' }),
-    )
-
-    // Open safe HTTPS hosted app in system browser
-    const openSchedule = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="打开 市场排班看板"]',
-    )
-    await act(async () => openSchedule?.click())
-    await vi.waitFor(() =>
-      expect(openBrowserURL).toHaveBeenCalledWith('https://schedule-1a2b.apps.example.com/'),
-    )
-
-    authorRevoked = true
-    await act(async () => {
-      if (!search) return
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, '已撤回')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await waitForText(container, '没有匹配的同事作品')
-    expect(container.querySelector('.portal-author-banner-profile')).toBeNull()
-    expect(container.textContent).not.toContain('市场排班看板')
-
-    // Exit author view and switch kind filter to dynamic (unsafe URL must be rejected!)
-    vi.mocked(openBrowserURL).mockClear()
-    const backBtn = [...container.querySelectorAll('button')].find((btn) =>
-      btn.textContent?.includes('返回同事作品'),
-    )
-    await act(async () => backBtn?.click())
-    const dynamicBtn = [...container.querySelectorAll('button')].find(
-      (btn) => btn.textContent === '交互工具',
-    )
-    await act(async () => dynamicBtn?.click())
-    await waitForText(container, 'Unsafe Tool')
-
-    const openUnsafe = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="打开 Unsafe Tool"]',
-    )
-    await act(async () => openUnsafe?.click())
-    expect(openBrowserURL).not.toHaveBeenCalled()
-  })
-
-  it('renders colleague works empty guidance and error retry states', async () => {
-    let failStaticOnce = true
-    vi.mocked(getPortalColleagueApps).mockImplementation(async (params) => {
-      if (params?.kind === 'static' && failStaticOnce) {
-        failStaticOnce = false
-        throw new Error('catalog down')
-      }
-      return { items: [], authors: [], myAppsCount: 0, total: 0 }
-    })
-
-    const container = await renderPortal()
-    await waitForText(container, 'Soha Console')
-
-    const colleagueTab = [...container.querySelectorAll<HTMLElement>('.ant-segmented-item')].find(
-      (item) => item.textContent?.includes('同事作品'),
-    )
-    await act(async () => colleagueTab?.click())
-
-    // Trigger filter so a new colleague query runs and hits the error mock, then retries to empty state
-    const staticBtn = [...container.querySelectorAll('button')].find(
-      (btn) => btn.textContent === '静态页面',
-    )
-    await act(async () => staticBtn?.click())
-    await waitForText(container, '无法加载同事作品')
-
-    const retryBtn = [...container.querySelectorAll('button')].find(
-      (btn) => btn.textContent?.replace(/\s+/g, '') === '重试',
-    )
-    expect(retryBtn).toBeDefined()
-    await act(async () => retryBtn?.click())
-    await waitForText(container, '没有匹配的同事作品')
-
-    const allBtn = [...container.querySelectorAll('button')].find(
-      (btn) => btn.textContent?.replace(/\s+/g, '') === '全部',
-    )
-    expect(allBtn).toBeDefined()
-    await act(async () => allBtn?.click())
-    await waitForText(container, '暂无可见的同事作品')
-    expect(container.textContent).toContain('soha host deploy')
+    expect(container.querySelectorAll('.ant-segmented-item')).toHaveLength(2)
+    expect(container.textContent).not.toContain('同事作品')
+    expect(container.textContent).not.toContain('我的作品')
   })
 })

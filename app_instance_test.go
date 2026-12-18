@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/zalando/go-keyring"
 )
 
@@ -19,11 +19,10 @@ func TestAppInstanceDefaultPathsPreserved(t *testing.T) {
 	configHome, cacheHome := filepath.Join(t.TempDir(), "config"), filepath.Join(t.TempDir(), "cache")
 	got, err := resolveAppInstance("", "", configHome, cacheHome)
 	want := appInstance{
-		configPath:    filepath.Join(configHome, "OpenSoha", "Soha", "config.json"),
-		logDirectory:  filepath.Join(cacheHome, "OpenSoha", "Soha", "logs"),
-		companionPath: filepath.Join(configHome, "OpenSoha", "companion-window.json"),
-		downloadDir:   filepath.Join(cacheHome, "Soha", "downloads"),
-		id:            "com.opensoha.app", title: "Soha",
+		configPath:   filepath.Join(configHome, "OpenSoha", "Soha", "config.json"),
+		logDirectory: filepath.Join(cacheHome, "OpenSoha", "Soha", "logs"),
+		downloadDir:  filepath.Join(cacheHome, "Soha", "downloads"),
+		id:           "com.opensoha.app", title: "Soha Connect",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("instance=%+v error=%v, want %+v", got, err, want)
@@ -42,7 +41,7 @@ func TestAppInstanceProfilesDoNotShareState(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		paths := []string{instance.configPath, instance.logDirectory, instance.companionPath, instance.downloadDir, instance.id, instance.title}
+		paths := []string{instance.configPath, instance.logDirectory, instance.downloadDir, instance.id, instance.title}
 		if profile != "" {
 			paths = append(paths, instance.webviewDir)
 		}

@@ -84,7 +84,7 @@ func (provider *signedManifestProvider) checkWindowsInstaller(ctx context.Contex
 		return nil, err
 	}
 	return &updater.Release{
-		Version: release.Version, Channel: release.Channel, Name: "Soha " + release.Version,
+		Version: release.Version, Channel: release.Channel, Name: appDisplayName + " " + release.Version,
 		Notes: release.Notes, PublishedAt: release.PublishedAt,
 		Artifact: updater.Artifact{
 			Filename: asset.name, Filetype: "." + format, Size: asset.size,

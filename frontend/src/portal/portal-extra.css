@@ -1,0 +1,53 @@
+.mfa-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mfa-credential-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mfa-credential-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-canvas);
+}
+
+.mfa-secret-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--soha-border-default);
+  background: var(--soha-bg-canvas);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.mfa-recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mfa-recovery-code {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--soha-border-subtle);
+  background: var(--soha-bg-canvas);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-align: center;
+  letter-spacing: 0.06em;
+}

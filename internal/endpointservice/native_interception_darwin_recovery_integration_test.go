@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 type darwinCleanupSnapshotReader interface {
@@ -79,7 +81,7 @@ func TestDarwinNativeRecoverySessionSnapshotBoundary(t *testing.T) {
 	if _, err = reader.RecoverySnapshot(ctx, foreignRestore); err == nil {
 		t.Fatal("foreign platform session read recovery snapshot")
 	}
-	restore.Close()
+	closeFixture(t, restore)
 	if _, err = reader.RecoverySnapshot(ctx, restore); err == nil {
 		t.Fatal("closed session read recovery snapshot")
 	}
@@ -133,7 +135,7 @@ func TestDarwinNativeRecoveryWGAbsentRead(t *testing.T) {
 				candidate.ID = ""
 				system.nativeDNSAbsent = func(nativeChange) (bool, error) { t.Error("invalid change reached handle probe"); return true, nil }
 			case "closed-session":
-				restore.Close()
+				closeFixture(t, restore)
 			}
 			if _, err = system.ReadNativeDNS(ctx, restore, candidate); err == nil {
 				t.Fatal("unknown/changed scope was classified absent")
@@ -183,7 +185,7 @@ func TestDarwinNativeRecoveryCoordinatorAcrossOwners(t *testing.T) {
 			after := original
 			after.NativePlan = &nativeEnginePlan{TUN: true, Device: "utun233", FakeIPPool: netip.MustParsePrefix("198.19.0.0/16"), FakeIPv6Pool: netip.MustParsePrefix("fdfe:dcba:9875::/48"), TUNAddress6: netip.MustParsePrefix("fdfe:dcba:9875::1/126"), DNSUpstream: netip.MustParseAddrPort("127.0.0.1:32001")}
 			binding := "sha256:" + strings.Repeat("d", 64)
-			plan := &nativeDNSQuiescePlan{DNS: true, Version: 1, Kernel: "v1.19.30", Binding: binding, Controller: proof.server.URL, ControllerBinding: nativeControllerBinding(proof.server.URL, api.secret), Process: identity, Upstream: after.NativePlan.DNSUpstream, Before: nativeQuiesceState(original), After: nativeQuiesceState(after)}
+			plan := &nativeDNSQuiescePlan{DNS: true, Version: 1, Kernel: legacyNativeMihomoVersion, Binding: binding, Controller: proof.server.URL, ControllerBinding: nativeControllerBinding(proof.server.URL, api.secret), Process: identity, Upstream: after.NativePlan.DNSUpstream, Before: nativeQuiesceState(legacyNativeMihomoVersion, original), After: nativeQuiesceState(legacyNativeMihomoVersion, after)}
 			api.mu.Lock()
 			api.tun = plan.After.Tun
 			api.mu.Unlock()
@@ -216,7 +218,7 @@ func TestDarwinNativeRecoveryCoordinatorAcrossOwners(t *testing.T) {
 				}
 				return nil
 			}
-			f.session.Close()
+			closeFixture(t, f.session)
 			f.platform.calls.code = func([8]uint32) error { return errDarwinNative }
 			f.platform.calls.console = func(uint32, uint32) error { return errDarwinNative }
 			err = e.restoreNativeLocked(ctx, false)
@@ -313,7 +315,7 @@ func TestDarwinNativeRecoverySnapshotWithoutPrimary(t *testing.T) {
 				case "interfaces-unknown":
 					return nil, errors.New("interface enumeration unknown")
 				case "closed-during-read":
-					restore.Close()
+					closeFixture(t, restore)
 				case "cancelled-during-read":
 					cancel()
 				}
@@ -488,7 +490,7 @@ func (p *darwinRecoveryHTTPProof) close() {
 	raw := append([]net.Conn(nil), p.raw...)
 	p.mu.Unlock()
 	for _, conn := range raw {
-		conn.Close()
+		cleanup.Close(conn)
 	}
 	p.server.CloseClientConnections()
 	p.server.Close()

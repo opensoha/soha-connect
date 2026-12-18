@@ -52,7 +52,7 @@ func nativeSubtractAll(prefixes, exceptions []netip.Prefix) ([]netip.Prefix, err
 	}
 	return prefixes, nil
 }
-func nativePlanCaptures(s nativeSnapshot, wg TunnelReadback, controls []netip.Addr, defaults ...[]string) ([]netip.Prefix, []netip.Prefix, error) {
+func nativePlanCaptures(s nativeSnapshot, wg TunnelReadback, controls []netip.Addr, vpnInterface string, defaults []string) ([]netip.Prefix, []netip.Prefix, error) {
 	exceptions := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
 	for _, raw := range wg.Routes {
 		p, err := netip.ParsePrefix(raw)
@@ -110,7 +110,7 @@ func nativePlanCaptures(s nativeSnapshot, wg TunnelReadback, controls []netip.Ad
 		if len(remaining) == 0 {
 			continue
 		}
-		if r.Interface.Kind != "physical" && (len(defaults) != 1 || !slices.Contains(defaults[0], r.Destination.String())) {
+		if r.Interface.Kind != "physical" && (vpnInterface == "" || r.Interface.Name != vpnInterface || !slices.Contains(defaults, r.Destination.String())) {
 			return nil, nil, errors.New("unowned network route conflicts with native TUN")
 		}
 		for _, p := range remaining {
@@ -180,4 +180,32 @@ func nativeControlAddresses(ctx context.Context, dns *nativeDNSProxy, hosts []st
 		return nil, errors.New("control endpoint address limit exceeded")
 	}
 	return addresses, nil
+}
+
+func rejectShadowedVPNRoutes(snapshot nativeSnapshot, interfaceName string, routes, defaults []string) error {
+	if interfaceName == "" || len(routes)+len(defaults) == 0 {
+		return nil
+	}
+	var prefixes []netip.Prefix
+	for _, raw := range routes {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return err
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	for _, route := range snapshot.Routes {
+		if route.Interface.Kind == "loopback" || route.Interface.Name == interfaceName {
+			continue
+		}
+		if slices.Contains(defaults, route.Destination.String()) {
+			return errors.New("foreign route conflicts with a VPN default")
+		}
+		for _, prefix := range prefixes {
+			if route.Destination.Bits() >= prefix.Bits() && route.Destination.Overlaps(prefix) {
+				return errors.New("foreign route shadows a VPN destination")
+			}
+		}
+	}
+	return nil
 }

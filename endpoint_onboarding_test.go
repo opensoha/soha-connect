@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
 func TestNativeEndpointOnboardingFencesBearerSession(t *testing.T) {
@@ -58,7 +58,7 @@ func newEndpointOnboardingTestCall(t *testing.T, handle http.HandlerFunc) (onboa
 	host.client = server.Client()
 	host.nativeScope.Authenticated, host.nativeScope.UserID, host.nativeScope.SessionID = true, "account", "new-session"
 	scope := host.nativeUIScopeSnapshot()
-	return onboardingCoreCall{meshCoreCall{h: host, ctx: t.Context(), scope: scope, target: host.target.Load(), authorization: "Bearer fixture"}},
+	return onboardingCoreCall{h: host, ctx: t.Context(), scope: scope, target: host.target.Load(), authorization: "Bearer fixture"},
 		endpointservice.OnboardingBinding{ServerOrigin: server.URL, UserID: scope.UserID, SessionID: scope.SessionID, DeviceID: "desktop"}
 }
 

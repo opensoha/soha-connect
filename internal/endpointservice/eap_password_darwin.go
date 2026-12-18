@@ -49,7 +49,24 @@ func (s *DarwinEAPSystem) ReadbackPassword(ctx context.Context, id string, p Adm
 	if installed == nil {
 		return errors.New("install the password-free Soha EAP profile in System Settings")
 	}
-	raw, err := renderEAPMobileconfig(p, s.deviceID, EAPCertificateResult{}, nil, "", a.EthernetPosition, time.Now())
+	return matchDarwinEAPPasswordProfile(installed, p, s.deviceID, a, false)
+}
+
+func matchDarwinEAPPasswordProfile(installed map[string]any, p AdmissionProfile, deviceID string, a EAPAdapter, allowLegacyAutoJoin bool) error {
+	if admissionMethod(p) != "ttls" || !identifierPattern.MatchString(deviceID) || !identifierPattern.MatchString(p.ID) || p.AccessMedium != a.Medium {
+		return errors.New("invalid managed password profile identity")
+	}
+	if !allowLegacyAutoJoin {
+		if err := validateAdmissionProfile(p, time.Now()); err != nil {
+			return err
+		}
+	}
+	// Removal compares the stored payload even after the adapter or its trust anchor expires.
+	payload, err := eapMobileconfigPayload(p, deviceID, "", nil, "", a.EthernetPosition)
+	if err != nil {
+		return err
+	}
+	raw, err := marshalEAPMobileconfig(payload)
 	if err != nil {
 		return err
 	}
@@ -57,7 +74,7 @@ func (s *DarwinEAPSystem) ReadbackPassword(ctx context.Context, id string, p Adm
 	if err != nil {
 		return err
 	}
-	return matchDarwinEAPPayloads(installed, expected)
+	return matchDarwinEAPPayloadsForRemoval(installed, expected, allowLegacyAutoJoin)
 }
 func (s *DarwinEAPSystem) ConnectPassword(ctx context.Context, id string, p AdmissionProfile, a EAPAdapter, password []byte) error {
 	if len(password) != 0 {

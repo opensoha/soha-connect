@@ -95,10 +95,14 @@ func TestMihomoProjectionClientNoStoreBootNonceAndNoFallback(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", cache)
 		if invalidJSON {
-			w.Write([]byte(`{"sourceUrl":"https://upstream-secret.invalid"}`))
+			if _, err := w.Write([]byte(`{"sourceUrl":"https://upstream-secret.invalid"}`)); err != nil {
+				t.Errorf("fixture w.Write: %v", err)
+			}
 			return
 		}
-		json.NewEncoder(w).Encode(projection)
+		if err := json.NewEncoder(w).Encode(projection); err != nil {
+			t.Errorf("fixture json.NewEncoder: %v", err)
+		}
 	}))
 	defer server.Close()
 	client, err := NewControlClient(server.URL, "endpoint-1", server.Client(), time.Minute)
@@ -224,12 +228,18 @@ func TestMihomoProjectionTLSConnectCredentialStaysInService(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
-		buffer.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
-		buffer.Flush()
+		defer closeFixture(t, conn)
+		if _, err := buffer.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+			t.Errorf("fixture buffer.WriteString: %v", err)
+		}
+		if err := buffer.Flush(); err != nil {
+			t.Errorf("fixture buffer.Flush: %v", err)
+		}
 		body := make([]byte, 4)
 		if _, err = io.ReadFull(buffer, body); err == nil {
-			conn.Write(body)
+			if _, err := conn.Write(body); err != nil {
+				t.Errorf("fixture conn.Write: %v", err)
+			}
 		}
 	}))
 	defer server.Close()
@@ -240,8 +250,10 @@ func TestMihomoProjectionTLSConnectCredentialStaysInService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	conn.Write([]byte("ping"))
+	defer closeFixture(t, conn)
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		t.Errorf("fixture conn.Write: %v", err)
+	}
 	body := make([]byte, 4)
 	if _, err = io.ReadFull(conn, body); err != nil || string(body) != "ping" {
 		t.Fatal(err)
@@ -252,7 +264,7 @@ func TestMihomoProjectionTLSConnectCredentialStaysInService(t *testing.T) {
 	}
 	c.transportTLS = &tls.Config{MinVersion: tls.VersionTLS12}
 	if conn, err = c.dialProjection(context.Background(), &p, "node-a", "destination.example:443"); err == nil {
-		conn.Close()
+		closeFixture(t, conn)
 		t.Fatal("untrusted internal TLS accepted")
 	}
 }
@@ -289,7 +301,11 @@ func TestMihomoDirectBundleNeverFetchesSourceAndKeepsContentOutOfIPC(t *testing.
 	}
 	c.ControllerPort = controller.port
 	e, _ := NewCoordinatedExecutor(&fakeConfigurationExecutor{outcome: ApplyOutcome{Status: "applied"}}, controller, filepath.Join(t.TempDir(), "app.json"))
-	defer e.Disable(context.Background())
+	defer func() {
+		if err := e.Disable(context.Background()); err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	}()
 	outcome := e.Apply(context.Background(), ConfigurationDesired{PolicyVersion: c.Protection.PolicyVersion, ValidUntil: c.EnforcementUntil, Mihomo: &c}, now)
 	if outcome.Status != "applied" {
 		t.Fatalf("direct apply=%#v", outcome)

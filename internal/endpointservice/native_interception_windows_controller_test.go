@@ -368,7 +368,7 @@ func TestWinNativeControllerRestoreDialCannotCaptureOrEnable(t *testing.T) {
 	if err != nil || gone {
 		t.Fatal("durable proof restoration dial rejected", err)
 	}
-	defer conn.Close()
+	defer closeFixture(t, conn)
 	if _, err := conn.Write([]byte("owned-cleanup")); err != nil {
 		t.Fatal("restore-only cleanup write rejected", err)
 	}

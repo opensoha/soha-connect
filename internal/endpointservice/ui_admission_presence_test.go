@@ -1,7 +1,9 @@
 package endpointservice
 
 import (
+	"fmt"
 	"net"
+	"sync"
 	"testing"
 	"time"
 )
@@ -74,5 +76,45 @@ func TestStrictAdmissionUIScopeRequiresVerifiedBoundLogin(t *testing.T) {
 	}
 	if proof, _ := presence.strict.snapshot(now.Add(44 * time.Second)); proof != nil {
 		t.Fatal("a login without a Core session acquired a lease")
+	}
+}
+
+func TestStrictAdmissionUIProcessesCanRestartAndRejectRetiredEpochs(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	presence := &UIProcessPresence{verify: func(net.Conn) error { return nil }}
+	scope := NativeUIScope{ServerURL: "https://org.example.test", UserID: "user-1", SessionID: "active-session", Generation: 1, Authenticated: true}
+	if err := presence.ConfigureAdmissionLease(Config{StrictAdmissionUILease: true, NativeUIServerURL: scope.ServerURL, NativeUIUserID: scope.UserID}); err != nil {
+		t.Fatal(err)
+	}
+
+	var latest *endpointUILogin
+	for launch := 1; launch <= 67; launch++ {
+		scope.Epoch = fmt.Sprintf("native-ui-launch-%d", launch)
+		now = now.Add(time.Second)
+		if err := presence.observeAdmissionScope(nil, scope, now); err != nil {
+			t.Fatalf("launch %d: %v", launch, err)
+		}
+		proof, observed := presence.strict.snapshot(now)
+		if proof == nil || proof.SubjectID != scope.UserID || observed == nil || !observed.Equal(now) || latest != nil && proof.Epoch == latest.Epoch {
+			t.Fatalf("launch %d did not establish a fresh admission lease", launch)
+		}
+		latest = proof
+	}
+
+	var pending sync.WaitGroup
+	for _, launch := range []int{1, 32, 65, 66} {
+		pending.Go(func() {
+			stale := scope
+			stale.Epoch = fmt.Sprintf("native-ui-launch-%d", launch)
+			stale.Generation++
+			if err := presence.observeAdmissionScope(nil, stale, now.Add(time.Second)); err == nil {
+				t.Errorf("retired launch %d acquired an admission lease", launch)
+			}
+		})
+	}
+	pending.Wait()
+	proof, observed := presence.strict.snapshot(now.Add(time.Second))
+	if proof == nil || *proof != *latest || observed == nil || !observed.Equal(now) {
+		t.Fatal("retired launches changed or extended the latest admission lease")
 	}
 }

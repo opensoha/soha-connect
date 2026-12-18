@@ -8,6 +8,7 @@ import (
 	"fmt"
 	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
 	"github.com/opensoha/soha/contracts/proxypolicy"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -24,6 +25,21 @@ import (
 
 const mihomoGuardProxyName = "soha-egress-proxy"
 const mihomoGuardDirectName = "soha-egress-direct"
+
+type mihomoProbeConn struct{ net.Conn }
+
+func newMihomoProbeConn() net.Conn {
+	return mihomoProbeConn{proxytransport.ProbeConnection()}
+}
+
+func (c mihomoProbeConn) SetDeadline(deadline time.Time) error {
+	// The probe pipe can finish before lease refresh prunes the closed connection.
+	err := c.Conn.SetDeadline(deadline)
+	if err == io.ErrClosedPipe {
+		return net.ErrClosed
+	}
+	return err
+}
 
 type mihomoEgress struct {
 	nativeGuard               guardedEgress
@@ -118,7 +134,7 @@ func (controller *MihomoController) prepareEgress(configuration *MihomoConfigura
 			} else {
 				gate.proxyProbes.Add(1)
 			}
-			return proxytransport.ProbeConnection(), nil
+			return newMihomoProbeConn(), nil
 		}
 		if err := nativeEgressReady(ctx, *configuration); err != nil {
 			return nil, err

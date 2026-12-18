@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/opensoha/soha/contracts/proxytransport"
 )
 
@@ -208,7 +210,7 @@ func (c *MihomoController) installSOCKSBridge(g *mihomoEgress, configuration *Mi
 		return func(ctx context.Context, _ string, target string) (net.Conn, error) {
 			if !packet && target == net.JoinHostPort(g.probeHost, "80") {
 				bridge.probes.Add(1)
-				return proxytransport.ProbeConnection(), nil
+				return newMihomoProbeConn(), nil
 			}
 			address, err := check(ctx, target)
 			if err != nil {
@@ -241,7 +243,7 @@ func (c *MihomoController) installSOCKSBridge(g *mihomoEgress, configuration *Mi
 						}
 						udp, ok := raw.(*net.UDPConn)
 						if !ok {
-							raw.Close()
+							cleanup.Close(raw)
 							return nil, errors.New("native UDP socket unavailable")
 						}
 						return udp, nil
@@ -299,6 +301,7 @@ func (c *MihomoController) installSOCKSBridges(g *mihomoEgress, configuration *M
 	if err != nil {
 		return err
 	}
+	configuration.BootstrapNodes = slices.Clone(configuration.BootstrapNodes)
 	for i, node := range configuration.BootstrapNodes {
 		if node["type"] != "socks5" || node["udp"] != true {
 			continue

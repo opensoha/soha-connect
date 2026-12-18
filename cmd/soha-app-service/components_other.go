@@ -2,6 +2,6 @@
 
 package main
 
-import "github.com/opensoha/soha-app/internal/endpointservice"
+import "github.com/opensoha/soha-connect/internal/endpointservice"
 
 func configureBundledComponents(*endpointservice.Config) error { return nil }

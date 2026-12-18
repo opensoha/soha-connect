@@ -33,6 +33,7 @@ func NewLinuxOnboardingService(version, allocator string, uid uint32) (*Onboardi
 	if err := linuxEAPProtected(executable, false); err != nil {
 		return nil, err
 	}
-	return newUnixOnboardingService(filepath.Join(LinuxStateDirectory, "managed"), executable, identity,
-		version, allocator, uid, verifyLinuxOnboardingPeer)
+	directory := filepath.Join(LinuxStateDirectory, "managed")
+	store := unixOnboardingStore{filepath.Join(directory, unixOnboardingFilename)}
+	return newUnixOnboardingService(directory, executable, identity, version, allocator, uid, store, verifyLinuxOnboardingPeer)
 }

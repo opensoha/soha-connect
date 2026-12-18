@@ -17,7 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/Microsoft/go-winio"
-	"github.com/opensoha/soha-app/internal/hostedalias"
+	"github.com/opensoha/soha-connect/internal/hostedalias"
 	"golang.org/x/sys/windows"
 )
 

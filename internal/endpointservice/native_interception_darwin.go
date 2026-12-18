@@ -26,6 +26,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -424,17 +425,7 @@ func (p *darwinNativePlatform) snapshot(ctx context.Context, s nativeSession, re
 	if snap.PrimaryServiceID == "" {
 		return snap, errDarwinNative
 	}
-	// An Ethernet-looking VPN is not physical without a matching public SC interface type.
-	for i := range interfaces {
-		if interfaces[i].Kind == "physical" {
-			interfaces[i].Kind = "unknown"
-			for _, svc := range network.Services {
-				if svc.Interface == interfaces[i].Name && (svc.Type == "Ethernet" || svc.Type == "IEEE80211") {
-					interfaces[i].Kind = "physical"
-				}
-			}
-		}
-	}
+	verifyDarwinPhysicalInterfaces(interfaces, network)
 	snap.Interfaces = interfaces
 	snap.Routes, err = p.calls.routes(interfaces)
 	if err != nil {
@@ -793,7 +784,11 @@ func darwinNativeExchange(msg *route.RouteMessage, metric uint32) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	defer unix.Close(fd)
+	defer func() {
+		if err := unix.Close(fd); err != nil {
+			slog.Warn("failed to close native descriptor")
+		}
+	}()
 	unix.CloseOnExec(fd)
 	if err = unix.SetNonblock(fd, true); err != nil {
 		return nil, err
@@ -942,6 +937,40 @@ func (p *darwinNativePlatform) verifyExit(dest netip.Addr, exit nativeExit) erro
 	}
 	return nil
 }
+func (s *DarwinSystem) dialVPNDNS(ctx context.Context, network string, remote netip.AddrPort, name string) (net.Conn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.device == nil || s.expected == nil || s.name != name {
+		return nil, errDarwinNative
+	}
+	interfaces, err := darwinNativeInterfaces()
+	if err != nil {
+		return nil, err
+	}
+	snapshot := nativeSnapshot{}
+	for _, iface := range interfaces {
+		if iface.Name == name && iface.Kind == "tunnel" {
+			snapshot.Interfaces = append(snapshot.Interfaces, iface)
+		}
+	}
+	if len(snapshot.Interfaces) != 1 {
+		return nil, errDarwinNative
+	}
+	route, err := darwinNativeLookup(remote.Addr(), snapshot.Interfaces[0])
+	if err != nil {
+		return nil, err
+	}
+	snapshot.Routes = []nativeRoute{route}
+	p := darwinNativePlatform{calls: darwinNativeCalls{interfaces: darwinNativeInterfaces, lookup: darwinNativeLookup, bind: darwinNativeBind}}
+	wg := s.expected.Readback()
+	wg.Routes = s.expected.Routes
+	exit, err := p.SelectExit(ctx, remote.Addr(), snapshot, wg)
+	if err != nil || !exit.ViaWG {
+		return nil, errors.Join(err, errDarwinNative)
+	}
+	return dialBoundVPNDNS(ctx, network, remote, p.Control(exit))
+}
+
 func (p *darwinNativePlatform) Control(exit nativeExit) func(string, string, syscall.RawConn) error {
 	return func(network, address string, raw syscall.RawConn) error {
 		if network != "tcp4" && network != "tcp6" && network != "udp4" && network != "udp6" {
@@ -1041,4 +1070,18 @@ func darwinNativeFlushCommand(ctx context.Context, path string, args ...string) 
 	cmd := exec.CommandContext(ctx, path, args...)
 	// Nil standard streams are connected to the null device by os/exec.
 	return cmd.Run()
+}
+
+func verifyDarwinPhysicalInterfaces(interfaces []nativeInterface, network darwinNativeNetwork) {
+	// An Ethernet-looking VPN is not physical without a matching public SC interface type.
+	for i := range interfaces {
+		if interfaces[i].Kind == "physical" {
+			interfaces[i].Kind = "unknown"
+			for _, svc := range network.Services {
+				if svc.Interface == interfaces[i].Name && (svc.Type == "Ethernet" || svc.Type == "IEEE80211") {
+					interfaces[i].Kind = "physical"
+				}
+			}
+		}
+	}
 }

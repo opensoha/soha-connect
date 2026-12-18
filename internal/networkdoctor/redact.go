@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
-	"github.com/opensoha/soha-app/internal/privatefile"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/privatefile"
 )
 
 const (

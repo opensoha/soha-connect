@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Soha" Manufacturer="OpenSoha" Version="$(var.ProductVersion)"
+  <Package Name="Soha Connect" Manufacturer="OpenSoha" Version="$(var.ProductVersion)"
            ProductCode="$(var.ProductCode)" UpgradeCode="$(var.UpgradeCode)"
            Scope="perMachine" Language="1033" Codepage="936" InstallerVersion="500">
     <MajorUpgrade Schedule="afterInstallInitialize"
-                  DowngradeErrorMessage="A newer version of Soha is already installed. 已安装更新版本的 Soha。" />
+                  DowngradeErrorMessage="A newer version of Soha Connect is already installed. 已安装更新版本的 Soha Connect。" />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="SERVERURL" Secure="yes" Hidden="yes" />
     <Property Id="ARPNOMODIFY" Value="1" />
     <Launch Condition="UPGRADINGPRODUCTCODE OR NOT RollbackDisabled"
-            Message="Soha requires Windows Installer rollback. Soha 安装需要启用 Windows Installer 回滚。" />
+            Message="Soha Connect requires Windows Installer rollback. Soha Connect 安装需要启用 Windows Installer 回滚。" />
     <Property Id="SOHA_WEBVIEW_32">
       <RegistrySearch Id="WebView32" Root="HKLM" Bitness="always32" Type="raw"
         Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" />
@@ -26,7 +26,7 @@
         <Directory Id="SohaMSIPayload" Name="$(var.ProductCode)">
           <Component Id="SohaLauncher">
             <File Id="SohaHelper" Source="$(var.PayloadDir)\soha-app-installer.exe" KeyPath="yes">
-              <Shortcut Id="SohaStartShortcut" Directory="ProgramMenuFolder" Name="Soha" Advertise="yes"
+              <Shortcut Id="SohaStartShortcut" Directory="ProgramMenuFolder" Name="Soha Connect" Advertise="yes"
                         Arguments="launch" WorkingDirectory="SohaMSIPayload" />
             </File>
           </Component>
@@ -48,7 +48,7 @@
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
-    <Feature Id="SohaApp" Title="Soha" Level="1">
+    <Feature Id="SohaApp" Title="Soha Connect" Level="1">
       <ComponentRef Id="SohaLauncher" />
       <ComponentRef Id="SohaExecutable" />
       <ComponentRef Id="SohaService" />
@@ -80,9 +80,9 @@
     </InstallExecuteSequence>
 
     <UI>
-      <Dialog Id="SohaWelcomeEN" Width="365" Height="155" Title="Soha Setup">
+      <Dialog Id="SohaWelcomeEN" Width="365" Height="155" Title="Soha Connect Setup">
         <Control Id="Message" Type="Text" X="22" Y="32" Width="321" Height="50"
-                 Text="Install Soha and its network service for all users on this computer." />
+                 Text="Install Soha Connect and its network service for all users on this computer." />
         <Control Id="Install" Type="PushButton" X="204" Y="118" Width="64" Height="20" Default="yes" Text="Install">
           <Publish Event="EndDialog" Value="Return" />
         </Control>
@@ -90,9 +90,9 @@
           <Publish Event="EndDialog" Value="Exit" />
         </Control>
       </Dialog>
-      <Dialog Id="SohaWelcomeZH" Width="365" Height="155" Title="Soha 安装">
+      <Dialog Id="SohaWelcomeZH" Width="365" Height="155" Title="Soha Connect 安装">
         <Control Id="Message" Type="Text" X="22" Y="32" Width="321" Height="50"
-                 Text="为此计算机的所有用户安装 Soha 及其网络服务。" />
+                 Text="为此计算机的所有用户安装 Soha Connect 及其网络服务。" />
         <Control Id="Install" Type="PushButton" X="204" Y="118" Width="64" Height="20" Default="yes" Text="安装">
           <Publish Event="EndDialog" Value="Return" />
         </Control>

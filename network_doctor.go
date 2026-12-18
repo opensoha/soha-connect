@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/opensoha/soha-app/internal/endpointservice"
-	"github.com/opensoha/soha-app/internal/networkdoctor"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/networkdoctor"
 )
 
 type networkDoctorRunner interface {
@@ -84,6 +84,10 @@ func logNetworkDoctorFailure(action string, err error) {
 }
 
 func newNetworkDoctor(runtimeAPI *appRuntime, host *appHost) networkDoctorRunner {
+	return networkdoctor.NewDoctor(networkDoctorOptions(runtimeAPI, host))
+}
+
+func networkDoctorOptions(runtimeAPI *appRuntime, host *appHost) networkdoctor.Options {
 	target := host.target.Load()
 	serverURL := ""
 	if target != nil {
@@ -105,8 +109,7 @@ func newNetworkDoctor(runtimeAPI *appRuntime, host *appHost) networkDoctorRunner
 	if admissionCall == nil {
 		admissionCall = endpointservice.CallAdmissionIPC
 	}
-	interceptionCall := runtimeAPI.networkInterceptionCall
-	return networkdoctor.NewDoctor(networkdoctor.Options{
+	return networkdoctor.Options{
 		AppVersion:    runtimeAPI.version,
 		ServerURL:     serverURL,
 		HostedAlias:   hostedAlias,
@@ -127,9 +130,6 @@ func newNetworkDoctor(runtimeAPI *appRuntime, host *appHost) networkDoctorRunner
 			return runtimeAPI.localInterception(ctx, nil)
 		},
 		ResetInterception: func(ctx context.Context, generation uint64) (endpointservice.InterceptionStatus, error) {
-			if interceptionCall == nil {
-				return endpointservice.InterceptionStatus{}, errors.New("local interception reset is unavailable")
-			}
 			return runtimeAPI.localInterception(ctx, &endpointservice.InterceptionIntent{
 				RequestID:          uuid.NewString(),
 				ExpectedGeneration: generation,
@@ -178,5 +178,5 @@ func newNetworkDoctor(runtimeAPI *appRuntime, host *appHost) networkDoctorRunner
 				ResumeAuthorization: receipt.ResumeAuthorization,
 			}, nil
 		},
-	})
+	}
 }

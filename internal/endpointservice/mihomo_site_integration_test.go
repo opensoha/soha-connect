@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/opensoha/soha/contracts/proxytransport"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/net/proxy"
@@ -494,7 +495,7 @@ func siteTCP(t *testing.T, ctx context.Context, native, target string) net.Conn 
 	if err != nil {
 		t.Fatal("site native TCP connect failed")
 	}
-	t.Cleanup(func() { c.Close() })
+	t.Cleanup(func() { closeFixture(t, c) })
 	return c
 }
 func siteUDP(t *testing.T, native, target string) net.Conn {
@@ -508,7 +509,7 @@ func siteUDP(t *testing.T, native, target string) net.Conn {
 
 var errSiteEchoPayload = errors.New("unexpected fixed site fixture response")
 
-func siteEcho(ctx context.Context, c net.Conn, prefix string, packet bool) error {
+func siteEcho(ctx context.Context, c net.Conn, prefix string, packet bool) (resultErr error) {
 	deadline := time.Now().Add(3 * time.Second)
 	if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
 		deadline = until
@@ -516,8 +517,14 @@ func siteEcho(ctx context.Context, c net.Conn, prefix string, packet bool) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	c.SetDeadline(deadline)
-	defer c.SetDeadline(time.Time{})
+	if err := c.SetDeadline(deadline); err != nil {
+		return err
+	}
+	defer func() {
+		if err := c.SetDeadline(time.Time{}); err != nil && resultErr == nil {
+			resultErr = err
+		}
+	}()
 	payload := []byte("proof")
 	if _, err := c.Write(payload); err != nil {
 		return err
@@ -571,7 +578,9 @@ func siteClose(t *testing.T, ctx context.Context, e *CoordinatedExecutor, c *Mih
 	if _, err := e.Proxy(ctx, &ProxyAction{Kind: "close", ConnectionID: id, ProcessEpoch: epoch}, nil); err != nil || transport.deletes.Load() != deletes+1 {
 		t.Fatal("actual site visible close failed")
 	}
-	extra.SetReadDeadline(time.Now().Add(time.Second))
+	if err := extra.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Errorf("fixture extra.SetReadDeadline: %v", err)
+	}
 	if _, err := extra.Read(make([]byte, 1)); err == nil || isTimeout(err) {
 		t.Fatal("site closed flow survived")
 	}
@@ -643,7 +652,9 @@ func siteNarrow(t *testing.T, ctx context.Context, in siteHarnessInput, manager 
 		}
 		if !hasA {
 			if !narrowed {
-				streams[0].SetReadDeadline(time.Now().Add(time.Second))
+				if err := streams[0].SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+					t.Errorf("fixture streams[0].SetReadDeadline: %v", err)
+				}
 				if _, err := streams[0].Read(make([]byte, 1)); err == nil || isTimeout(err) {
 					t.Fatal("site narrowed A TCP survived")
 				}
@@ -762,9 +773,10 @@ func (s *sitePrivacyScan) add(label string, raw []byte, codec string) {
 		}
 	}
 	var decoded any
-	if codec == "json" {
+	switch codec {
+	case "json":
 		_ = json.Unmarshal(raw, &decoded)
-	} else if codec == "yaml" {
+	case "yaml":
 		_ = yaml.Unmarshal(raw, &decoded)
 	}
 	var visit func(any)
@@ -927,7 +939,7 @@ func siteScanState(ctx context.Context, c *MihomoController, scan *sitePrivacySc
 			}
 			digest := sha256.New()
 			n, readErr := io.Copy(digest, io.LimitReader(file, (256<<20)+1))
-			file.Close()
+			cleanup.Close(file)
 			if readErr != nil || n != info.Size() || n > 256<<20 || fmt.Sprintf("%x", digest.Sum(nil)) != c.ProcessStatus().BinarySHA256 {
 				return errors.New("owned executable identity mismatch")
 			}
@@ -1042,12 +1054,14 @@ func siteRejectProtected(t *testing.T, ctx context.Context, label string, dial f
 		t.Logf("SITE NEGATIVE %s refused-before-payload=true", label)
 		return
 	}
-	defer conn.Close()
+	defer closeFixture(t, conn)
 	deadline := time.Now().Add(700 * time.Millisecond)
 	if until, ok := bounded.Deadline(); ok && until.Before(deadline) {
 		deadline = until
 	}
-	conn.SetDeadline(deadline)
+	if err := conn.SetDeadline(deadline); err != nil {
+		t.Errorf("fixture conn.SetDeadline: %v", err)
+	}
 	if _, err = conn.Write([]byte("proof")); err == nil {
 		n, readErr := conn.Read(make([]byte, 65507))
 		if n > 0 || readErr == nil {
@@ -1095,7 +1109,7 @@ func siteInspectNegative(t *testing.T, ctx context.Context, in siteHarnessInput,
 	if err != nil {
 		t.Fatal("actual scoped HTTPS TCP positive control failed")
 	}
-	defer directTCP.Close()
+	defer closeFixture(t, directTCP)
 	if siteEcho(ctx, directTCP, node.EchoPrefix, false) != nil {
 		t.Fatal("actual scoped HTTPS TCP echo failed")
 	}
@@ -1106,7 +1120,7 @@ func siteInspectNegative(t *testing.T, ctx context.Context, in siteHarnessInput,
 		}
 		user, err := proxytransport.EncodeMappedUsername(configuration.Projection.Credential.CredentialID, node.ID)
 		if err != nil {
-			secured.Close()
+			closeFixture(t, secured)
 			return nil, err
 		}
 		until := time.Now().Add(15 * time.Second)
@@ -1115,7 +1129,7 @@ func siteInspectNegative(t *testing.T, ctx context.Context, in siteHarnessInput,
 		}
 		conn, err := proxytransport.DialPacketTunnel(bounded, secured, target, user, configuration.Projection.Credential.Secret, until)
 		if err != nil {
-			secured.Close()
+			closeFixture(t, secured)
 		}
 		return conn, err
 	}
@@ -1123,7 +1137,7 @@ func siteInspectNegative(t *testing.T, ctx context.Context, in siteHarnessInput,
 	if err != nil {
 		t.Fatal("actual scoped HTTPS UDP positive control failed")
 	}
-	defer directUDP.Close()
+	defer closeFixture(t, directUDP)
 	if siteEcho(ctx, directUDP, node.EchoPrefix, true) != nil {
 		t.Fatal("actual scoped HTTPS UDP echo failed")
 	}
@@ -1186,7 +1200,7 @@ func TestSiteNegativePrivacyHelpers(t *testing.T) {
 		response := &http.Response{Body: io.NopCloser(bytes.NewReader(payload))}
 		raw, err := siteReplayBody(response)
 		again, readErr := io.ReadAll(response.Body)
-		response.Body.Close()
+		closeFixture(t, response.Body)
 		if err != nil || readErr != nil || !bytes.Equal(raw, payload) || !bytes.Equal(again, payload) {
 			t.Fatal("passive inspection changed response")
 		}
@@ -1231,7 +1245,7 @@ func siteReadLifecycleMarker(path, run string, operationRequired bool) (siteLife
 	}
 	return marker, true, nil
 }
-func siteWriteLifecycleMarker(directory, name string, value any) error {
+func siteWriteLifecycleMarker(directory, name string, value any) (resultErr error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return errors.New("lifecycle marker encoding failed")
@@ -1241,7 +1255,7 @@ func siteWriteLifecycleMarker(directory, name string, value any) error {
 		return errors.New("lifecycle marker staging failed")
 	}
 	path := file.Name()
-	defer os.Remove(path)
+	defer removeStateTemp(path, &resultErr)
 	if err = file.Chmod(0600); err == nil {
 		_, err = file.Write(raw)
 	}
@@ -1288,7 +1302,7 @@ func siteLifecycleRemoteTCPClosed(err error) bool {
 	}
 	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)
 }
-func siteLifecycleTCPEcho(ctx context.Context, c net.Conn, prefix string) error {
+func siteLifecycleTCPEcho(ctx context.Context, c net.Conn, prefix string) (resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1299,7 +1313,11 @@ func siteLifecycleTCPEcho(ctx context.Context, c net.Conn, prefix string) error 
 	if err := c.SetDeadline(deadline); err != nil {
 		return err
 	}
-	defer c.SetDeadline(time.Time{})
+	defer func() {
+		if err := c.SetDeadline(time.Time{}); err != nil && resultErr == nil {
+			resultErr = err
+		}
+	}()
 	payload := []byte("proof")
 	written, err := c.Write(payload)
 	if err != nil {
@@ -1403,7 +1421,7 @@ func siteLifecycleRound(ctx context.Context, flows []siteLifecycleFlow, udp net.
 			} else if ctx.Err() == nil && round.Err() == nil && siteLifecycleRemoteTCPClosed(err) {
 				classification = "confirmedClosed"
 				flow.closed = true
-				flow.conn.Close()
+				cleanup.Close(flow.conn)
 			} else {
 				classification = "ambiguous"
 				flow.ambiguous = true
@@ -1522,11 +1540,13 @@ func siteLifecycleDialUDP(ctx context.Context, native, target string) (net.Conn,
 	success := false
 	defer func() {
 		if !success {
-			control.Close()
+			cleanup.Close(control)
 		}
 	}()
 	deadline, _ := bounded.Deadline()
-	control.SetDeadline(deadline)
+	if err := control.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
 	if _, err = control.Write([]byte{5, 1, 0}); err != nil {
 		return nil, err
 	}
@@ -1552,7 +1572,10 @@ func siteLifecycleDialUDP(ctx context.Context, native, target string) (net.Conn,
 	if err != nil {
 		return nil, err
 	}
-	control.SetDeadline(time.Time{})
+	if err := control.SetDeadline(time.Time{}); err != nil {
+		cleanup.Close(socket)
+		return nil, err
+	}
 	v4 := address.Addr().As4()
 	success = true
 	return &realAppNativePacket{UDPConn: socket, control: control, header: []byte{0, 0, 0, 1, v4[0], v4[1], v4[2], v4[3], byte(address.Port() >> 8), byte(address.Port())}}, nil
@@ -1564,12 +1587,12 @@ func siteLifecycleFresh(ctx context.Context, native string, in siteHarnessInput)
 	if err != nil {
 		return false
 	}
-	defer tcp.Close()
+	defer cleanup.Close(tcp)
 	udp, err := siteLifecycleDialUDP(bounded, native, in.UDPDestination)
 	if err != nil {
 		return false
 	}
-	defer udp.Close()
+	defer cleanup.Close(udp)
 	return siteEcho(bounded, tcp, in.Nodes[0].EchoPrefix, false) == nil && siteEcho(bounded, udp, in.Nodes[0].EchoPrefix, true) == nil
 }
 func siteLifecycleStoppedProbe(ctx context.Context, native, target string) bool {
@@ -1579,16 +1602,18 @@ func siteLifecycleStoppedProbe(ctx context.Context, native, target string) bool 
 	if err != nil {
 		return ctx.Err() == nil
 	}
-	defer conn.Close()
+	defer cleanup.Close(conn)
 	deadline, _ := bounded.Deadline()
-	conn.SetDeadline(deadline)
+	if err := conn.SetDeadline(deadline); err != nil {
+		return false
+	}
 	if _, err = conn.Write([]byte("proof")); err != nil {
 		return ctx.Err() == nil
 	}
 	n, readErr := conn.Read(make([]byte, 64))
 	return ctx.Err() == nil && n == 0 && readErr != nil
 }
-func siteLifecycleUDPSilence(ctx context.Context, c net.Conn) bool {
+func siteLifecycleUDPSilence(ctx context.Context, c net.Conn) (silent bool) {
 	if ctx.Err() != nil {
 		return false
 	}
@@ -1598,7 +1623,11 @@ func siteLifecycleUDPSilence(ctx context.Context, c net.Conn) bool {
 	if c.SetDeadline(deadline) != nil {
 		return false
 	}
-	defer c.SetDeadline(time.Time{})
+	defer func() {
+		if err := c.SetDeadline(time.Time{}); err != nil {
+			silent = false
+		}
+	}()
 	_, writeErr := c.Write([]byte("proof"))
 	if errors.Is(writeErr, net.ErrClosed) {
 		return false
@@ -1619,7 +1648,7 @@ func siteLifecycleStoppedUDPProbe(ctx context.Context, native, target string) bo
 	if err != nil {
 		return ctx.Err() == nil
 	}
-	defer conn.Close()
+	defer cleanup.Close(conn)
 	return siteLifecycleUDPSilence(bounded, conn)
 }
 
@@ -1651,13 +1680,13 @@ func siteLifecycle(t *testing.T, ctx context.Context, in siteHarnessInput, manag
 			t.Fatal("lifecycle original TCP establishment failed")
 		}
 		flows[i].conn = conn
-		defer conn.Close()
+		defer closeFixture(t, conn)
 	}
 	udp, err := siteLifecycleDialUDP(ctx, native, in.UDPDestination)
 	if err != nil {
 		t.Fatal("lifecycle original UDP establishment failed")
 	}
-	defer udp.Close()
+	defer closeFixture(t, udp)
 	udpAlive := true
 	round := func(roundContext context.Context) error {
 		return siteLifecycleRound(roundContext, flows, udp, &udpAlive, in.Nodes[0].EchoPrefix, func(observation siteLifecycleIOObservation) {
@@ -2016,7 +2045,7 @@ func TestSiteLifecycleHelpers(t *testing.T) {
 			t.Fatal("stopped UDP payload accepted")
 		}
 		closed := &siteLifecycleTestConn{}
-		closed.Close()
+		closeFixture(t, closed)
 		if siteLifecycleUDPSilence(context.Background(), closed) {
 			t.Fatal("locally closed UDP claimed stopped evidence")
 		}
@@ -2061,8 +2090,10 @@ func TestSiteLifecycleHelpers(t *testing.T) {
 		udpAlive := false
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if siteLifecycleRound(ctx, flows, nil, &udpAlive, "") != nil || siteLifecycleRound(ctx, flows, nil, &udpAlive, "") != nil {
-			t.Fatal("explicit remote reset was not classified")
+		for round := 1; round <= 2; round++ {
+			if err := siteLifecycleRound(ctx, flows, nil, &udpAlive, ""); err != nil {
+				t.Fatalf("explicit remote reset was not classified in round %d: %v", round, err)
+			}
 		}
 		alive, closed, echoes := siteLifecycleCounts(flows)
 		if alive != 1 || closed != 1 || echoes != 2 || bad.closes != 1 {

@@ -68,7 +68,7 @@ func saveMihomoAppState(path string, state mihomoAppState) error {
 
 // Replace the committed file directly; unlinking it first loses durable clear
 // and version-floor records if a process exits before the rename.
-func saveProtectedState(path string, plain []byte, description string) error {
+func saveProtectedState(path string, plain []byte, description string) (saveErr error) {
 	protected, err := protectSecret(plain, description)
 	clear(plain)
 	if err != nil {
@@ -86,7 +86,7 @@ func saveProtectedState(path string, plain []byte, description string) error {
 		return err
 	}
 	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
+	defer removeStateTemp(temporaryPath, &saveErr)
 	if err := temporary.Chmod(0o600); err != nil {
 		_ = temporary.Close()
 		return err

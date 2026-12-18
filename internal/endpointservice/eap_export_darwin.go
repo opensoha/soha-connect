@@ -25,7 +25,7 @@ func (system *DarwinEAPSystem) exportReceiptPath(artifact EAPArtifact) string {
 	return filepath.Join(system.directory, fmt.Sprintf(".eap-export-%x.json", sha256.Sum256([]byte(artifact.Path))))
 }
 
-func (system *DarwinEAPSystem) saveExportReceipt(receipt eapExportReceipt) error {
+func (system *DarwinEAPSystem) saveExportReceipt(receipt eapExportReceipt) (saveErr error) {
 	if !filepath.IsAbs(system.directory) {
 		return errors.New("EAP export receipt has no protected directory")
 	}
@@ -37,7 +37,7 @@ func (system *DarwinEAPSystem) saveExportReceipt(receipt eapExportReceipt) error
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer removeStateTemp(file.Name(), &saveErr)
 	_, writeErr := file.Write(raw)
 	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
 		return err

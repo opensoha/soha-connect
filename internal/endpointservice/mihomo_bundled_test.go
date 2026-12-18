@@ -1,6 +1,7 @@
 package endpointservice
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,5 +61,26 @@ func TestBundledMihomoPreservesOperatorConfiguration(t *testing.T) {
 	}
 	if !config.MihomoConfigured() || config.MihomoProcess.Ownership != "external" || config.bundledMihomoSecret {
 		t.Fatalf("operator configuration changed: %#v", config.MihomoProcess)
+	}
+}
+
+func TestNativeMihomoVersionMatchesWindowsPackage(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "build", "windows", "network-components.lock.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock struct {
+		Mihomo struct {
+			Tag   string
+			AMD64 struct{ Version string }
+			ARM64 struct{ Version string }
+		}
+	}
+	if err := json.Unmarshal(raw, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if lock.Mihomo.Tag != nativeMihomoVersion || !nativeKernelSupported(lock.Mihomo.AMD64.Version) ||
+		!nativeKernelSupported(lock.Mihomo.ARM64.Version) || nativeKernelSupported("Mihomo Meta "+legacyNativeMihomoVersion) {
+		t.Fatal("bundled version and native activation pin differ, or legacy activation was accepted")
 	}
 }

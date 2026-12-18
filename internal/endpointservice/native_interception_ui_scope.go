@@ -24,6 +24,22 @@ type NativeUIScope struct {
 
 const nativeUIScopeTTL = 30 * time.Second
 
+// The trusted host generates one epoch per process. A fixed-size record preserves
+// replay protection across UI restarts without keeping the retired session alive.
+type retiredNativeUIEpochs map[[sha256.Size]byte]struct{}
+
+func (epochs retiredNativeUIEpochs) has(epoch string) bool {
+	_, found := epochs[sha256.Sum256([]byte(epoch))]
+	return found
+}
+
+func (epochs *retiredNativeUIEpochs) add(epoch string) {
+	if *epochs == nil {
+		*epochs = make(retiredNativeUIEpochs)
+	}
+	(*epochs)[sha256.Sum256([]byte(epoch))] = struct{}{}
+}
+
 func normalizeNativeUIScope(s NativeUIScope) (NativeUIScope, error) {
 	u, err := url.Parse(strings.TrimSpace(s.ServerURL))
 	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") || (u.Path != "" && u.Path != "/") {
@@ -73,22 +89,21 @@ func (e *CoordinatedExecutor) SetNativeUIScope(ctx context.Context, peer NativeP
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	n := e.native
+	if peer.session != nil {
+		defer func() { _ = peer.session.Close() }()
+	}
 	if n == nil {
 		return InterceptionStatus{}, errors.New("native interception not configured")
 	}
 	if peer.session == nil || peer.pid == 0 || peer.owner != peer.session.Owner() || peer.session.Validate(ctx, false) != nil {
-		if peer.session != nil {
-			peer.session.Close()
-		}
 		return n.status, errors.New("trusted native host required")
 	}
-	defer peer.session.Close()
 	scope, err := normalizeNativeUIScope(input)
 	if err != nil {
 		return n.status, err
 	}
 	key := peer.owner.UserID + "/" + peer.owner.SessionID + "/" + scope.Epoch
-	if n.uiRetired[key] {
+	if n.uiRetired.has(key) {
 		return n.status, errors.New("native UI epoch retired")
 	}
 	sameSource := n.uiScope.Epoch == scope.Epoch && n.uiPeerPID == peer.pid && n.uiOwner == peer.owner
@@ -104,13 +119,7 @@ func (e *CoordinatedExecutor) SetNativeUIScope(ctx context.Context, peer NativeP
 	expired := n.uiLease.Load() <= time.Now().UnixNano()
 	identityChanged := !sameSource || scope.ServerURL != n.uiScope.ServerURL || scope.UserID != n.uiScope.UserID
 	if !sameSource && n.uiScope.Epoch != "" {
-		if n.uiRetired == nil {
-			n.uiRetired = map[string]bool{}
-		}
-		if len(n.uiRetired) >= 64 {
-			return n.status, errors.New("native UI epoch limit exceeded")
-		}
-		n.uiRetired[n.uiOwner.UserID+"/"+n.uiOwner.SessionID+"/"+n.uiScope.Epoch] = true
+		n.uiRetired.add(n.uiOwner.UserID + "/" + n.uiOwner.SessionID + "/" + n.uiScope.Epoch)
 	}
 	hasNative := n.session != nil || n.journal.Pending || len(n.journal.Steps) > 0 || n.journal.Process != nil || n.journal.CacheFlushPending || n.journal.DNSReleasePending
 	mustPause := hasNative && (identityChanged || expired || !scope.Authenticated || scope.ServerURL != n.uiExpectedServer || scope.UserID != n.uiExpectedUser || n.status.CleanupPending)
@@ -127,6 +136,10 @@ func (e *CoordinatedExecutor) SetNativeUIScope(ctx context.Context, peer NativeP
 	n.uiLease.Store(until.UnixNano())
 	lease := &n.uiLease
 	time.AfterFunc(time.Until(until), func() { n.guard.expireUIScope(lease) })
+	if n.status.ReasonCode == "native_reload_failed" && (identityChanged || expired || !scope.Authenticated) {
+		n.status.DesiredSystemProxy, n.status.DesiredTUN = false, false
+		n.status.State, n.status.ReasonCode = interceptionInactive, ""
+	}
 	if mustPause || hasNative && n.uiScopeReason(n.base) != "" {
 		n.guard.set(nil, true)
 		if n.journal.Request.SystemProxy || n.journal.Request.TUN {
@@ -154,6 +167,9 @@ func (e *CoordinatedExecutor) SetNativeUIScope(ctx context.Context, peer NativeP
 func (e *CoordinatedExecutor) nativeStatusLocked() InterceptionStatus {
 	n := e.native
 	view := n.status
+	if view.ReasonCode == "native_reload_failed" && (!e.mihomoActive || e.previousMihomo == nil || !e.previousMihomo.Configuration.EnforcementUntil.After(time.Now())) {
+		view.Capabilities = InterceptionCapabilities{ReasonCode: "native_reload_failed"}
+	}
 	if view.Capabilities.SystemProxy || view.Capabilities.TUN {
 		if reason := n.uiScopeReason(n.base); reason != "" {
 			view.Capabilities = InterceptionCapabilities{ReasonCode: reason}

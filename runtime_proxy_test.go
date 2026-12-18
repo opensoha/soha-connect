@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
 	"net/http"
 	"net/http/httptest"

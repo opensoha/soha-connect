@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -241,7 +242,9 @@ func (p *mihomoProcess) check(ctx context.Context, args ...string) (string, erro
 		}
 	case <-ctx.Done():
 		_ = kill()
-		<-done
+		if waitErr := <-done; waitErr != nil && !errors.As(waitErr, new(*exec.ExitError)) {
+			return "", errors.New("mihomo binary check failed to reap process")
+		}
 		return "", errors.New("mihomo binary check timed out")
 	}
 
@@ -456,7 +459,7 @@ func (c *MihomoController) nativeOwnedProof() (nativeOwnedProcessProof, error) {
 	return nativeOwnedProcessProof{PID: uint32(p.status.PID), ProcessEpoch: p.status.ProcessEpoch, BinarySHA256: p.status.BinarySHA256, ExecutablePath: p.cmd.Path, LaunchDirectory: filepath.Dir(p.cmd.Path), Arguments: append([]string(nil), p.cmd.Args...)}, nil
 }
 
-func (c *MihomoController) nativeRecoveryLock(proof nativeOwnedProcessProof) (func(), error) {
+func (c *MihomoController) nativeRecoveryLock(proof nativeOwnedProcessProof, plan *nativeDNSQuiescePlan) (func(), error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.process == nil {
@@ -465,7 +468,9 @@ func (c *MihomoController) nativeRecoveryLock(proof nativeOwnedProcessProof) (fu
 	p := c.process
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.cmd != nil || filepath.Dir(filepath.Clean(proof.LaunchDirectory)) != filepath.Clean(p.directory) || !strings.HasPrefix(filepath.Base(proof.LaunchDirectory), "launch-") || filepath.Dir(proof.ExecutablePath) != proof.LaunchDirectory || !strings.EqualFold(proof.BinarySHA256, p.config.SHA256) {
+	// Upgrade recovery verifies the recorded launch image and process identity against the protected journal.
+	upgradeRecovery := plan != nil && plan.Kernel == legacyNativeMihomoVersion && nativeKernelSupported(p.config.Version) && validNativeQuiescePlan(plan) && reflect.DeepEqual(proof, plan.Process.Proof)
+	if p.cmd != nil || filepath.Dir(filepath.Clean(proof.LaunchDirectory)) != filepath.Clean(p.directory) || !strings.HasPrefix(filepath.Base(proof.LaunchDirectory), "launch-") || filepath.Dir(proof.ExecutablePath) != proof.LaunchDirectory || !upgradeRecovery && !strings.EqualFold(proof.BinarySHA256, p.config.SHA256) {
 		return nil, errors.New("native process launch identity does not match owned state")
 	}
 	release, err := lockMihomoProcess(filepath.Join(p.directory, "owner.lock"))

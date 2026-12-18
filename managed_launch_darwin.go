@@ -44,10 +44,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/appidentity"
+	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
-
-const managedDarwinApp = "/Applications/soha-app.app"
 
 func manageMacNetworkService(ctx context.Context, action string) (string, error) {
 	if _, err := os.Lstat("/Library/LaunchDaemons/com.opensoha.network-service.plist"); err == nil {
@@ -56,7 +55,8 @@ func manageMacNetworkService(ctx context.Context, action string) (string, error)
 		return "", err
 	}
 	executable, err := os.Executable()
-	if err != nil || executable != filepath.Join(managedDarwinApp, "Contents", "MacOS", "soha-app") {
+	bundle := appidentity.InstalledMacBundle(executable, appidentity.MacUI)
+	if err != nil || bundle == "" {
 		return "unavailable", nil
 	}
 	resolved, err := filepath.EvalSymlinks(executable)
@@ -65,7 +65,7 @@ func manageMacNetworkService(ctx context.Context, action string) (string, error)
 	}
 	if action != "status" {
 		if err := exec.Command("/usr/bin/codesign", "--verify", "--strict", "--deep", "-R",
-			`anchor apple generic and identifier "com.opensoha.app"`, managedDarwinApp).Run(); err != nil {
+			`=anchor apple generic and identifier "com.opensoha.app" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate 1[field.1.2.840.113635.100.6.2.6] exists`, bundle).Run(); err != nil {
 			return "unavailable", nil
 		}
 	}

@@ -190,7 +190,7 @@ func (h *appHost) markRefreshed(requestTarget *url.URL, previousToken, nextToken
 	h.persistAuthenticatedLocked(requestTarget, nextToken)
 	if len(scopes) > 0 {
 		if h.nativeScope.UserID != scopes[0].userID || h.nativeScope.SessionID != scopes[0].sessionID || h.nativeScope.Authenticated != (scopes[0].userID != "") {
-			h.nativeScope.Generation++
+			h.advanceNativeUIScopeGenerationLocked()
 		}
 		h.setAuthenticatedNativeUIScopeLocked(requestTarget, scopes[0])
 	}

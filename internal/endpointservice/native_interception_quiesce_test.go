@@ -31,7 +31,7 @@ func TestNativeInterceptionForwardQuiesceDropsInFlightAndNewDNS(t *testing.T) {
 				}
 				udp, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(tcp.Addr().(*net.TCPAddr).AddrPort()))
 				if err != nil {
-					tcp.Close()
+					closeFixture(t, tcp)
 					t.Fatal(err)
 				}
 				p := &nativeDNSProxy{forward: true, tcp: tcp, udp: udp, sem: make(chan struct{}, 64), until: time.Now().Add(time.Minute)}
@@ -39,7 +39,7 @@ func TestNativeInterceptionForwardQuiesceDropsInFlightAndNewDNS(t *testing.T) {
 					upstream.Add(1)
 					left, right := net.Pipe()
 					go func() {
-						defer right.Close()
+						defer closeFixture(t, right)
 						buf := make([]byte, 4096)
 						n, err := right.Read(buf)
 						if err != nil {
@@ -64,7 +64,9 @@ func TestNativeInterceptionForwardQuiesceDropsInFlightAndNewDNS(t *testing.T) {
 							q.Answers = []dnsmessage.Resource{{Header: h, Body: &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("fdfe:dcba:9876::4").As16()}}}
 						}
 						raw, _ := q.Pack()
-						right.Write(raw)
+						if _, err := right.Write(raw); err != nil {
+							t.Errorf("fixture right.Write: %v", err)
+						}
 					}()
 					return nativeQuiesceDNSConn{left}, nil
 				}
@@ -80,7 +82,9 @@ func TestNativeInterceptionForwardQuiesceDropsInFlightAndNewDNS(t *testing.T) {
 					if err != nil {
 						return nil, err
 					}
-					c.SetDeadline(time.Now().Add(250 * time.Millisecond))
+					if err := c.SetDeadline(time.Now().Add(250 * time.Millisecond)); err != nil {
+						t.Errorf("fixture c.SetDeadline: %v", err)
+					}
 					return c, nil
 				}
 				send := func(c net.Conn) error {
@@ -97,7 +101,7 @@ func TestNativeInterceptionForwardQuiesceDropsInFlightAndNewDNS(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer first.Close()
+				defer closeFixture(t, first)
 				if err = send(first); err != nil {
 					t.Fatal(err)
 				}
@@ -116,7 +120,7 @@ func TestNativeInterceptionForwardQuiesceDropsInFlightAndNewDNS(t *testing.T) {
 				if err != nil {
 					t.Fatal("quiesce released listener", err)
 				}
-				defer second.Close()
+				defer closeFixture(t, second)
 				_ = send(second)
 				if _, err = second.Read(make([]byte, 4096)); err == nil {
 					t.Fatal("new fake-IP response escaped")
@@ -125,11 +129,11 @@ func TestNativeInterceptionForwardQuiesceDropsInFlightAndNewDNS(t *testing.T) {
 					t.Fatal("new request reached backend", upstream.Load())
 				}
 				if other, err := net.Listen("tcp4", address); err == nil {
-					other.Close()
+					closeFixture(t, other)
 					t.Fatal("TCP ownership released early")
 				}
 				if other, err := net.ListenPacket("udp4", address); err == nil {
-					other.Close()
+					closeFixture(t, other)
 					t.Fatal("UDP ownership released early")
 				}
 			})

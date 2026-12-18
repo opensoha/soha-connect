@@ -40,14 +40,18 @@ func TestMihomoLocalActionsReadbackApprovedProbeAndEpochClose(t *testing.T) {
 			selected = body.Name
 			w.WriteHeader(204)
 		case "GET /proxies/Soha":
-			json.NewEncoder(w).Encode(map[string]any{"now": selected, "all": []string{"node-a", "node-b"}})
+			if err := json.NewEncoder(w).Encode(map[string]any{"now": selected, "all": []string{"node-a", "node-b"}}); err != nil {
+				t.Errorf("fixture json.NewEncoder: %v", err)
+			}
 		case "GET /proxies/node-a/delay":
 			if r.URL.Query().Get("url") != "https://approved.invalid/health" || r.URL.Query().Get("timeout") != "3000" {
 				w.WriteHeader(400)
 				return
 			}
 			probes++
-			json.NewEncoder(w).Encode(map[string]int{"delay": 12})
+			if err := json.NewEncoder(w).Encode(map[string]int{"delay": 12}); err != nil {
+				t.Errorf("fixture json.NewEncoder: %v", err)
+			}
 		case "GET /connections":
 			items := []any{}
 			if connectionPresent {
@@ -63,7 +67,9 @@ func TestMihomoLocalActionsReadbackApprovedProbeAndEpochClose(t *testing.T) {
 					items = append(items, map[string]any{"id": id, "upload": 10, "download": 20, "metadata": map[string]any{"host": "destination.example", "network": "tcp"}, "start": time.Now().UTC()})
 				}
 			}
-			json.NewEncoder(w).Encode(map[string]any{"uploadTotal": upload, "downloadTotal": download, "connections": items})
+			if err := json.NewEncoder(w).Encode(map[string]any{"uploadTotal": upload, "downloadTotal": download, "connections": items}); err != nil {
+				t.Errorf("fixture json.NewEncoder: %v", err)
+			}
 		case "DELETE /connections/connection-1":
 			deletes++
 			connectionPresent = false

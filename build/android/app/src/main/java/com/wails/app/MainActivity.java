@@ -79,6 +79,7 @@ public class MainActivity extends AppCompatActivity {
     private BroadcastReceiver powerSaveReceiver;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private BroadcastReceiver connectivityReceiver;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -577,7 +578,8 @@ public class MainActivity extends AppCompatActivity {
 
         // Network connectivity / transport type / cellular signal strength.
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        if (connectivityManager != null) {
+        if (connectivityManager == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network network) { emitNetwork(network); }
                 @Override public void onLost(Network network) { emitNetworkDisconnected(); }
@@ -588,8 +590,18 @@ public class MainActivity extends AppCompatActivity {
             try {
                 connectivityManager.registerDefaultNetworkCallback(networkCallback);
             } catch (Exception e) {
+                networkCallback = null;
                 Log.e(TAG, "registerDefaultNetworkCallback failed", e);
             }
+        } else {
+            // API 23 has no default-network callback. Re-read the default rather than trusting broadcast extras.
+            connectivityReceiver = new BroadcastReceiver() {
+                @Override public void onReceive(Context context, Intent intent) {
+                    emitActiveNetwork();
+                }
+            };
+            registerReceiver(connectivityReceiver, new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
+            emitActiveNetwork();
         }
     }
 
@@ -598,6 +610,8 @@ public class MainActivity extends AppCompatActivity {
         batteryReceiver = null;
         safeUnregister(powerSaveReceiver);
         powerSaveReceiver = null;
+        safeUnregister(connectivityReceiver);
+        connectivityReceiver = null;
         safeUnregister(screenReceiver);
         screenReceiver = null;
         if (connectivityManager != null && networkCallback != null) {
@@ -627,6 +641,11 @@ public class MainActivity extends AppCompatActivity {
     /** Push current battery / network / theme so a freshly-loaded UI is populated. */
     private void emitSystemSnapshot() {
         emitBattery(registerSticky(Intent.ACTION_BATTERY_CHANGED));
+        emitActiveNetwork();
+        emitTheme();
+    }
+
+    private void emitActiveNetwork() {
         if (connectivityManager != null) {
             Network active = connectivityManager.getActiveNetwork();
             if (active != null) {
@@ -635,7 +654,6 @@ public class MainActivity extends AppCompatActivity {
                 emitNetworkDisconnected();
             }
         }
-        emitTheme();
     }
 
     private void emitBattery(@Nullable Intent batteryStatus) {

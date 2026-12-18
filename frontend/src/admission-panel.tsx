@@ -1,14 +1,16 @@
-import { ApiOutlined, WifiOutlined } from "@ant-design/icons";
+import { ApiOutlined, PoweroffOutlined, SettingOutlined, WifiOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Checkbox, Empty, Input, Select, Space, Tag } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useAppStore } from "@/store";
 import { useText } from "@/i18n";
+import { useNetworkText } from "@/i18n/network-i18n";
 import {
   pruneNetworkChoicePreferences,
   readNetworkChoicePreferences,
   writeNetworkChoicePreferences,
 } from "@/network-choice-preferences";
-import { useAppStore } from "@/store";
+import { ConnectionStage } from "@/components/connection-stage";
 import { getAdmissionStatus, getNetworkLinkStatus, runAdmissionAction } from "@/native/host";
 import type {
   AdmissionAction,
@@ -52,7 +54,7 @@ function matchesProfile(option: NetworkConnectionOption, profile: Profile) {
     (profile.accessMedium === "wired" || option.ssid === profile.ssid);
 }
 
-export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetworks, optionsStatus, linkKnownDisconnected, hasHealthyLink, scope, wiredConnectSupported, enabled }: {
+export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetworks, optionsStatus, linkKnownDisconnected, hasHealthyLink, scope, wiredConnectSupported, enabled, notice }: {
   medium: Medium;
   linkState: string;
   link: NetworkLinkStatus | null;
@@ -64,10 +66,11 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
   scope: string;
   wiredConnectSupported: boolean;
   enabled: boolean;
+  notice: ReactNode;
 }) {
   const text = useText();
-  const chinese = useAppStore((state) => state.locale) === "zh_CN";
-  const demoConnectNote = chinese ? "模拟连接已发起，等待 NAS 观测。" : "Simulated connection requested. Waiting for NAS observation.";
+  const macOS = useAppStore(state => state.host?.app.platform === "darwin");
+  const net = useNetworkText();
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const passwordRef = useRef("");
@@ -100,19 +103,10 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
   const needsPassword = selected?.eapMethod === "ttls";
   const needsAppPassword = needsPassword && selected?.credentialInteraction === "app-input";
   const systemPasswordPrompt = needsPassword && selected?.credentialInteraction === "system-prompt";
-  const nasSession = needsPassword ? undefined : selectedChoice?.option.nasSession;
-  const nasSessionStatus = needsPassword ? text.networkNasTtlsCannotConfirm : nasSession ? {
-    pending: text.networkNasPending,
-    observed: text.networkNasObserved,
-    ended: text.networkNasEnded,
-    unknown: text.networkNasUnknown,
-  }[nasSession.state] : text.networkNasUnavailable;
-  const nasReceivedAt = nasSession?.lastReceivedAt;
-  const nasReceivedLabel = nasReceivedAt ? new Date(nasReceivedAt).toLocaleString(chinese ? "zh-CN" : "en-US") : undefined;
+  const optionsReady = !notice && optionsStatus === "ready";
   const methodSupported = methodSupportedFor(selected);
   const passwordBytes = new TextEncoder().encode(password).length;
   const validPassword = passwordBytes > 0 && passwordBytes <= 72;
-  const optionsReady = optionsStatus === "ready";
   const adapters = query.data?.adapters.filter((adapter) => adapter.medium === medium && adapter.enabled) ?? [];
   const actionScope = useRef<{ available: Set<string>; automatic: Set<string> } | null>(null);
   useLayoutEffect(() => {
@@ -226,11 +220,15 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
     onSuccess: (status, variables) => {
       if (!status || !actionScope.current) return;
       queryClient.setQueryData(["network-admission", scope], status);
+      if (variables.action === "remove") {
+        const removed = choices.find((choice) => choice.profile.id === variables.input?.profileId);
+        if (removed) toggleAutoConnect(removed.key, false);
+      }
       if (variables.action === "connect" || variables.action === "check") void queryClient.invalidateQueries({ queryKey: ["native-network-link"] });
       if (variables.action === "connect") {
         void queryClient.invalidateQueries({ queryKey: ["network-connection-options", scope] });
         const profile = status.profiles.find((item) => item.id === variables.input?.profileId);
-        if (status.demo) void message.success(demoConnectNote);
+        if (status.demo) void message.success(net.admissionDemoConnectNote);
         else if (profile?.credentialInteraction === "system-prompt") void message.info(text.networkAdmissionSystemPasswordHelp);
         else void message.success(text.networkAdmissionAssociationRequested);
       }
@@ -267,10 +265,10 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
     }
   };
   const autoCandidate = (() => {
-    if (!enabled || !scope || mutation.isPending || !optionsReady || !linkKnownDisconnected || !query.isSuccess || !query.data.supported ||
-        autoConnectionAttempts.has(scope) || (medium === "wired" && !wiredConnectSupported)) return undefined;
+    if (medium !== "wired" || !wiredConnectSupported || !enabled || !scope || mutation.isPending || !optionsReady ||
+        !linkKnownDisconnected || !query.isSuccess || !query.data.supported || autoConnectionAttempts.has(scope)) return undefined;
     return choices.find(({ key, option, profile }) => {
-      if (option.strictOnline && option.accessMedium === "wifi" || option.autoConnect !== true || !preferences.autoConnect.includes(key)) return false;
+      if (option.autoConnect !== true || !preferences.autoConnect.includes(key)) return false;
       return automaticAdmissionReady(profile, adapters);
     });
   })();
@@ -292,6 +290,15 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
     (!needsAppPassword || validPassword));
   const unsupported = !enabled || query.data?.supported === false;
   const pendingAction = mutation.isPending ? mutation.variables.action : undefined;
+  const diagnostics: Record<string, string> = {
+    certificate_renewal_failed: net.admissionRenewalRetry,
+    certificate_installation_required: net.admissionRenewalInstall,
+    installation_or_readback_required: net.admissionRenewalInstall,
+    activation_retry_pending: net.admissionRenewalActivation,
+    certificate_prepare_required: net.admissionRenewalExpired,
+    certificate_expired: net.admissionRenewalExpired,
+  };
+  const diagnostic = query.data?.diagnostic;
   const stateText = {
     available: text.networkAdmissionAvailable,
     action_required: text.networkAdmissionActionRequired,
@@ -304,7 +311,6 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
   const profileLabel = medium === "wifi" ? text.networkChooseWifi : text.networkAdmissionProfile;
   const profileField = (
     <div className="admission-connect-field">
-      {medium === "wired" ? <label htmlFor="admission-profile">{profileLabel}</label> : null}
       <Select
         aria-label={profileLabel}
         disabled={unsupported || !optionsReady || query.isError || mutation.isPending || (!query.isPending && approvedProfiles.length === 0)}
@@ -318,40 +324,46 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
     </div>
   );
 
+  const dnsServers = link?.dnsServers.join(", ") || "—";
   return (
     <>
-      <header className="network-connect-control admission-connect-header">
-        <span aria-hidden="true" className="network-card-icon">{medium === "wifi" ? <WifiOutlined /> : <ApiOutlined />}</span>
-        <h2>{medium === "wifi" ? text.networkWifi : text.networkWired}</h2>
-        <p aria-live="polite">
-          {text.networkLocalLink} · <span className={link ? "network-state-connected" : undefined}>{linkState}</span>
-        </p>
-        {profileField}
-        {selectedChoice ? <Checkbox
-          checked={preferences.autoConnect.includes(selectedChoice.key)}
-          disabled={!optionsReady || selectedChoice.option.autoConnect !== true || mutation.isPending}
-          onChange={(event) => toggleAutoConnect(selectedChoice.key, event.target.checked)}
-        >{text.networkAutoConnectChoice}</Checkbox> : null}
-        {selectedChoice && selectedChoice.option.autoConnect !== true ? <span className="admission-trust-note">{text.networkAutoConnectPolicyOff}</span> : null}
-        {medium === "wifi" || needsPassword || wiredConnectSupported ? <Button
-          type="primary"
-          shape="round"
-          disabled={unsupported || !optionsReady || query.isError || !canConnect || mutation.isPending}
-          loading={pendingAction === "connect" && mutation.variables?.input?.profileId === selected?.id}
-          onClick={() => run("connect")}
-        >{medium === "wifi" ? text.networkAdmissionConnect : text.networkAdmissionConnectWired}</Button> : null}
-        {medium === "wired" && !link && !query.data?.demo ? <p>{text.networkWiredPlugIn}</p> : null}
-      </header>
-      <dl aria-label={text.networkLinkDetails} className="network-status-values">
-        <div><dt>{text.networkIPAddress}</dt><dd>{link?.ipAddress || "—"}</dd></div>
-        <div><dt>{text.networkGatewayAddress}</dt><dd>{link?.gateway || "—"}</dd></div>
-        <div><dt>{text.networkDNSServers}</dt><dd>{link?.dnsServers.join(", ") || "—"}</dd></div>
-      </dl>
-      {selectedChoice?.option.accessNetworkId && optionsReady ? <dl aria-label={text.networkNasSessionTitle} className="network-status-values">
-        <div><dt>{text.networkNasSessionTitle}</dt><dd aria-live="polite">{nasSessionStatus}</dd></div>
-        {nasReceivedAt ? <div><dt>{text.networkNasLastReceived}</dt><dd><time dateTime={nasReceivedAt}>{nasReceivedLabel}</time></dd></div> : null}
-      </dl> : null}
-      {unsupported ? <Alert showIcon type="info" description={text.networkAdmissionUnsupported} /> : query.isError ? (
+      <section className="connection-surface">
+        <ConnectionStage
+          icon={medium === "wifi" ? <WifiOutlined /> : <ApiOutlined />}
+          connected={Boolean(link)}
+          state={pendingAction === "connect" ? text.networkConnecting : !link && hasHealthyLink ? text.networkDisconnected : linkState}
+          detail={notice ? (medium === "wifi" ? text.networkWifi : text.networkWired) : profileField}
+        >
+          {!notice && <>
+            {needsAppPassword && methodSupported && selected?.state === "installed" ? <Space orientation="vertical" className="connection-credentials">
+              <Input.Password aria-label={text.networkAdmissionPassword} autoComplete="off" value={password} disabled={mutation.isPending} onChange={(event) => { passwordRef.current = event.target.value; setPassword(event.target.value); }} />
+              <Alert showIcon type={password && !validPassword ? "warning" : "info"} description={password && !validPassword ? text.networkAdmissionPasswordInvalid : text.networkAdmissionPasswordHelp} />
+            </Space> : null}
+            {medium === "wifi" || needsPassword || wiredConnectSupported ? (
+              <Button
+                className="network-connect-button"
+                type="primary"
+                size="large"
+                icon={<PoweroffOutlined />}
+                disabled={unsupported || !optionsReady || query.isError || !canConnect || mutation.isPending}
+                loading={pendingAction === "connect" && mutation.variables?.input?.profileId === selected?.id}
+                onClick={() => run("connect")}
+              >{medium === "wifi" ? text.networkAdmissionConnect : text.networkAdmissionConnectWired}</Button>
+            ) : null}
+            {medium === "wired" && !link && !query.data?.demo ? <span className="admission-trust-note">{text.networkWiredPlugIn}</span> : null}
+          </>}
+        </ConnectionStage>
+        <dl aria-label={text.networkLinkDetails} className="network-status-values network-admission-status">
+          <div>
+            <dt>{text.networkLocalLink}</dt>
+            <dd className={link ? "network-link-connected" : undefined}>{linkState}</dd>
+          </div>
+          <div><dt>{text.networkIPAddress}</dt><dd title={link?.ipAddress}>{link?.ipAddress || "—"}</dd></div>
+          <div><dt>{text.networkGatewayAddress}</dt><dd title={link?.gateway}>{link?.gateway || "—"}</dd></div>
+          <div><dt>{text.networkDNSServers}</dt><dd title={dnsServers}>{dnsServers}</dd></div>
+        </dl>
+      </section>
+      {notice || (unsupported ? <Alert showIcon type="info" description={text.networkAdmissionUnsupported} /> : query.isError ? (
         <Alert showIcon type="warning" title={text.networkAdmissionFailed} action={<Button size="small" onClick={() => void query.refetch()}>{text.retry}</Button>} />
       ) : <>
         {medium === "wifi" && bootstrapNetworks.length > 0 ? <Alert
@@ -365,12 +377,8 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
             </li>)}</ul>
           </>}
         /> : null}
-        {needsAppPassword && methodSupported && selected?.state === "installed" ? <Space orientation="vertical" style={{ width: "100%" }}>
-          <Input.Password aria-label={text.networkAdmissionPassword} autoComplete="off" value={password} disabled={mutation.isPending} onChange={(event) => { passwordRef.current = event.target.value; setPassword(event.target.value); }} />
-          <Alert showIcon type={password && !validPassword ? "warning" : "info"} description={password && !validPassword ? text.networkAdmissionPasswordInvalid : text.networkAdmissionPasswordHelp} />
-        </Space> : null}
-        <details className="admission-settings">
-          <summary>{text.networkAdmissionSettings}</summary>
+        <details className="network-disclosure admission-settings">
+          <summary><SettingOutlined />{text.networkAdmissionSettings}</summary>
           <div className="admission-connect-settings">
             <div className="admission-connect-badges">
               {selected ? <>
@@ -378,6 +386,16 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
                 <Tag>{needsPassword ? text.networkAdmissionPasswordMethod : text.networkAdmissionCertificateMethod}</Tag>
               </> : <Tag>{text.networkRadius8021X}</Tag>}
             </div>
+            {selectedChoice && !needsPassword && (medium === "wifi" || wiredConnectSupported) && (
+              <Space wrap>
+                <Checkbox
+                  checked={preferences.autoConnect.includes(selectedChoice.key)}
+                  disabled={!optionsReady || selectedChoice.option.autoConnect !== true || mutation.isPending}
+                  onChange={(event) => toggleAutoConnect(selectedChoice.key, event.target.checked)}
+                >{text.networkAutoConnectChoice}</Checkbox>
+                {selectedChoice.option.autoConnect !== true && <span className="admission-trust-note">{text.networkAutoConnectPolicyOff}</span>}
+              </Space>
+            )}
             <div className="admission-connect-fields">
               <div className="admission-connect-field">
                 <label htmlFor="admission-adapter">{text.networkAdmissionAdapter}</label>
@@ -412,13 +430,23 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
           {text.networkAuthorizedWithoutProfile}
           <ul>{orderedOptions.map((option) => <li key={choiceKey(option)}>{option.networkName || option.ssid || option.siteName}</li>)}</ul>
         </>} /> : null}
+        {medium === "wifi" && linkKnownDisconnected && selectedChoice?.option.strictOnline && <Alert showIcon type="info" description={text.networkAdmissionOnlineHelp} />}
         {selected && !methodSupported ? <Alert showIcon type="info" description={text.networkAdmissionMethodUnsupported} /> : null}
-        {systemPasswordPrompt && methodSupported ? <Alert showIcon type="info" description={query.data?.demo ? (chinese ? "演示环境会模拟密码认证。" : "Password authentication is simulated in this demo.") : text.networkAdmissionSystemPasswordHelp} /> : null}
-        {selected?.state === "installation_required" ? <Alert showIcon type="info" description={text.networkAdmissionInstallHelp} /> : null}
+        {systemPasswordPrompt && methodSupported ? <Alert showIcon type="info" description={query.data?.demo ? net.admissionDemoPasswordSimulated : text.networkAdmissionSystemPasswordHelp} /> : null}
+        {selected?.state === "installation_required" ? <Alert showIcon type="info" description={macOS && selected.artifactPath
+          ? needsPassword ? text.networkAdmissionPasswordInstallHelp : text.networkAdmissionInstallHelp
+          : text.networkAdmissionPendingHelp} /> : null}
         {selected && selected.state !== "installed" && selected.state !== "action_required" ? <Alert showIcon type="warning" description={text.networkAdmissionTrustHelp} /> : null}
         {medium === "wired" && selected && !needsPassword ? <Alert showIcon type="info" description={text.networkAdmissionWiredHelp} /> : null}
-        {query.data?.diagnostic ? <Alert showIcon type="warning" title={text.networkAdmissionAttention} description={text.networkAdmissionRetryHelp} /> : null}
-      </>}
+        {diagnostic ? (
+          <Alert
+            showIcon
+            type="warning"
+            title={text.networkAdmissionAttention}
+            description={Object.prototype.hasOwnProperty.call(diagnostics, diagnostic) ? diagnostics[diagnostic] : text.networkAdmissionRetryHelp}
+          />
+        ) : null}
+      </>)}
     </>
   );
 }

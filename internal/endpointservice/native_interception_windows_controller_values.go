@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 var errWinController = errors.New("owned controller identity or connection proof unavailable")
@@ -125,7 +127,7 @@ func winControllerCapture(ctx context.Context, s nativeSession, p nativeOwnedPro
 		return zero, err
 	}
 	if lease != nil {
-		defer lease.Close()
+		defer cleanup.Close(lease)
 	}
 	if gone || lease == nil {
 		return zero, errWinController
@@ -249,7 +251,7 @@ func winControllerDial(ctx context.Context, s nativeSession, record nativeOwnedP
 	}
 	if gone {
 		if lease != nil {
-			lease.Close()
+			cleanup.Close(lease)
 		}
 		return nil, true, nil
 	}
@@ -259,7 +261,7 @@ func winControllerDial(ctx context.Context, s nativeSession, record nativeOwnedP
 	keep := false
 	defer func() {
 		if !keep {
-			lease.Close()
+			cleanup.Close(lease)
 		}
 	}()
 	check := func(ctx context.Context) (bool, error) {
@@ -288,7 +290,7 @@ func winControllerDial(ctx context.Context, s nativeSession, record nativeOwnedP
 	connKeep := false
 	defer func() {
 		if !connKeep {
-			conn.Close()
+			cleanup.Close(conn)
 		}
 	}()
 	local, err := netip.ParseAddrPort(conn.LocalAddr().String())

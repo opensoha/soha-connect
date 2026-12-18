@@ -22,20 +22,17 @@ import (
 
 func fakeSourceSOCKS(t *testing.T, malicious bool) (mihomoSOCKSUpstream, *atomic.Int64) {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
 	relay, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeFixture(t, relay) })
 	hidden, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
 	if err != nil {
 		t.Fatal(err)
 	}
 	count := &atomic.Int64{}
-	t.Cleanup(func() { _ = listener.Close(); _ = relay.Close(); _ = hidden.Close() })
+	t.Cleanup(func() { closeFixture(t, hidden) })
 	go func() {
 		buffer := make([]byte, 65536)
 		for {
@@ -56,75 +53,70 @@ func fakeSourceSOCKS(t *testing.T, malicious bool) (mihomoSOCKSUpstream, *atomic
 			_, _ = relay.WriteToUDP(buffer[:n], from)
 		}
 	}()
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				_ = conn.SetDeadline(time.Now().Add(time.Minute))
-				r := bufio.NewReader(conn)
-				header := make([]byte, 2)
-				if _, err := io.ReadFull(r, header); err != nil {
-					return
-				}
-				methods := make([]byte, int(header[1]))
-				if _, err = io.ReadFull(r, methods); err != nil {
-					return
-				}
-				_, _ = conn.Write([]byte{5, 2})
-				if _, err = io.ReadFull(r, header); err != nil {
-					return
-				}
-				user := make([]byte, int(header[1]))
-				if _, err = io.ReadFull(r, user); err != nil {
-					return
-				}
-				n, err := r.ReadByte()
-				if err != nil {
-					return
-				}
-				secret := make([]byte, int(n))
-				if _, err = io.ReadFull(r, secret); err != nil {
-					return
-				}
-				if string(user) != "source-user" || string(secret) != "short" {
-					_, _ = conn.Write([]byte{1, 1})
-					return
-				}
-				_, _ = conn.Write([]byte{1, 0})
-				request := make([]byte, 4)
-				if _, err = io.ReadFull(r, request); err != nil || request[3] != 1 {
-					return
-				}
-				destination := make([]byte, 6)
-				if _, err = io.ReadFull(r, destination); err != nil {
-					return
-				}
-				if request[1] == 1 {
-					_, _ = conn.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
-					_, _ = io.Copy(conn, r)
-					return
-				}
-				if request[1] != 3 {
-					return
-				}
-				bound := relay.LocalAddr().(*net.UDPAddr)
-				if malicious {
-					bound = hidden.LocalAddr().(*net.UDPAddr)
-				}
-				reply := append([]byte{5, 0, 0, 1}, bound.IP.To4()...)
-				if bound.IP.To4() == nil {
-					reply = append([]byte{5, 0, 0, 4}, bound.IP.To16()...)
-				}
-				reply = append(reply, byte(bound.Port>>8), byte(bound.Port))
-				_, _ = conn.Write(reply)
-				_, _ = io.Copy(io.Discard, r)
-			}()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveFixtureTCP(t, listener, func(conn net.Conn) {
+		_ = conn.SetDeadline(time.Now().Add(time.Minute))
+		r := bufio.NewReader(conn)
+		header := make([]byte, 2)
+		if _, err := io.ReadFull(r, header); err != nil {
+			return
 		}
-	}()
+		methods := make([]byte, int(header[1]))
+		if _, err := io.ReadFull(r, methods); err != nil {
+			return
+		}
+		_, _ = conn.Write([]byte{5, 2})
+		if _, err := io.ReadFull(r, header); err != nil {
+			return
+		}
+		user := make([]byte, int(header[1]))
+		if _, err := io.ReadFull(r, user); err != nil {
+			return
+		}
+		n, err := r.ReadByte()
+		if err != nil {
+			return
+		}
+		secret := make([]byte, int(n))
+		if _, err := io.ReadFull(r, secret); err != nil {
+			return
+		}
+		if string(user) != "source-user" || string(secret) != "short" {
+			_, _ = conn.Write([]byte{1, 1})
+			return
+		}
+		_, _ = conn.Write([]byte{1, 0})
+		request := make([]byte, 4)
+		if _, err := io.ReadFull(r, request); err != nil || request[3] != 1 {
+			return
+		}
+		destination := make([]byte, 6)
+		if _, err := io.ReadFull(r, destination); err != nil {
+			return
+		}
+		if request[1] == 1 {
+			_, _ = conn.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+			_, _ = io.Copy(conn, r)
+			return
+		}
+		if request[1] != 3 {
+			return
+		}
+		bound := relay.LocalAddr().(*net.UDPAddr)
+		if malicious {
+			bound = hidden.LocalAddr().(*net.UDPAddr)
+		}
+		reply := append([]byte{5, 0, 0, 1}, bound.IP.To4()...)
+		if bound.IP.To4() == nil {
+			reply = append([]byte{5, 0, 0, 4}, bound.IP.To16()...)
+		}
+		reply = append(reply, byte(bound.Port>>8), byte(bound.Port))
+		_, _ = conn.Write(reply)
+		_, _ = io.Copy(io.Discard, r)
+	})
 	return mihomoSOCKSUpstream{ip: netip.MustParseAddr("127.0.0.1"), user: "source-user", secret: "short", connect: func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
 	}}, count
@@ -162,7 +154,11 @@ func TestMihomoSOCKSBridgeOwnedNativeRelayAndNarrow(t *testing.T) {
 			if err := c.process.start(context.Background(), "", func(context.Context) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
-			defer c.process.stop(context.Background())
+			defer func() {
+				if err := c.process.stop(context.Background()); err != nil {
+					t.Errorf("fixture cleanup: %v", err)
+				}
+			}()
 			config := twoNodeBundle(time.Now())
 			config.Projection = nil
 			config.DirectProjection = &api.NetworkProxyDirectProjection{Content: "proxies:\n - {name: node-a}\n - {name: node-b}\n"}
@@ -213,7 +209,7 @@ func TestMihomoSOCKSBridgeOwnedNativeRelayAndNarrow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer stream.Close()
+			defer closeFixture(t, stream)
 			echoStream(t, stream)
 			before := c.ProcessStatus()
 			narrow := cloneMihomoConfiguration(config)
@@ -264,7 +260,11 @@ func TestMihomoSOCKSBridgePrivateRenderReadbackAndTLSChoice(t *testing.T) {
 			c, _ := NewMihomoController(server.URL, strings.Repeat("s", 32))
 			config.ControllerPort = c.port
 			e, _ := NewCoordinatedExecutor(&stoppedWireGuardFixture{fakeConfigurationExecutor: fakeConfigurationExecutor{outcome: ApplyOutcome{Status: "applied"}}}, c, filepath.Join(t.TempDir(), "app.json"))
-			defer e.Disable(context.Background())
+			defer func() {
+				if err := e.Disable(context.Background()); err != nil {
+					t.Errorf("fixture cleanup: %v", err)
+				}
+			}()
 			desired := ConfigurationDesired{Mihomo: &config, PolicyVersion: config.Protection.PolicyVersion, ValidUntil: config.EnforcementUntil}
 			outcome := e.Apply(context.Background(), desired, now)
 			if mode == "explicit_unknown_tls" {
@@ -327,5 +327,21 @@ func TestMihomoSOCKSBridgePrivateRenderReadbackAndTLSChoice(t *testing.T) {
 	options, err := parseSOCKSBridgeOptions(map[string]any{"type": "socks5", "server": "8.8.8.8", "port": 1080, "tls": true, "servername": "source.example", "alpn": []any{"socks"}})
 	if err != nil || options.tlsConfig.ServerName != "source.example" || options.tlsConfig.InsecureSkipVerify || options.tlsConfig.RootCAs != nil || len(options.tlsConfig.NextProtos) != 1 {
 		t.Fatal("source TLS verification/SNI/ALPN changed", err)
+	}
+}
+
+func TestSOCKSBridgePreservesProtectedUpstream(t *testing.T) {
+	c := &MihomoController{}
+	g := &mihomoEgress{}
+	g.until.Store(time.Now().Add(time.Minute).UnixNano())
+	defer g.closeBridges()
+	caller := managedMihomoConfiguration(9090)
+	caller.BootstrapNodes = []map[string]any{{"name": "node-a", "type": "socks5", "server": "8.8.8.8", "port": 1080, "udp": true}}
+	local := caller
+	if err := c.installSOCKSBridges(g, &local); err != nil {
+		t.Fatal(err)
+	}
+	if caller.BootstrapNodes[0]["server"] != "8.8.8.8" || local.BootstrapNodes[0]["server"] != "127.0.0.1" {
+		t.Fatal("bridge must preserve the upstream address for VPN route protection")
 	}
 }

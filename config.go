@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 const (
@@ -115,7 +117,7 @@ func (s *configStore) Load() (storedConfig, error) {
 	if err != nil {
 		return storedConfig{}, err
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 
 	decoder := json.NewDecoder(io.LimitReader(file, 4097))
 	decoder.DisallowUnknownFields()
@@ -137,7 +139,7 @@ func (s *configStore) Load() (storedConfig, error) {
 	return config, nil
 }
 
-func (s *configStore) Save(serverURL string, credentialsBlocked bool) error {
+func (s *configStore) Save(serverURL string, credentialsBlocked bool) (saveErr error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -164,7 +166,13 @@ func (s *configStore) Save(serverURL string, credentialsBlocked bool) error {
 		return fmt.Errorf("create temporary app config: %w", err)
 	}
 	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
+	defer func() {
+		if saveErr != nil {
+			if err := os.Remove(temporaryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				saveErr = errors.Join(saveErr, err)
+			}
+		}
+	}()
 
 	if err := temporary.Chmod(0o600); err != nil {
 		_ = temporary.Close()

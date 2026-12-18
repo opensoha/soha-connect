@@ -91,6 +91,25 @@ function button(label: string) {
 }
 
 describe("NetworkDoctorPanel", () => {
+  it.each([
+    ["certificates_invalid_server", "有效的 Soha 服务器地址"],
+    ["certificates_tls_failed", "证书信任链"],
+    ["certificates_expiring", "服务器 TLS 证书"],
+    ["certificates_admission_expiring", "本机 EAP 证书"],
+    ["certificates_authorization_expired", "本机 EAP 授权"],
+    ["certificates_enrollment_required", "本机设备登记"],
+    ["unknown_code", "Original advice"],
+    ["constructor", "Original advice"],
+  ])("preserves the remediation action for %s", async (code, expected) => {
+    vi.mocked(runNetworkDoctor).mockResolvedValue({
+      ...report,
+      checks: [{ id: "certificates", title: "Certificates", status: "warning", code, summary: "Check", remediation: "Original advice" }],
+    });
+    await renderPanel();
+    await act(async () => button("一键自检")?.click());
+    await vi.waitFor(() => expect(container.querySelector(".network-doctor-remediation")?.textContent).toContain(expected));
+  });
+
   it("starts empty and runs the diagnostic check", async () => {
     vi.mocked(runNetworkDoctor).mockResolvedValue(report);
     await renderPanel();
@@ -105,18 +124,21 @@ describe("NetworkDoctorPanel", () => {
     expect(container.textContent).toContain("警告");
     expect(container.textContent).toContain("12 ms");
     expect(container.textContent).toContain("建议处理");
-    expect(container.textContent).toContain("Bypass Fake-IP for the Soha Server domain.");
+    expect(container.textContent).toContain("将 Soha 服务器域名加入 DNS 直连列表，绕过 Fake-IP。");
     expect(container.querySelector("section[aria-label='网络自检医生']")).not.toBeNull();
   });
 
   it("renders English labels when the locale is en_US", async () => {
     useAppStore.setState({ locale: "en_US" });
+    vi.mocked(runNetworkDoctor).mockResolvedValue(report);
     await renderPanel();
     expect(container.textContent).toContain("Network Doctor");
     expect(container.textContent).toContain("Run Check");
     expect(container.textContent).toContain("Self-Heal Reset");
     expect(container.textContent).toContain("Export Redacted Diagnostics");
     expect(container.textContent).toContain("Not checked yet");
+    await act(async () => button("Run Check")?.click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Bypass Fake-IP for the Soha Server domain."));
     expect(container.querySelector("section[aria-label='Network Doctor']")).not.toBeNull();
   });
 

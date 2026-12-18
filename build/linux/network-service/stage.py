@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import tarfile
-from verify_companion import verify_companion
+from verify_companion import verify_companion, verify_staged
 
 
 def build_version(binary, key):
@@ -47,15 +47,15 @@ def stage(binary, source, output, package_config, companion, app_binary):
     if output.is_symlink():
         raise ValueError("Refusing a symlink asset directory")
     if output.exists():
-        manifest = json.loads((output / "manifest.json").read_text())
-        if manifest.get("kind") != "opensoha-linux-network-service-assets-v1" or set(manifest.get("files", {})) != names or {p.name for p in output.iterdir()} != names | {"manifest.json"}:
+        manifest_path = output / "manifest.json"
+        if manifest_path.is_symlink() or not manifest_path.is_file():
+            raise ValueError("Invalid staged manifest")
+        manifest = json.loads(manifest_path.read_text())
+        if manifest.get("kind") != "opensoha-linux-network-service-assets-v1" or set(manifest.get("files", {})) != names:
             raise ValueError("Existing assets are not owned by this build")
         if prior_companion is not None and prior_companion != manifest:
             raise ValueError("Existing companion differs from its owned asset directory")
-        for name, expected in manifest["files"].items():
-            target = output / name
-            if target.is_symlink() or hashlib.sha256(target.read_bytes()).hexdigest() != expected:
-                raise ValueError("Existing asset drifted; preserve and review it before rebuilding")
+        verify_staged(output, manifest)
         for name in names | {"manifest.json"}:
             (output / name).unlink()
         output.rmdir()

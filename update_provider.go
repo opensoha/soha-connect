@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/totallygamerjet/bsdiff"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"golang.org/x/mod/semver"
@@ -32,7 +33,7 @@ const (
 	updateMetadataReleaseURL      = "releaseURL"
 	updateMetadataInstallerFormat = "installerFormat"
 	updateMetadataCandidate       = "sohaUpdateCandidate"
-	productionUpdateManifestURL   = "https://github.com/opensoha/soha-app/releases/latest/download/update-manifest-v1.json"
+	productionUpdateManifestURL   = "https://github.com/opensoha/soha-connect/releases/latest/download/update-manifest-v1.json"
 )
 
 type updateBuildMode string
@@ -207,7 +208,7 @@ func (provider *signedManifestProvider) Check(ctx context.Context, request updat
 	return &updater.Release{
 		Version:     manifest.Version,
 		Channel:     manifest.Channel,
-		Name:        "Soha " + manifest.Version,
+		Name:        appDisplayName + " " + manifest.Version,
 		Notes:       manifest.Notes,
 		PublishedAt: manifest.PublishedAt,
 		Artifact: updater.Artifact{
@@ -311,7 +312,7 @@ func (provider *signedManifestProvider) fetch(ctx context.Context, target *url.U
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	if response.StatusCode != http.StatusOK {
 		return nil, updateHTTPStatusError(response.StatusCode)
 	}
@@ -412,14 +413,14 @@ func (provider *signedManifestProvider) verifiedAsset(version, platform, arch st
 
 func (provider *signedManifestProvider) assetURL(version, name string) (*url.URL, error) {
 	if provider.mode == updateModeProduction {
-		return url.Parse(fmt.Sprintf("https://github.com/opensoha/soha-app/releases/download/v%s/%s", version, name))
+		return url.Parse(fmt.Sprintf("https://github.com/opensoha/soha-connect/releases/download/v%s/%s", version, name))
 	}
 	return provider.manifestURL.ResolveReference(&url.URL{Path: name}), nil
 }
 
 func (provider *signedManifestProvider) releaseURL(version string) string {
 	if provider.mode == updateModeProduction {
-		return "https://github.com/opensoha/soha-app/releases/tag/v" + version
+		return "https://github.com/opensoha/soha-connect/releases/tag/v" + version
 	}
 	return provider.manifestURL.ResolveReference(&url.URL{Path: "."}).String()
 }
@@ -458,7 +459,7 @@ func readFileLimited(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	payload, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, err

@@ -44,22 +44,6 @@ export function getHostState(): Promise<HostState> {
   return hostRequest<HostState>("/app/v1/state");
 }
 
-export function savePersonalDataExport(
-  input: { assistantId: string; environmentVersion: number },
-  accessToken: string | null,
-  signal: AbortSignal,
-): Promise<{ status: "saved" | "canceled" }> {
-  const request = jsonRequest(input);
-  return hostRequest("/app/v1/personal-data/export", {
-    ...request,
-    headers: {
-      ...request.headers,
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-    },
-    signal,
-  });
-}
-
 export function getNetworkStatus(): Promise<NetworkServiceStatus> {
   return hostRequest<NetworkServiceStatus>("/app/v1/network/status", {}, false);
 }
@@ -330,7 +314,7 @@ async function hostRequest<T>(
     response = await fetch(path, { credentials: "include", ...init });
   } catch (error) {
     if (init.signal?.aborted) throw error;
-    throw new HostError(0, "host_unavailable", "Soha App host is unavailable");
+    throw new HostError(0, "host_unavailable", "Soha Connect host is unavailable");
   }
 
   const payload = (await response.json().catch(() => null)) as
@@ -341,7 +325,7 @@ async function hostRequest<T>(
     throw new HostError(
       response.status,
       error?.code || "host_request_failed",
-      error?.message || "Soha App host request failed",
+      error?.message || "Soha Connect host request failed",
       response.headers.get("X-Request-ID") || undefined,
     );
   }
@@ -353,7 +337,7 @@ async function hostRequest<T>(
     throw new HostError(
       response.status,
       "host_contract_mismatch",
-      "Invalid Soha App host response",
+      "Invalid Soha Connect host response",
       response.headers.get("X-Request-ID") || undefined,
     );
   }
@@ -389,27 +373,36 @@ export function exportNetworkDoctor(saveToDisk = true): Promise<import('@/types'
   return hostRequest('/app/v1/network/doctor/export', jsonRequest({ saveToDisk }), false);
 }
 
-export function previewMeshWorkspace(): Promise<
-  { status: "canceled" } | { status: "preview"; files: number; directories: number; truncated: boolean }
-> {
-  return hostRequest("/app/v1/assistant-mesh/workspace-summary", jsonRequest({}));
+export interface HostTrayStateInput {
+  locale: "zh_CN" | "en_US";
+  connectionStatus: string;
+  serverLabel: string;
 }
 
-export function openMeshInboxWindow(): Promise<{ status: "opened" }> {
-  return hostRequest("/app/v1/assistant-mesh/open-inbox", jsonRequest({}));
+export function updateHostTrayState(
+  input: HostTrayStateInput,
+): Promise<{ status: "updated" }> {
+  return hostRequest("/app/v1/host/tray-state", jsonRequest(input));
 }
 
-export type MeshNativeAction = "device" | "execute" | "preview" | "deliver";
-export type MeshNativeInput = { id?: string; mode?: "preview" | "direct" };
-export type MeshNativeReceipt = {
-  state: "registered" | "canceled" | "completed" | "awaiting_confirmation" | "failed" | "unavailable";
-  preview?: string;
-};
+export interface HostWindowState {
+  maximized: boolean;
+  customControls: boolean;
+  platform: string;
+}
 
-export function requestMeshNativeAction(
-  action: MeshNativeAction,
-  input: MeshNativeInput,
-  token: string,
-): Promise<MeshNativeReceipt> {
-  return hostRequest(`/app/v1/assistant-mesh/delegation-${action}`, bearerRequest(token, jsonRequest(input)));
+export function getWindowState(): Promise<HostWindowState> {
+  return hostRequest("/app/v1/host/window/state");
+}
+
+export function minimizeMainWindow(): Promise<{ status: "minimized" }> {
+  return hostRequest("/app/v1/host/window/minimize", jsonRequest({}));
+}
+
+export function toggleMaximizeMainWindow(): Promise<{ status: "ok"; maximized: boolean }> {
+  return hostRequest("/app/v1/host/window/toggle-maximize", jsonRequest({}));
+}
+
+export function closeMainWindow(): Promise<{ status: "closed" }> {
+  return hostRequest("/app/v1/host/window/close", jsonRequest({}));
 }

@@ -7,15 +7,17 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/opensoha/soha-connect/internal/appidentity"
 	"github.com/zalando/go-keyring"
 )
+
+const appDisplayName = appidentity.DisplayName
 
 // appInstance is resolved once, before reading any saved state or credentials.
 type appInstance struct {
 	profile         string
 	configPath      string
 	logDirectory    string
-	companionPath   string
 	downloadDir     string
 	webviewDir      string
 	id              string
@@ -52,7 +54,7 @@ func validateAppInstanceOptions(profile, networkMode string) error {
 			return errors.New("SOHA_APP_PROFILE must start with a lowercase letter and contain at most 48 lowercase letters, digits or hyphens")
 		}
 		for _, character := range profile {
-			if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-') {
+			if (character < 'a' || character > 'z') && (character < '0' || character > '9') && character != '-' {
 				return errors.New("SOHA_APP_PROFILE contains an invalid character")
 			}
 		}
@@ -85,15 +87,13 @@ func resolveAppInstance(profile, networkMode, configHome, cacheHome string) (app
 	configDir := filepath.Join(configHome, "OpenSoha", "Soha")
 	cacheDir := filepath.Join(cacheHome, "OpenSoha", "Soha")
 	instance := appInstance{
-		profile: profile, id: "com.opensoha.app", title: "Soha",
-		companionPath:   filepath.Join(configHome, "OpenSoha", "companion-window.json"),
+		profile: profile, id: "com.opensoha.app", title: appDisplayName,
 		downloadDir:     filepath.Join(cacheHome, "Soha", "downloads"),
 		networkDisabled: networkMode == "disabled",
 	}
 	if profile != "" {
 		configDir = filepath.Join(configDir, "profiles", profile)
 		cacheDir = filepath.Join(cacheDir, "profiles", profile)
-		instance.companionPath = filepath.Join(configDir, "companion-window.json")
 		instance.downloadDir = filepath.Join(cacheDir, "downloads")
 		instance.webviewDir = filepath.Join(cacheDir, "webview")
 		instance.id += ".profile." + profile

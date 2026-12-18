@@ -63,19 +63,24 @@ class BrowserHandler(simulator.Handler):
             return simulator.data({"status": "online", "serverUrl": ORIGIN})
         if self.command == "POST" and path == "/app/v1/session/clear":
             return 200, {"data": {}}, {"Set-Cookie": f"{simulator.COOKIE}={simulator.COOKIE_ATTRIBUTES}; Max-Age=0"}
-        if path.startswith(simulator.NATIVE + "/"):
+        software = simulator.is_software_route(path)
+        if path.startswith(simulator.NATIVE + "/") or software:
             try:
                 cookie = SimpleCookie(self.headers.get("Cookie", "")).get(simulator.COOKIE)
             except CookieError:
                 cookie = None
             demo = self.server.demo
             with demo.lock:
-                if not cookie or not demo.refresh or not secrets.compare_digest(cookie.value, demo.refresh):
+                if not cookie or not demo.refresh or not secrets.compare_digest(cookie.value.encode(), demo.refresh.encode()):
                     return simulator.UNAUTHORIZED
                 try:
                     body = self.read_json()
                 except (ValueError, TimeoutError, RecursionError):
                     return simulator.INVALID
+                if path == simulator.NATIVE + "/service-authorization" and self.command == "POST" and body == {"action": "status"}:
+                    return simulator.data({"state": "legacy"})
+                if software:
+                    return demo.software(self.command, path.removeprefix(simulator.SOFTWARE), self.headers, body)
                 return demo.native(self.command, path.removeprefix(simulator.NATIVE), body)
         return super().dispatch()
 

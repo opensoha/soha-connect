@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 const (
@@ -498,6 +500,7 @@ func (executor *CoordinatedExecutor) applyMihomoAppState(ctx context.Context, co
 		executor.recoverMihomo(ctx, "mihomo_state_save_failed")
 		return executor.currentMihomoAppStatus(), err
 	}
+	configuration.clearBootstrap()
 	executor.rememberAppMihomo(configuration, state, status)
 	executor.appClearPending = false
 	return executor.currentMihomoAppStatus(), nil
@@ -747,8 +750,10 @@ func (controller *MihomoController) applySource(ctx context.Context, configurati
 	if configuration.Egress == nil {
 		configuration.Egress = controller.nativeEgress
 	}
-	if err := prepareMihomoBootstrap(ctx, &configuration, subscriptionURL); err != nil {
-		return MihomoAppStatus{}, err
+	if len(configuration.BootstrapNodes) == 0 {
+		if err := prepareMihomoBootstrap(ctx, &configuration, subscriptionURL); err != nil {
+			return MihomoAppStatus{}, err
+		}
 	}
 	if configuration.NativePlan != nil {
 		for _, node := range configuration.BootstrapNodes {
@@ -954,7 +959,7 @@ func (controller *MihomoController) request(ctx context.Context, method, path st
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer cleanup.Close(response.Body)
 	if response.StatusCode != expectedStatus {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		return fmt.Errorf("mihomo controller returned HTTP %d", response.StatusCode)

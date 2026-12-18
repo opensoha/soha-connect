@@ -3,8 +3,11 @@ package endpointservice
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 )
+
+var errVPNSelectionNetworkChanged = errors.New("VPN underlay changed during gateway selection")
 
 type ManagedVPNControl interface {
 	PrepareManagedVPN(context.Context, VPNManagedConnectRequest) (VPNManagedPrepareResult, error)
@@ -31,34 +34,57 @@ func (manager *Manager) connectManaged(ctx context.Context, input ConnectInput) 
 	}
 	manager.stateMu.RLock()
 	active, cleanup := manager.status.SessionID != "", manager.cleanupReason != ""
+	recovery := manager.vpnRecovery
 	manager.stateMu.RUnlock()
 	if active || cleanup {
 		return manager.Status(), errors.New("disconnect and finish cleanup before reconnecting")
 	}
-	manager.update(func(status *Status) { status.State, status.Phase, status.Diagnostic = StateConnecting, "preparing", "" })
+	login := manager.currentVPNLogin()
+	if manager.options.RequireManagedLogin && (!manager.hasManagedLogin(manager.now().UTC()) || !manager.sameVPNLogin(login)) {
+		return manager.Status(), errors.New("managed VPN login is unavailable")
+	}
+	if input.RecoverySessionID != "" && (input.RecoverySessionID != recovery.sessionID || !manager.vpnRecoveryAvailable(recovery)) {
+		return manager.Status(), errors.New("VPN recovery is no longer available")
+	}
+	manager.update(func(status *Status) {
+		manager.vpnRecovery = vpnRecoveryCandidate{}
+		status.State, status.Phase, status.Diagnostic = StateConnecting, "preparing", ""
+		status.ProbeResults, status.ProbeMeasuredAt = nil, nil
+	})
 	prepared, err := control.PrepareManagedVPN(ctx, request)
 	if err != nil {
 		manager.degrade("vpn_prepare_failed")
+		if input.RecoverySessionID != "" && retryableVPNPrepare(err) && manager.vpnRecoveryAvailable(recovery) {
+			manager.update(func(*Status) { manager.vpnRecovery = recovery })
+		}
 		return manager.Status(), err
+	}
+	if input.RecoverySessionID != "" && prepared.ProfileID != recovery.profileID {
+		manager.degrade("vpn_profile_changed")
+		return manager.Status(), errors.New("VPN recovery profile does not match the disconnected session")
 	}
 	manager.update(func(status *Status) {
 		status.ProfileID, status.ProfileRevision, status.Phase = prepared.ProfileID, prepared.ProfileRevision, "measuring"
 	})
-	batch, err := control.ProbeVPN(ctx, prepared)
+	request.ProbeBatchID, err = manager.measureVPNOnUplink(ctx, control, prepared)
 	if err != nil {
-		manager.degrade("vpn_probe_failed")
+		reason := "vpn_probe_failed"
+		if errors.Is(err, errVPNSelectionNetworkChanged) {
+			reason = "vpn_network_changed_during_selection"
+			if input.RecoverySessionID != "" && manager.vpnRecoveryAvailable(recovery) {
+				manager.update(func(*Status) { manager.vpnRecovery = recovery })
+			}
+		}
+		manager.degrade(reason)
 		return manager.Status(), err
 	}
-	manager.update(func(status *Status) {
-		status.ProbeResults, status.ProbeMeasuredAt, status.Phase = batch.Results, &batch.WindowEndedAt, "selecting"
-	})
-	if telemetry, ok := manager.telemetry.(interface {
-		VPNProbe(context.Context, VPNProbeBatch) error
-	}); ok {
-		// A missing ingest snapshot is handled by the central policy's explicit fallback.
-		if err := telemetry.VPNProbe(ctx, batch); err == nil {
-			request.ProbeBatchID = batch.BatchID
-		}
+	if !manager.sameVPNLogin(login) || manager.options.RequireManagedLogin && !manager.hasManagedLogin(manager.now().UTC()) {
+		manager.degrade("endpoint_onboarding_login_required")
+		return manager.Status(), errors.New("managed VPN login changed during preparation")
+	}
+	if input.RecoverySessionID != "" && !manager.vpnRecoveryAvailable(recovery) {
+		manager.degrade("vpn_recovery_expired")
+		return manager.Status(), errors.New("VPN recovery expired during preparation")
 	}
 	result, err := control.ConnectManagedVPN(ctx, request)
 	if err != nil {
@@ -93,8 +119,65 @@ func (manager *Manager) connectManaged(ctx context.Context, input ConnectInput) 
 		return status, err
 	}
 	connectedAt := manager.now().UTC()
-	manager.update(func(status *Status) { status.Phase = ""; status.ConnectedAt = &connectedAt })
+	if !manager.sameVPNLogin(login) || manager.options.RequireManagedLogin && !manager.hasManagedLogin(connectedAt) {
+		err := manager.rejectConfiguration(ctx, "endpoint_onboarding_login_required")
+		return manager.Status(), err
+	}
+	manager.update(func(status *Status) {
+		manager.vpnLoginScope = login
+		status.Phase, status.ConnectedAt = "", &connectedAt
+	})
 	return manager.Status(), nil
+}
+
+func (manager *Manager) measureVPNOnUplink(ctx context.Context, control ManagedVPNControl, prepared VPNManagedPrepareResult) (string, error) {
+	if !slices.ContainsFunc(prepared.Descriptors, func(gateway VPNProbeDescriptor) bool { return gateway.URL != "" }) {
+		manager.update(func(status *Status) { status.Phase = "selecting" })
+		return "", nil
+	}
+	for range 2 {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		uplink, err := manager.vpnUplink()
+		if err != nil {
+			continue
+		}
+		batch, err := control.ProbeVPN(ctx, prepared)
+		if err != nil {
+			return "", err
+		}
+		if !manager.sameVPNUplink(uplink) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		batchID := ""
+		if telemetry, ok := manager.telemetry.(interface {
+			VPNProbe(context.Context, VPNProbeBatch) error
+		}); ok && len(batch.Results) > 0 {
+			if err := telemetry.VPNProbe(ctx, batch); err == nil {
+				batchID = batch.BatchID
+			}
+		}
+		if !manager.sameVPNUplink(uplink) {
+			continue
+		}
+		manager.update(func(status *Status) {
+			status.Phase = "selecting"
+			if len(batch.Results) > 0 {
+				status.ProbeResults, status.ProbeMeasuredAt = batch.Results, &batch.WindowEndedAt
+			}
+		})
+		return batchID, nil
+	}
+	return "", errVPNSelectionNetworkChanged
+}
+
+func (manager *Manager) sameVPNUplink(before string) bool {
+	now, err := manager.vpnUplink()
+	return err == nil && now == before
 }
 
 func (manager *Manager) managedConfigurationRevoked(desired ConfigurationDesired) bool {

@@ -1,59 +1,178 @@
-import { useEffect, useRef } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, createVPNIntent } from '@/api'
-import { connectNetwork, disconnectNetwork, getNetworkStatus } from '@/native/host'
-import { useAppStore } from '@/store'
-import type { VPNRecoveryPlan } from '@/store'
+import { useEffect } from 'react'
+import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError, createVPNIntent, vpnIntentValid } from '@/api'
+import { connectNetwork, getNetworkStatus, HostError } from '@/native/host'
+import { networkChoiceScope } from '@/network-choice-preferences'
+import { useAppStore, type VPNRecoveryPlan } from '@/store'
+import type { NetworkServiceStatus } from '@/types'
 
-// Kept under AuthGuard so changing pages does not cancel recovery, while logout
-// clears the plan. It never retains an intent token or bypasses fresh authorization.
+export function vpnRecoveryScope(state: ReturnType<typeof useAppStore.getState>): string {
+  return networkChoiceScope(
+    state.host?.serverUrl ?? '',
+    state.host?.app.deviceId ?? '',
+    state.session?.user.userId ?? '',
+  )
+}
+
+export function createVPNRecoveryPlan(
+  scope: string,
+  profileId: string,
+  selection: string,
+  status: NetworkServiceStatus,
+): VPNRecoveryPlan | null {
+  if (!scope || !status.failoverOnDisconnect || !status.sessionId || !status.deviceId ||
+      status.state !== 'connected' || status.profileId !== profileId) return null
+
+  return {
+    scope,
+    deviceId: status.deviceId,
+    sessionId: status.sessionId,
+    profileId,
+    selection,
+    max: Math.max(1, Math.min(5, status.maxAttempts || 1)),
+    cooldown: Math.max(5, Math.min(300, status.retryCooldownSeconds || 30)),
+    attempts: 0,
+    nextAt: 0,
+  }
+}
+
+export function canRecoverVPN(plan: VPNRecoveryPlan, status: NetworkServiceStatus): boolean {
+  return status.state === 'disconnected' && !status.sessionId && status.failoverOnDisconnect === true &&
+    status.deviceId === plan.deviceId && status.profileId === plan.profileId &&
+    status.recoverySessionId === plan.sessionId && Date.parse(status.recoveryValidUntil ?? '') > Date.now()
+}
+
+export function awaitingVPNPresence(plan: VPNRecoveryPlan, status: NetworkServiceStatus): boolean {
+  return status.state === 'disconnected' && !status.sessionId && status.deviceId === plan.deviceId &&
+    status.diagnostic === 'vpn_recovery_waiting_for_presence'
+}
+
+function recoveryIsCurrent(plan: VPNRecoveryPlan): boolean {
+  const state = useAppStore.getState()
+  return state.vpnRecovery === plan && vpnRecoveryScope(state) === plan.scope
+}
+
+function temporaryRecoveryError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.code === 'network_error' || error.status === 429 ||
+      (error.status >= 500 && error.status < 600 && error.code !== 'response_contract_mismatch')
+  }
+  if (error instanceof HostError) {
+    return error.code === 'host_unavailable' || error.status === 503 ||
+      (error.status === 409 && error.code === 'network_operation_failed')
+  }
+  return false
+}
+
 export function VPNRecovery() {
-  const plan = useAppStore(s => s.vpnRecovery)
-  const setPlan = useAppStore(s => s.setVPNRecovery)
-  const platform = useAppStore(s => s.host?.app.platform)
+  const plan = useAppStore(state => state.vpnRecovery)
+  const setPlan = useAppStore(state => state.setVPNRecovery)
+  const scope = useAppStore(vpnRecoveryScope)
+  const platform = useAppStore(state => state.host?.app.platform)
   const client = useQueryClient()
-  const observed = useRef(0)
-  const pendingRetry = useRef<VPNRecoveryPlan | null>(null)
-  const status = useQuery({ queryKey: ['network-status'], queryFn: getNetworkStatus, enabled: Boolean(plan && (platform === 'windows' || platform === 'darwin')), refetchInterval: plan ? 30000 : false, refetchIntervalInBackground: true, retry: false })
-  const recovery = useMutation({
-    mutationKey: ['vpn-connect'],
-    mutationFn: async (current: VPNRecoveryPlan) => {
-      if (useAppStore.getState().vpnRecovery !== current || !status.data) return
-      const cleared = await disconnectNetwork()
-      client.setQueryData(['network-status'], cleared)
-      if (cleared.state !== 'disconnected') throw new Error('VPN cleanup is incomplete')
-      if (useAppStore.getState().vpnRecovery !== current) return
-      const intent = await createVPNIntent({ deviceId: status.data.deviceId, profileId: current.profileId, selection: current.selection === 'auto' ? 'auto' : 'manual', ...(current.selection === 'auto' ? {} : { gatewayId: current.selection }) })
-      if (useAppStore.getState().vpnRecovery !== current) return
-      return connectNetwork({ intentId: intent.intentId, intentToken: intent.token, requestId: crypto.randomUUID() })
-    },
-    onSuccess: (result, current) => {
-      if (useAppStore.getState().vpnRecovery !== current) return
-      pendingRetry.current = null
-      if (result) client.setQueryData(['network-status'], result)
-    },
-    onError: (error, current) => {
-      if (useAppStore.getState().vpnRecovery !== current) return
-      const transient = error instanceof ApiError && (error.code === 'network_error' || error.status === 429 || error.status >= 500 && error.status <= 599 && error.code !== 'response_contract_mismatch')
-      if (transient && current.attempts < current.max) pendingRetry.current = current
-      else { pendingRetry.current = null; setPlan(null) }
-    },
-    onSettled: () => { void client.invalidateQueries({ queryKey: ['network-status'] }) },
+  const operations = useIsMutating({ mutationKey: ['vpn-connect'] })
+  const status = useQuery({
+    queryKey: ['network-status'],
+    queryFn: getNetworkStatus,
+    enabled: Boolean(plan && plan.scope === scope && (platform === 'windows' || platform === 'darwin')),
+    networkMode: 'always',
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
+    retry: false,
   })
-  const mutate = recovery.mutate
+  const { mutate } = useMutation({
+    mutationKey: ['vpn-connect'],
+    networkMode: 'always',
+    mutationFn: async (attempt: VPNRecoveryPlan) => {
+      const canSubmit = () => {
+        const state = client.getQueryState<NetworkServiceStatus>(['network-status'])
+        return recoveryIsCurrent(attempt) && state?.status === 'success' && state.data &&
+          canRecoverVPN(attempt, state.data)
+      }
+      if (!canSubmit()) return
+
+      const intent = await createVPNIntent({
+        deviceId: attempt.deviceId,
+        profileId: attempt.profileId,
+        selection: attempt.selection === 'auto' ? 'auto' : 'manual',
+        ...(attempt.selection === 'auto' ? {} : { gatewayId: attempt.selection }),
+      })
+      if (!canSubmit()) return
+      if (!onlineManager.isOnline() || !navigator.onLine || !vpnIntentValid(intent)) {
+        throw new ApiError(0, 'network_error', 'VPN authorization unavailable')
+      }
+
+      return connectNetwork({
+        intentId: intent.intentId,
+        intentToken: intent.token,
+        requestId: crypto.randomUUID(),
+        recoverySessionId: attempt.sessionId,
+      })
+    },
+    onSuccess: (result, attempt) => {
+      if (!result || !recoveryIsCurrent(attempt)) return
+      client.setQueryData(['network-status'], result)
+      const next = createVPNRecoveryPlan(attempt.scope, attempt.profileId, attempt.selection, result)
+      // Retain the attempt count if the replacement tunnel drops again before the cooldown.
+      setPlan(next ? { ...next, attempts: attempt.attempts, nextAt: Date.now() + next.cooldown * 1_000 } : null)
+    },
+    onError: (error, attempt) => {
+      if (!recoveryIsCurrent(attempt)) return
+      if (attempt.attempts < attempt.max && temporaryRecoveryError(error)) {
+        setPlan({ ...attempt, nextAt: Date.now() + attempt.cooldown * 1_000 })
+      } else {
+        setPlan(null)
+      }
+    },
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['network-status'] }),
+        client.invalidateQueries({ queryKey: ['vpn-current'] }),
+      ])
+    },
+  })
+
   useEffect(() => {
-    if (!plan || recovery.isPending || !status.data || observed.current === status.dataUpdatedAt) return
-    observed.current = status.dataUpdatedAt
-    if (status.data.state === 'connected' && status.data.sessionId) { pendingRetry.current = null; if (plan.failures) setPlan({ ...plan, failures: 0 }); return }
-    const retrying = pendingRetry.current === plan && !status.data.sessionId && status.data.state !== 'connecting'
-    if (!retrying && (status.data.state !== 'degraded' || !['control_unavailable', 'lease_renewal_failed', 'endpoint_apply_failed', 'endpoint_readback_mismatch', 'vpn_tunnel_unhealthy'].includes(status.data.diagnostic || ''))) return
-    const next = { ...plan, failures: retrying ? 3 : plan.failures + 1 }
-    if (next.attempts >= next.max) { pendingRetry.current = null; setPlan(null); return }
-    if (next.failures < 3 || Date.now() < next.nextAt) { if (retrying) pendingRetry.current = next; setPlan(next); return }
-    const attempt = { ...next, failures: 0, attempts: next.attempts + 1, nextAt: Date.now() + next.cooldown * 1000 }
-    pendingRetry.current = null
+    if (!plan || useAppStore.getState().vpnRecovery !== plan) return
+    if (scope !== plan.scope || (platform !== 'windows' && platform !== 'darwin')) {
+      setPlan(null)
+      return
+    }
+
+    const observed = status.data
+    if (operations || !status.isSuccess || status.isFetching || !observed) return
+    if (observed.deviceId !== plan.deviceId || observed.state === 'awaiting_enrollment') {
+      setPlan(null)
+      return
+    }
+    if (observed.sessionId && observed.sessionId !== plan.sessionId) {
+      setPlan(null)
+      return
+    }
+
+    const now = Date.now()
+    if (observed.sessionId) {
+      if (observed.failoverOnDisconnect === false) setPlan(null)
+      else if (observed.state === 'connected' && plan.attempts && now >= plan.nextAt) {
+        setPlan({ ...plan, attempts: 0, nextAt: 0 })
+      }
+      return
+    }
+
+    if (observed.state === 'connecting' || awaitingVPNPresence(plan, observed) ||
+        (observed.state === 'degraded' && observed.diagnostic === 'disconnect_incomplete')) return
+    if (!canRecoverVPN(plan, observed) || plan.attempts >= plan.max) {
+      setPlan(null)
+      return
+    }
+    if (!navigator.onLine || now < plan.nextAt) return
+
+    const attempt = { ...plan, attempts: plan.attempts + 1, nextAt: now + plan.cooldown * 1_000 }
     setPlan(attempt)
     mutate(attempt)
-  }, [plan, status.data, status.dataUpdatedAt, recovery.isPending, setPlan, mutate])
+  }, [mutate, operations, plan, platform, scope, setPlan, status.data, status.dataUpdatedAt, status.isFetching, status.isSuccess])
+
   return null
 }

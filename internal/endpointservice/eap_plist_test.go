@@ -100,6 +100,50 @@ func TestEAPPlistParserRejectsAmbiguousAndUnboundedInput(t *testing.T) {
 	}
 }
 
+func TestDarwinManagedWiFiDisablesAutoJoinAndStillRemovesOwnedLegacyProfile(t *testing.T) {
+	certificate, _, profile := eapCertificateFixture(t)
+	for _, method := range []string{"tls", "ttls"} {
+		t.Run(method, func(t *testing.T) {
+			input := profile
+			if method == "ttls" {
+				input.EAPMethod, input.InnerMethod, input.CredentialSource = "ttls", "pap", "user-input"
+				input.ProfileRevision = "sha256:" + strings.Repeat("a", 64)
+			}
+			raw, err := renderEAPMobileconfig(input, "device-1", certificate, []byte{1}, strings.Repeat("p", 32), 0, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected, err := parseEAPPlist(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			installed := installedEAPProfileFixture(expected)
+			for _, item := range installed["ProfileItems"].([]any) {
+				payload := item.(map[string]any)
+				if payload["PayloadType"] == "com.apple.wifi.managed" {
+					content := payload["PayloadContent"].(map[string]any)
+					if content["AutoJoin"] != false {
+						t.Fatal("managed Wi-Fi can auto-join outside App policy")
+					}
+					content["AutoJoin"] = true
+				}
+			}
+			if err := matchDarwinEAPPayloads(installed, expected); err == nil {
+				t.Fatal("normal readback accepted an older auto-joining Wi-Fi payload")
+			}
+			if err := matchDarwinEAPPayloadsForRemoval(installed, expected, true); err != nil {
+				t.Fatalf("legacy profile cannot be matched for cleanup: %v", err)
+			}
+			if method == "tls" {
+				identities := []EAPProfileIdentity{{Fingerprint: certificate.Fingerprint, IdentitySHA256: testEAPIdentityHash(t)}}
+				if err := matchDarwinEAPRemoval(installed, input, EAPAdapter{Medium: "wifi"}, "device-1", identities); err != nil {
+					t.Fatalf("owned legacy profile cannot be removed: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestDarwinEAPRemovalRejectsReplacedProfileContent(t *testing.T) {
 	certificate, _, profile := eapCertificateFixture(t)
 	adapter := EAPAdapter{Medium: "wifi"}

@@ -1,75 +1,250 @@
 .proxy-workbench {
-  display: grid;
-  gap: 16px;
-  padding-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  width: 100%;
 }
 
-.proxy-panel,
-.proxy-disclosure,
-.proxy-workbench + details {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+.proxy-workbench > .ant-alert {
+  flex-shrink: 0;
+}
+
+.proxy-panel {
+  min-width: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--surface-canvas);
+}
+
+.proxy-runtime,
+.proxy-runtime-identity,
+.proxy-runtime-status {
+  display: flex;
+  align-items: center;
 }
 
 .proxy-runtime {
-  align-items: center;
-  display: flex;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 17px 18px;
+  gap: 8px 12px;
+  padding: 12px 14px;
+}
+
+.proxy-runtime-identity {
+  flex: 1 1 210px;
+  min-width: 0;
+  gap: 10px;
 }
 
 .proxy-runtime-mark {
-  align-items: center;
-  background: var(--primary-muted);
-  border-radius: 10px;
-  color: var(--primary);
-  display: flex;
-  flex: none;
-  font-size: 20px;
-  height: 42px;
-  justify-content: center;
-  width: 42px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 17px;
 }
 
-.proxy-runtime-name {flex: 1; min-width: 120px}
-.proxy-runtime-name h2,
-.proxy-nodes h2 {font-size: 16px; margin: 0 0 3px}
-.proxy-runtime-name p,
-.proxy-nodes > p {color: var(--text-secondary); font-size: 13px; margin: 0}
-.proxy-runtime .ant-tag {margin: 0 5px 0 0}
-.proxy-traffic {
-  background: var(--surface-muted);
-  border-radius: 0 0 12px 12px;
-  border-top: 1px solid var(--border);
-  display: grid;
-  grid-template-columns: repeat(3,minmax(0,1fr));
+.proxy-runtime-name,
+.proxy-runtime-status {
+  min-width: 0;
 }
-.proxy-traffic-metric {display: grid; gap: 4px; padding: 13px 18px}
-.proxy-traffic-metric + .proxy-traffic-metric {border-left: 1px solid var(--border)}
-.proxy-traffic-metric span,
-.proxy-traffic-metric small {color: var(--text-secondary); font-size: 12px}
-.proxy-traffic-metric .anticon {color: var(--primary)}
-.proxy-traffic-metric strong {font-size: 21px; font-variant-numeric: tabular-nums; line-height: 1.4}
-.proxy-nodes {padding: 15px 18px 17px}
-.proxy-node-group {display: grid; gap: 8px; margin-top: 13px}
-.proxy-node-group > strong {font-size: 13px}
-.proxy-node-options {display: flex; flex-wrap: wrap; gap: 7px}
-.proxy-node-options .ant-radio-wrapper {
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+
+.proxy-runtime-status {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.proxy-runtime-status .ant-tag {
   margin: 0;
-  padding: 7px 12px;
+  white-space: normal;
 }
-.proxy-node-options .ant-radio-wrapper-checked {background: var(--primary-muted); border-color: var(--primary)}
-.proxy-disclosure {padding: 0 16px 2px}
-.proxy-disclosure > summary,
-.proxy-workbench + details > summary {cursor: pointer; font-weight: 600; padding: 13px 0}
-.proxy-workbench + details {margin: 0 auto 28px; padding: 0 16px; width: min(1000px, calc(100% - 56px))}
-.proxy-disclosure[open] > summary {border-bottom: 1px solid var(--border); margin-bottom: 14px}
-@media (max-width: 780px) {
-  .proxy-traffic-metric {padding-inline: 10px}
-  .proxy-traffic-metric strong {font-size: 18px}
+
+.proxy-runtime-name h2,
+.proxy-toolbar h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-size-section);
+  font-weight: 600;
+}
+
+.proxy-runtime-name p,
+.proxy-toolbar p,
+.proxy-help {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-size-meta);
+}
+
+.proxy-traffic {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
+  margin: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  background: var(--surface-elevated);
+}
+
+.proxy-traffic-metric {
+  min-width: 0;
+  padding: 8px 14px;
+  overflow-wrap: anywhere;
+}
+
+.proxy-traffic-metric dt,
+.proxy-traffic-metric small {
+  color: var(--text-secondary);
+  font-size: var(--text-size-meta);
+}
+
+.proxy-traffic-metric dd {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.proxy-traffic-metric strong {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.proxy-subscription {
+  padding: 12px 14px;
+}
+
+.proxy-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.proxy-subscription-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-size-meta);
+}
+
+.proxy-subscription-info > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.proxy-subscription-info dt {
+  flex-shrink: 0;
+}
+
+.proxy-subscription-info dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.proxy-workspace > .ant-tabs > .ant-tabs-nav {
+  margin: 0;
+  padding-inline: 14px;
+}
+
+.proxy-tab-content {
+  min-width: 0;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+
+.proxy-node-group {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.proxy-node-group > strong {
+  font-size: var(--text-size-control);
+  overflow-wrap: anywhere;
+}
+
+.proxy-probe-profile {
+  width: min(180px, 100%);
+}
+
+.proxy-node-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 288px), 1fr));
+  gap: 8px;
+}
+
+.proxy-node {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-canvas);
+}
+
+.proxy-node[data-selected="true"] {
+  border-color: var(--action-primary-bg);
+  background: var(--action-primary-muted);
+}
+
+.proxy-node .ant-radio-wrapper {
+  flex: 1 1 90px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-size-control);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.proxy-node-delay {
+  color: var(--text-secondary);
+  font-size: var(--text-size-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.proxy-help {
+  margin: 10px 0 0;
+}
+
+.proxy-process-details,
+.proxy-interception-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.proxy-interception-panel > h3 {
+  margin: 0;
+  font-size: var(--text-size-section);
+}
+
+.proxy-interception-panel > p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-size-control);
+}
+
+.proxy-log {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  font: var(--text-size-meta) / 1.5 var(--font-mono);
+  white-space: pre-wrap;
 }

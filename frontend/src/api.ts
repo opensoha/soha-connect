@@ -7,17 +7,10 @@ import type {
 import type {
   Announcement,
   AnnouncementInbox,
-  AppHostingAudienceCandidates,
   AuthProvider,
   Bootstrap,
   Branding,
   EndpointDeviceRegistrationInput,
-  HostedApp,
-  HostedAppKind,
-  HostedAppRevision,
-  HostedAppUserSummary,
-  HostedAppVisibilityApproval,
-  HostedAppVisibilityScope,
   IdentityApplication,
   LinkedIdentity,
   LoginOptions,
@@ -28,38 +21,15 @@ import type {
   NetworkConnectionOption,
   NetworkConnectionOptions,
   PortalBootstrap,
-  PortalHostedAppAuthorSummary,
-  PortalHostedAppCatalog,
-  PortalHostedAppItem,
-  PortalInboxCategory,
-  PortalInboxCounts,
-  PortalInboxDecisionAction,
-  PortalInboxDecisionInput,
-  PortalInboxDecisionResult,
-  PortalInboxDegradedSource,
-  PortalInboxItem,
-  PortalInboxItemPriority,
-  PortalInboxItemRiskLevel,
-  PortalInboxItemStatus,
-  PortalInboxList,
-  PortalInboxMetadataEntry,
-  PortalInboxView,
   PortalLaunchDecision,
   Principal,
   ProfileUpdate,
   Session,
   UserProfile,
-  WorkspaceHostedAppDeploymentRequest,
-  WorkspaceHostedAppDeploymentResult,
 } from "@/types";
 import {
   startDesktopAuth,
   wailsRequestBodyHeader,
-  savePersonalDataExport,
-  requestMeshNativeAction,
-  type MeshNativeAction,
-  type MeshNativeInput,
-  type MeshNativeReceipt,
 } from "@/native/host";
 
 export class ApiError extends Error {
@@ -87,6 +57,11 @@ export function invalidateServerRequests(): void {
   refreshInFlight = null;
   for (const controller of pendingRequests) controller.abort();
   pendingRequests.clear();
+}
+
+export function captureServerRequestScope(): () => boolean {
+  const generation = sessionGeneration;
+  return () => generation === sessionGeneration;
 }
 
 function assertCurrentSession(generation: number): void {
@@ -312,7 +287,10 @@ export async function getAnnouncementInbox(
     unreadCount: data.unreadCount,
     items: data.items
       .filter(isAnnouncement)
-      .map((item) => item as unknown as Announcement),
+      .map((item) => ({
+        id: item.id, title: item.title, level: item.level, isRead: item.isRead,
+        publishedAt: item.publishedAt, summary: item.content ?? item.summary ?? "",
+      })),
   };
 }
 
@@ -345,8 +323,8 @@ export async function createNetworkAccessGrant(
   return { grant: { id: data.grant.id }, token: data.token };
 }
 
-export async function getPortalBootstrap(): Promise<PortalBootstrap> {
-  const data = envelopeData(await request("/portal/bootstrap"));
+export async function getPortalBootstrap({ cache, signal }: Pick<RequestInit, "cache" | "signal"> = {}): Promise<PortalBootstrap> {
+  const data = envelopeData(await request("/portal/bootstrap", { cache, signal }));
   if (!isPortalBootstrap(data)) throw contractError();
   return data as unknown as PortalBootstrap;
 }
@@ -388,128 +366,7 @@ export async function setPortalFavorite(
   return data as unknown as IdentityApplication;
 }
 
-export async function getPortalColleagueApps(params?: {
-  query?: string;
-  kind?: HostedAppKind;
-  authorUserId?: string;
-  limit?: number;
-  offset?: number;
-}): Promise<PortalHostedAppCatalog> {
-  const searchParams = new URLSearchParams();
-  const query = params?.query?.trim();
-  const authorUserId = params?.authorUserId?.trim();
-  if (query) searchParams.set("query", query);
-  if (params?.kind) searchParams.set("kind", params.kind);
-  if (authorUserId) searchParams.set("authorUserId", authorUserId);
-  if (typeof params?.limit === "number")
-    searchParams.set("limit", String(params.limit));
-  if (typeof params?.offset === "number")
-    searchParams.set("offset", String(params.offset));
-  const suffix = searchParams.toString();
-  const data = envelopeData(
-    await request(`/app-hosting/portal/apps${suffix ? `?${suffix}` : ""}`),
-  );
-  if (!isPortalHostedAppCatalog(data)) throw contractError();
-  return data;
-}
-
-export async function searchAppHostingAudience(
-  query?: string,
-  limit?: number,
-): Promise<AppHostingAudienceCandidates> {
-  const searchParams = new URLSearchParams();
-  const trimmed = query?.trim();
-  if (trimmed) searchParams.set("query", trimmed);
-  if (typeof limit === "number") searchParams.set("limit", String(limit));
-  const suffix = searchParams.toString();
-  const data = envelopeData(
-    await request(
-      `/app-hosting/audience-candidates${suffix ? `?${suffix}` : ""}`,
-    ),
-  );
-  if (!isAppHostingAudienceCandidates(data)) throw contractError();
-  return data;
-}
-
-export async function listMyHostedApps(): Promise<HostedApp[]> {
-  const data = envelopeData(
-    await request("/app-hosting/apps?scope=mine&limit=100"),
-  );
-  if (
-    !isRecord(data) ||
-    !Array.isArray(data.items) ||
-    data.items.length > 200 ||
-    typeof data.total !== "number" ||
-    data.total < 0 ||
-    !data.items.every(isHostedApp)
-  ) {
-    throw contractError();
-  }
-  return data.items;
-}
-
-export async function deployWorkspaceHostedApp(
-  input: WorkspaceHostedAppDeploymentRequest,
-): Promise<WorkspaceHostedAppDeploymentResult> {
-  const idempotencyKey = input.idempotencyKey?.trim();
-  if (!idempotencyKey || idempotencyKey.length > 128) {
-    throw new ApiError(400, "invalid_argument", "Missing idempotency key");
-  }
-  const data = envelopeData(
-    await request("/app-hosting/workspace-deployments", {
-      method: "POST",
-      body: JSON.stringify({ ...input, idempotencyKey }),
-    }),
-  );
-  if (
-    !isWorkspaceHostedAppDeploymentResult(data) ||
-    (input.appId && data.app.id !== input.appId)
-  ) {
-    throw contractError();
-  }
-  return data;
-}
-
-export function validateExternalHostedAppURL(
-  rawUrl: string,
-  serverURL?: string,
-): string {
-  if (typeof rawUrl !== "string") {
-    throw new ApiError(400, "invalid_hosted_app_url", "Invalid hosted app URL");
-  }
-  const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.length > 4096 || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed) === false) {
-    throw new ApiError(400, "invalid_hosted_app_url", "Invalid hosted app URL");
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new ApiError(400, "invalid_hosted_app_url", "Invalid hosted app URL");
-  }
-  if (
-    parsed.username ||
-    parsed.password ||
-    !parsed.hostname ||
-    (parsed.protocol !== "https:" && parsed.protocol !== "http:")
-  ) {
-    throw new ApiError(400, "invalid_hosted_app_url", "Invalid hosted app URL");
-  }
-  if (parsed.protocol === "http:" && !isLocalDevelopmentHTTPServer(serverURL)) {
-    throw new ApiError(
-      400,
-      "invalid_hosted_app_url",
-      "Hosted app URL must use HTTPS",
-    );
-  }
-  const normalized = parsed.toString();
-  if (normalized.length > 4096) {
-    throw new ApiError(400, "invalid_hosted_app_url", "Invalid hosted app URL");
-  }
-  return normalized;
-}
-
-function buildWebRouteURL(serverURL: string, path: string): string {
+export function buildWebPortalPathURL(serverURL: string, path: string): string {
   if (typeof serverURL !== "string") {
     throw new ApiError(400, "invalid_server_url", "Invalid Soha server URL");
   }
@@ -551,59 +408,8 @@ function buildWebRouteURL(serverURL: string, path: string): string {
   return resolved.toString();
 }
 
-export function buildWebMyAppsURL(serverURL: string): string {
-  return buildWebRouteURL(serverURL, "/portal/my-apps");
-}
-
 export function buildWebSpaceURL(serverURL: string): string {
-  return buildWebRouteURL(serverURL, "/space/office");
-}
-
-export function buildWebPortalPathURL(
-  serverURL: string,
-  targetPath = "/portal/inbox",
-): string {
-  return buildWebRouteURL(serverURL, targetPath);
-}
-
-export async function listPortalInboxItems(params?: {
-  category?: PortalInboxCategory;
-  view?: PortalInboxView;
-  query?: string;
-  limit?: number;
-}): Promise<PortalInboxList> {
-  const searchParams = new URLSearchParams();
-  if (params?.category) searchParams.set("category", params.category);
-  if (params?.view) searchParams.set("view", params.view);
-  const query = params?.query?.trim();
-  if (query) searchParams.set("query", query);
-  if (typeof params?.limit === "number") {
-    searchParams.set("limit", String(params.limit));
-  }
-  const suffix = searchParams.toString();
-  const data = envelopeData(
-    await request(`/portal/inbox${suffix ? `?${suffix}` : ""}`),
-  );
-  if (!isPortalInboxList(data)) throw contractError();
-  return data;
-}
-
-export async function decidePortalInboxItem(
-  itemId: string,
-  input: PortalInboxDecisionInput,
-): Promise<PortalInboxDecisionResult> {
-  const trimmedId = itemId.trim();
-  if (!trimmedId || trimmedId.length > 128) {
-    throw new ApiError(400, "invalid_argument", "Invalid inbox item ID");
-  }
-  const data = envelopeData(
-    await request(`/portal/inbox/${encodeURIComponent(trimmedId)}/decide`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  );
-  if (!isPortalInboxDecisionResult(data)) throw contractError();
-  return data;
+  return buildWebPortalPathURL(serverURL, "/space/office");
 }
 
 async function request(
@@ -754,7 +560,7 @@ function scopedResponse(
   return guarded;
 }
 
-export async function assistantRequest<T>(
+export async function apiRequest<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
@@ -766,33 +572,6 @@ function isWailsAssetTransport(): boolean {
     globalThis.location.protocol === "wails:" ||
     globalThis.location.hostname === "wails.localhost"
   );
-}
-
-export async function meshNativeDelegation(
-  action: MeshNativeAction,
-  input: MeshNativeInput,
-): Promise<MeshNativeReceipt> {
-  if (!isWailsAssetTransport()) return { state: "unavailable" };
-  const generation = sessionGeneration;
-  if (!accessToken) await refreshSession();
-  assertCurrentSession(generation);
-  if (!accessToken) throw new ApiError(401, "unauthorized", "当前登录已失效");
-  const result = await requestMeshNativeAction(action, input, accessToken);
-  assertCurrentSession(generation);
-  return result;
-}
-
-export async function saveNativePersonalData(
-  input: { assistantId: string; environmentVersion: number },
-  signal: AbortSignal,
-): Promise<"saved" | "canceled" | null> {
-  if (!isWailsAssetTransport()) return null;
-  const generation = sessionGeneration;
-  const result = await savePersonalDataExport(input, accessToken, signal);
-  assertCurrentSession(generation);
-  if (result.status !== "saved" && result.status !== "canceled")
-    throw contractError();
-  return result.status;
 }
 
 async function singleFlightRefresh(): Promise<Session | null> {
@@ -971,10 +750,12 @@ function normalizePrincipal(value: Record<string, unknown>): Principal {
   };
 }
 
-function isAnnouncement(value: unknown): boolean {
+function isAnnouncement(value: unknown): value is Omit<Announcement, "summary"> & { content?: string | null; summary?: string } {
   return (
     isRecord(value) &&
-    hasStrings(value, ["id", "title", "summary", "level"]) &&
+    hasStrings(value, ["id", "title", "level"]) &&
+    (typeof value.content === "string" || ((value.content === null || value.content === undefined) && typeof value.summary === "string")) &&
+    (value.publishedAt === null || value.publishedAt === undefined || typeof value.publishedAt === "string") &&
     typeof value.isRead === "boolean"
   );
 }
@@ -1170,17 +951,30 @@ export async function getVPNConnectionOptions(
 }
 export async function createVPNIntent(
   input: NetworkVPNConnectionIntentInput,
-): Promise<NetworkVPNConnectionIntentSecret> {
-  const data = envelopeData(
-    await request("/network-access/vpn/connection-intents", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  );
+): Promise<NetworkVPNConnectionIntentSecret & { localExpiresAt?: number }> {
+  const startedAt = Date.now();
+  const response = await requestResponse("/network-access/vpn/connection-intents", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  const data = envelopeData(await readPayload(response));
   if (!isRecord(data) || !hasStrings(data, ["intentId", "token", "expiresAt"]))
     throw contractError();
-  return data as unknown as NetworkVPNConnectionIntentSecret;
+  const intent = data as unknown as NetworkVPNConnectionIntentSecret;
+  const expiresAt = Date.parse(intent.expiresAt);
+  if (!Number.isFinite(expiresAt)) throw contractError();
+  const serverTime = Date.parse(response.headers.get("Date") ?? "");
+  // HTTP dates truncate milliseconds. Include transport time in the safety margin.
+  const localExpiresAt = Number.isFinite(serverTime)
+    ? startedAt + Math.min(120_000, expiresAt - serverTime - 1_000)
+    : Math.min(startedAt + 120_000, expiresAt);
+  return { ...intent, localExpiresAt };
 }
+
+export function vpnIntentValid(intent: Awaited<ReturnType<typeof createVPNIntent>>) {
+  return (intent.localExpiresAt ?? Date.parse(intent.expiresAt)) > Date.now();
+}
+
 export async function getVPNCurrentConnection(
   deviceId: string,
 ): Promise<NetworkVPNConnectionView | null> {
@@ -1196,26 +990,6 @@ export async function getVPNCurrentConnection(
   )
     throw contractError();
   return data as unknown as NetworkVPNConnectionView;
-}
-
-function isLocalDevelopmentHTTPServer(serverURL: string | undefined): boolean {
-  if (typeof serverURL !== "string") return false;
-  const trimmed = serverURL.trim();
-  if (!trimmed) return false;
-  try {
-    const server = new URL(trimmed);
-    if (
-      server.protocol !== "http:" ||
-      server.username ||
-      server.password ||
-      !server.hostname
-    ) {
-      return false;
-    }
-    return isLocalDevelopmentHostname(server.hostname);
-  } catch {
-    return false;
-  }
 }
 
 function isLocalDevelopmentHostname(hostname: string): boolean {
@@ -1235,405 +1009,5 @@ function isLocalDevelopmentHostname(hostname: string): boolean {
     parts.length === 4 &&
     parts[0] === "127" &&
     parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
-  );
-}
-
-function isHostedAppKind(value: unknown): value is HostedAppKind {
-  return value === "static" || value === "dynamic";
-}
-
-function isStringList(value: unknown, maxItems = 200): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.length <= maxItems &&
-    value.every((item) => typeof item === "string")
-  );
-}
-
-function isOptionalString(value: unknown): boolean {
-  return value === undefined || typeof value === "string";
-}
-
-function hasNonEmptyStrings(
-  value: Record<string, unknown>,
-  keys: string[],
-): boolean {
-  return keys.every(
-    (key) => typeof value[key] === "string" && value[key].length > 0,
-  );
-}
-
-function isHostedAppVisibilityScope(
-  value: unknown,
-): value is HostedAppVisibilityScope {
-  return (
-    isRecord(value) &&
-    (value.mode === "private" ||
-      value.mode === "selected" ||
-      value.mode === "organization") &&
-    (value.userIds === undefined || isStringList(value.userIds)) &&
-    (value.teamIds === undefined || isStringList(value.teamIds))
-  );
-}
-
-function isHostedAppUserSummary(value: unknown): value is HostedAppUserSummary {
-  return (
-    isRecord(value) &&
-    typeof value.userId === "string" &&
-    value.userId.length > 0 &&
-    typeof value.displayName === "string" &&
-    value.displayName.length > 0 &&
-    isOptionalString(value.avatarUrl) &&
-    isStringList(value.teamNames, 50)
-  );
-}
-
-function isHostedAppVisibilityApproval(
-  value: unknown,
-): value is HostedAppVisibilityApproval {
-  return (
-    isRecord(value) &&
-    hasStrings(value, [
-      "id",
-      "appId",
-      "appName",
-      "appDnsLabel",
-      "requesterUserId",
-      "createdAt",
-      "updatedAt",
-    ]) &&
-    (value.requesterProfile === undefined ||
-      isHostedAppUserSummary(value.requesterProfile)) &&
-    isHostedAppVisibilityScope(value.currentVisibility) &&
-    isHostedAppVisibilityScope(value.requestedVisibility) &&
-    typeof value.baseRouteGeneration === "number" &&
-    value.baseRouteGeneration >= 1 &&
-    typeof value.policyVersion === "number" &&
-    value.policyVersion >= 1 &&
-    ["pending", "approved", "rejected", "withdrawn", "invalidated"].includes(
-      value.status as string,
-    ) &&
-    isOptionalString(value.reason) &&
-    isOptionalString(value.reviewerUserId) &&
-    isOptionalString(value.reviewComment) &&
-    isOptionalString(value.invalidationReason) &&
-    isOptionalString(value.decidedAt)
-  );
-}
-
-function isPortalHostedAppItem(value: unknown): value is PortalHostedAppItem {
-  return (
-    isRecord(value) &&
-    hasNonEmptyStrings(value, [
-      "id",
-      "name",
-      "dnsLabel",
-      "host",
-      "url",
-      "updatedAt",
-    ]) &&
-    typeof value.description === "string" &&
-    isHostedAppKind(value.kind) &&
-    isHostedAppUserSummary(value.author)
-  );
-}
-
-function isPortalHostedAppAuthorSummary(
-  value: unknown,
-): value is PortalHostedAppAuthorSummary {
-  return (
-    isRecord(value) &&
-    typeof value.userId === "string" &&
-    value.userId.length > 0 &&
-    typeof value.displayName === "string" &&
-    value.displayName.length > 0 &&
-    isOptionalString(value.avatarUrl) &&
-    isStringList(value.teamNames, 50) &&
-    typeof value.visibleAppCount === "number" &&
-    value.visibleAppCount >= 0
-  );
-}
-
-function isPortalHostedAppCatalog(
-  value: unknown,
-): value is PortalHostedAppCatalog {
-  return (
-    isRecord(value) &&
-    Array.isArray(value.items) &&
-    value.items.length <= 100 &&
-    value.items.every(isPortalHostedAppItem) &&
-    Array.isArray(value.authors) &&
-    value.authors.length <= 50 &&
-    value.authors.every(isPortalHostedAppAuthorSummary) &&
-    (value.selectedAuthor === undefined ||
-      isPortalHostedAppAuthorSummary(value.selectedAuthor)) &&
-    typeof value.myAppsCount === "number" &&
-    value.myAppsCount >= 0 &&
-    typeof value.total === "number" &&
-    value.total >= 0
-  );
-}
-
-function isAppHostingAudienceCandidates(
-  value: unknown,
-): value is AppHostingAudienceCandidates {
-  return (
-    isRecord(value) &&
-    Array.isArray(value.users) &&
-    value.users.length <= 200 &&
-    value.users.every(
-      (user) =>
-        isRecord(user) &&
-        hasNonEmptyStrings(user, ["id", "username", "displayName"]) &&
-        isOptionalString(user.department),
-    ) &&
-    Array.isArray(value.teams) &&
-    value.teams.length <= 200 &&
-    value.teams.every(
-      (team) =>
-        isRecord(team) &&
-        hasNonEmptyStrings(team, ["id", "name"]) &&
-        isOptionalString(team.slug),
-    )
-  );
-}
-
-function isHostedApp(value: unknown): value is HostedApp {
-  return (
-    isRecord(value) &&
-    hasNonEmptyStrings(value, [
-      "id",
-      "name",
-      "dnsLabel",
-      "host",
-      "url",
-      "ownerUserId",
-      "createdAt",
-      "updatedAt",
-    ]) &&
-    isOptionalString(value.description) &&
-    isHostedAppKind(value.kind) &&
-    typeof value.spaFallback === "boolean" &&
-    (value.ownerProfile === undefined ||
-      isHostedAppUserSummary(value.ownerProfile)) &&
-    isStringList(value.maintainerUserIds, 50) &&
-    (value.maintainers === undefined ||
-      (Array.isArray(value.maintainers) &&
-        value.maintainers.length <= 50 &&
-        value.maintainers.every(isHostedAppUserSummary))) &&
-    isHostedAppVisibilityScope(value.visibility) &&
-    (value.pendingVisibilityApproval === undefined ||
-      isHostedAppVisibilityApproval(value.pendingVisibilityApproval)) &&
-    ["draft", "online", "offline", "suspended_by_admin"].includes(
-      value.status as string,
-    ) &&
-    isOptionalString(value.suspendedReason) &&
-    isOptionalString(value.activeRevisionId) &&
-    (value.activeRevisionNumber === undefined ||
-      (typeof value.activeRevisionNumber === "number" &&
-        value.activeRevisionNumber >= 0)) &&
-    (value.totalBytes === undefined ||
-      (typeof value.totalBytes === "number" && value.totalBytes >= 0)) &&
-    typeof value.routeGeneration === "number" &&
-    value.routeGeneration >= 0
-  );
-}
-
-function isHostedAppRevision(value: unknown): value is HostedAppRevision {
-  return (
-    isRecord(value) &&
-    hasNonEmptyStrings(value, ["id", "appId", "createdBy", "createdAt"]) &&
-    typeof value.bundleSha256 === "string" &&
-    typeof value.revisionNumber === "number" &&
-    value.revisionNumber >= 1 &&
-    isOptionalString(value.description) &&
-    isHostedAppKind(value.kind) &&
-    ["uploading", "validating", "ready", "failed", "evicted"].includes(
-      value.status as string,
-    ) &&
-    typeof value.fileCount === "number" &&
-    value.fileCount >= 0 &&
-    typeof value.totalBytes === "number" &&
-    value.totalBytes >= 0 &&
-    typeof value.spaFallback === "boolean" &&
-    isOptionalString(value.storageIntegrationId) &&
-    isOptionalString(value.storagePrefix) &&
-    isOptionalString(value.failureStage) &&
-    isOptionalString(value.failureReason) &&
-    isOptionalString(value.idempotencyKey) &&
-    isOptionalString(value.activatedAt)
-  );
-}
-
-function isWorkspaceHostedAppDeploymentResult(
-  value: unknown,
-): value is WorkspaceHostedAppDeploymentResult {
-  return (
-    isRecord(value) &&
-    isHostedApp(value.app) &&
-    isHostedAppRevision(value.revision) &&
-    typeof value.created === "boolean" &&
-    value.revision.appId === value.app.id
-  );
-}
-
-const portalInboxCategories: readonly PortalInboxCategory[] = [
-  "delivery",
-  "app_hosting",
-  "network_access",
-  "heya",
-  "ai_gateway",
-];
-const portalInboxStatuses: readonly PortalInboxItemStatus[] = [
-  "pending",
-  "approved",
-  "rejected",
-  "replied",
-  "invalidated",
-  "expired",
-];
-const portalInboxPriorities: readonly PortalInboxItemPriority[] = [
-  "normal",
-  "high",
-  "urgent",
-];
-const portalInboxRiskLevels: readonly PortalInboxItemRiskLevel[] = [
-  "low",
-  "medium",
-  "high",
-  "critical",
-];
-const portalInboxDecisionActions: readonly PortalInboxDecisionAction[] = [
-  "approve",
-  "reject",
-  "reply",
-];
-
-function isPortalInboxCategory(value: unknown): value is PortalInboxCategory {
-  return (
-    typeof value === "string" &&
-    (portalInboxCategories as readonly string[]).includes(value)
-  );
-}
-
-function isPortalInboxStatus(value: unknown): value is PortalInboxItemStatus {
-  return (
-    typeof value === "string" &&
-    (portalInboxStatuses as readonly string[]).includes(value)
-  );
-}
-
-function isPortalInboxPriority(value: unknown): value is PortalInboxItemPriority {
-  return (
-    typeof value === "string" &&
-    (portalInboxPriorities as readonly string[]).includes(value)
-  );
-}
-
-function isPortalInboxRiskLevel(value: unknown): value is PortalInboxItemRiskLevel {
-  return (
-    typeof value === "string" &&
-    (portalInboxRiskLevels as readonly string[]).includes(value)
-  );
-}
-
-function isPortalInboxDecisionAction(
-  value: unknown,
-): value is PortalInboxDecisionAction {
-  return (
-    typeof value === "string" &&
-    (portalInboxDecisionActions as readonly string[]).includes(value)
-  );
-}
-
-function isPortalInboxMetadataEntry(
-  value: unknown,
-): value is PortalInboxMetadataEntry {
-  return (
-    isRecord(value) &&
-    typeof value.key === "string" &&
-    typeof value.label === "string" &&
-    typeof value.value === "string"
-  );
-}
-
-function isNonNegativeInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
-}
-
-function isPortalInboxCounts(value: unknown): value is PortalInboxCounts {
-  return (
-    isRecord(value) &&
-    isNonNegativeInt(value.totalActionable) &&
-    isNonNegativeInt(value.submittedPending) &&
-    isNonNegativeInt(value.delivery) &&
-    isNonNegativeInt(value.appHosting) &&
-    isNonNegativeInt(value.networkAccess) &&
-    isNonNegativeInt(value.heya) &&
-    isNonNegativeInt(value.aiGateway)
-  );
-}
-
-function isPortalInboxDegradedSource(
-  value: unknown,
-): value is PortalInboxDegradedSource {
-  return (
-    isRecord(value) &&
-    isPortalInboxCategory(value.category) &&
-    typeof value.reason === "string"
-  );
-}
-
-function isPortalInboxItem(value: unknown): value is PortalInboxItem {
-  return (
-    isRecord(value) &&
-    hasNonEmptyStrings(value, ["id", "sourceId", "subKind", "title", "createdAt"]) &&
-    typeof value.summary === "string" &&
-    typeof value.targetPath === "string" &&
-    isPortalInboxCategory(value.category) &&
-    isPortalInboxStatus(value.status) &&
-    isPortalInboxPriority(value.priority) &&
-    typeof value.canApprove === "boolean" &&
-    typeof value.canReject === "boolean" &&
-    typeof value.requiresReasonOnReject === "boolean" &&
-    isOptionalString(value.requesterId) &&
-    isOptionalString(value.requesterName) &&
-    isOptionalString(value.requesterDepartment) &&
-    isOptionalString(value.resourceName) &&
-    isOptionalString(value.environmentOrScope) &&
-    (value.riskLevel === undefined || isPortalInboxRiskLevel(value.riskLevel)) &&
-    (value.canReply === undefined || typeof value.canReply === "boolean") &&
-    isOptionalString(value.expectedDigest) &&
-    (value.metadata === undefined ||
-      (Array.isArray(value.metadata) &&
-        value.metadata.length <= 50 &&
-        value.metadata.every(isPortalInboxMetadataEntry))) &&
-    isOptionalString(value.expiresAt)
-  );
-}
-
-function isPortalInboxList(value: unknown): value is PortalInboxList {
-  return (
-    isRecord(value) &&
-    Array.isArray(value.items) &&
-    value.items.length <= 200 &&
-    value.items.every(isPortalInboxItem) &&
-    isPortalInboxCounts(value.counts) &&
-    Array.isArray(value.degradedSources) &&
-    value.degradedSources.length <= 20 &&
-    value.degradedSources.every(isPortalInboxDegradedSource)
-  );
-}
-
-function isPortalInboxDecisionResult(
-  value: unknown,
-): value is PortalInboxDecisionResult {
-  return (
-    isRecord(value) &&
-    hasNonEmptyStrings(value, ["id", "decidedAt"]) &&
-    isPortalInboxCategory(value.category) &&
-    isPortalInboxDecisionAction(value.decision) &&
-    isPortalInboxStatus(value.status) &&
-    isOptionalString(value.message)
   );
 }

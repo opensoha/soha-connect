@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -256,5 +259,25 @@ func TestControlClientAcceptsLeaseRevokeResult(t *testing.T) {
 	err = client.Revoke(context.Background(), LeaseRevoke{SessionID: "session-1", LeaseIDs: []string{"lease-1"}, ReasonCode: "configuration_expired", EffectiveAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRuntimeResponseSeparatesTransportFailureFromLimitAndDenial(t *testing.T) {
+	for _, cause := range []error{syscall.ECONNRESET, io.ErrUnexpectedEOF} {
+		for _, tc := range []struct {
+			status    int
+			body      string
+			transport bool
+		}{
+			{http.StatusOK, "{", true},
+			{http.StatusForbidden, "{", false},
+			{http.StatusOK, "12345", false},
+		} {
+			r := &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(io.MultiReader(strings.NewReader(tc.body), iotest.ErrReader(cause)))}
+			raw, err := readRuntimeResponseLimit(r, http.StatusOK, 4)
+			if raw != nil || err == nil || errors.Is(err, cause) != tc.transport {
+				t.Errorf("status %d, bytes %d, cause %v, got %v", tc.status, len(tc.body), cause, err)
+			}
+		}
 	}
 }

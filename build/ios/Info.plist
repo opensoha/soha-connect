@@ -3,7 +3,7 @@
 <plist version="1.0">
 	<dict>
 		<key>CFBundleDisplayName</key>
-		<string>Soha</string>
+		<string>Soha Connect</string>
 		<key>CFBundleExecutable</key>
 		<string>soha-app</string>
 		<key>CFBundleGetInfoString</key>
@@ -11,7 +11,7 @@
 		<key>CFBundleIdentifier</key>
 		<string>com.opensoha.app</string>
 		<key>CFBundleName</key>
-		<string>Soha</string>
+		<string>Soha Connect</string>
 		<key>CFBundlePackageType</key>
 		<string>APPL</string>
 		<key>CFBundleShortVersionString</key>

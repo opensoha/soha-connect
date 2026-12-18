@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/opensoha/soha-app/internal/hostedalias"
+	"github.com/opensoha/soha-connect/internal/hostedalias"
 )
 
 const onboardingAPI = "/api/v1/public/network-access/endpoint-onboarding/requests/"

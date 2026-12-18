@@ -1,10 +1,12 @@
-# Soha App
+# Soha Connect
 
 Independent Wails 3 desktop client for connecting to a Soha Server. The App owns its React/Vite frontend, exposes native desktop and software-management endpoints under `/app/v1`, and forwards only `/api/v1` requests to the configured server.
 
+Source: [opensoha/soha-connect](https://github.com/opensoha/soha-connect). The executable, service, installer identifiers and release asset names retain the `soha-app` prefix for compatibility with existing installations.
+
 ## Prerequisites
 
-- Go 1.27.4
+- Go 1.27.5
 
 - Node.js 22.12+ (or a supported 24/26 release) and npm 10+
 - Wails CLI pinned to `v3.0.0-beta.16`
@@ -37,7 +39,7 @@ wails3 task dev
 
 The Vite development proxy and packaged App default to `http://127.0.0.1:8080`. Set `VITE_API_PROXY_TARGET` for frontend-only development. `SOHA_SERVER_URL` is an optional read-only host override; otherwise the server can be changed in App settings.
 
-For isolated desktop acceptance, set `SOHA_APP_PROFILE=task115-test` when launching the built App. A named profile has its own config, device ID, logs, companion position, software downloads, system credential namespace and single-instance ID. Names must start with a lowercase letter and contain at most 48 lowercase letters, digits or hyphens. No default-profile credentials are read or migrated. On macOS, use a separate `.app` bundle with `CFBundleIdentifier=com.opensoha.app.profile.task115-test`; a mismatch is rejected before reading saved state, because WebKit also owns persistent renderer data. On Windows, the profile explicitly sets a separate WebView2 data directory. Named profiles are not yet supported on Linux/mobile/server builds. Launching without a profile preserves the existing paths and instance identity.
+For isolated desktop acceptance, set `SOHA_APP_PROFILE=task115-test` when launching the built App. A named profile has its own config, device ID, logs, software downloads, system credential namespace and single-instance ID. Names must start with a lowercase letter and contain at most 48 lowercase letters, digits or hyphens. No default-profile credentials are read or migrated. On macOS, use a separate `.app` bundle with `CFBundleIdentifier=com.opensoha.app.profile.task115-test`; a mismatch is rejected before reading saved state, because WebKit also owns persistent renderer data. On Windows, the profile explicitly sets a separate WebView2 data directory. Named profiles are not yet supported on Linux/mobile/server builds. Launching without a profile preserves the existing paths and instance identity.
 
 Set `SOHA_APP_NATIVE_NETWORK=disabled` on the acceptance process to disable all native network runtime endpoints, including automatic VPN recovery and Mihomo operations. Requests return `network_control_disabled` without contacting the shared network service or inspecting local links. This setting does not modify the service or existing connections. It does not disable ordinary authenticated HTTP requests to the selected Soha server. Other nonempty values are rejected at startup. Use this with a named profile when another App instance owns the current VPN connection.
 
@@ -79,6 +81,10 @@ PR diff on Linux, Windows and macOS. Build the frontend before running Go lint l
 
 The CI workflow is configured to build a Linux `.deb`, a Windows machine-wide NSIS installer, and a macOS `.app`/`.dmg`. The Windows package includes the privileged `SohaNetworkService`; an unconfigured service is registered as manual and stopped. Each uploaded artifact includes a platform `SHA256SUMS-*.txt` manifest generated and verified before upload. These short-lived artifacts are unsigned (macOS uses ad-hoc signing) and are engineering evidence only. Distribution still requires platform signing, notarization where applicable, and real-device installation smoke tests.
 
+Android debug builds use a separate `com.opensoha.app.debug` ID. Set `DEVICE_ID` when multiple matching devices are online. Android release builds require `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Set these in the build environment.
+
+`wails3 task common:update:build-assets` generates candidates in `.tmp/wails-build-assets.*`. Review the `versions/` directory for version-only edits. The `wails/` directory contains raw upstream templates for comparing other changes, including file associations. Copying the raw templates over the project can remove packaging customizations.
+
 ## Updates
 
 On AppArmor-enabled Linux systems, the package loads `/etc/apparmor.d/soha-app` for `/usr/local/bin/soha-app`, allowing WebKitGTK to create its sandbox user namespaces. The profile is unloaded when the package is removed.
@@ -89,7 +95,9 @@ Ordinary development builds use update mode `disabled`. Signed release builds in
 - macOS arm64 replaces the complete signed and notarized `.app` from the release ZIP.
 - Linux amd64 only opens the fixed GitHub Release page and never replaces the installed package.
 
-The signed manifest is always named `update-manifest-v1.json`, with its base64 Ed25519 signature in `update-manifest-v1.json.sig`. Production builds only use `opensoha/soha-app` GitHub Release assets. Test builds may override `SOHA_APP_UPDATE_MANIFEST_URL`, but only with HTTPS or loopback HTTP.
+The signed manifest is always named `update-manifest-v1.json`, with its base64 Ed25519 signature in `update-manifest-v1.json.sig`. Production builds only use `opensoha/soha-connect` GitHub Release assets. Test builds may override `SOHA_APP_UPDATE_MANIFEST_URL`, but only with HTTPS or loopback HTTP.
+
+Only a push of a stable version tag can publish. Configure the `soha-connect-stable` GitHub environment with protected release tags and production secrets. Keep test credentials in `soha-connect-test`. Remove repository-wide copies of signing credentials after migration. Manual dispatch always uses the test environment, even on a tag. The final publish stage serializes releases and rechecks the latest stable version before publishing.
 
 The release workflow creates a draft, signs platform binaries and the Windows service, signs the manifest, uploads all fixed-name assets, downloads them again, and publishes only after checksum, Authenticode, code-signing, and notarization checks pass. A stable tag must match the version in the Wails, package, and frontend metadata. Production publishing requires these GitHub Actions secrets:
 
@@ -97,6 +105,8 @@ The release workflow creates a draft, signs platform binaries and the Windows se
 - `SOHA_WINDOWS_CERTIFICATE_PFX_BASE64` and `SOHA_WINDOWS_CERTIFICATE_PASSWORD`
 - `SOHA_MACOS_CERTIFICATE_P12_BASE64`, `SOHA_MACOS_CERTIFICATE_PASSWORD`, and `SOHA_MACOS_SIGNING_IDENTITY`
 - `SOHA_MACOS_NOTARY_KEY_P8_BASE64`, `SOHA_MACOS_NOTARY_KEY_ID`, and `SOHA_MACOS_NOTARY_ISSUER_ID`
+
+Set `SOHA_MACOS_TEAM_ID` to the ten-character Team ID from your Apple Developer account in the `soha-connect-stable` GitHub environment variables. Use the same variable for local `darwin:sign` and `darwin:sign:notarize` tasks. Production verification checks the App and Helper against this trusted value in the bundle and both archives.
 
 The Ed25519 values are base64 encodings of a raw 32-byte public key and a raw 32-byte seed or 64-byte private key. The private key is decoded only into the runner temporary directory and is never uploaded.
 
@@ -118,7 +128,7 @@ sudo /usr/bin/python3 /usr/share/soha-app/network-service/manage.py install --bo
 ```
 
 Run this from the intended desktop user's session. The package-installed executable and socket
-peer UID must match. Sign in to Soha to enroll. The service keeps the managed identity and
+peer UID must match. Sign in to Soha Connect to enroll. The service keeps the managed identity and
 hosted short-code allocation in its root-only state directory. After a package upgrade, rerun
 the same command for the same UID to update the installed helper. Use `manage.py uninstall`
 before decommissioning the service. The hosted short code remains available for reinstallation.
@@ -217,13 +227,14 @@ After provisioning, run the executable registered for `SohaNetworkService` with 
 
 ## macOS Endpoint Network Service
 
-On macOS 13 or later, install the Developer ID-signed bundle as `/Applications/soha-app.app`.
-Choose **Enable network service** in Soha and approve the background item in System Settings.
+On macOS 13 or later, install the Developer ID-signed bundle as `/Applications/Soha Connect.app`.
+The managed network service only accepts this exact installation path. Update the bundle in place.
+It checks the desktop user, the signed App and its Helper, and the signing team for the enrollment.
+Choose **Enable network service** in Soha Connect and approve the background item in System Settings.
 The service binds the initial console desktop and stays assigned to that UID. Sign in to enroll.
-Use **Disable network service** in Soha before removing the bundle. The signed App asks the running
+Use **Disable network service** in Soha Connect before removing the bundle. The signed App asks the running
 helper to clean up its owned admission profiles locally before macOS unregisters the service.
-The helper remains registered if cleanup needs recovery. Keep the app at the same path when upgrading
-so the daemon can continue using the protected machine state.
+The helper remains registered if cleanup needs recovery. Prefer an in-place update to avoid reconfiguring network access.
 
 The bundle includes `Contents/Library/Helpers/soha-app-service`. It uses the existing WireGuard Go
 runtime with a native utun interface, IPv4 split routes, and temporary SystemConfiguration DNS
@@ -231,13 +242,16 @@ settings. Existing administrator-provisioned launchd installations use the provi
 
 Build with `wails3 task darwin:package` on macOS. Provision `service.json` and its TLS files under `/var/db/opensoha/network-service`, using `allowedUserUid` instead of the Windows SID and leaving `wireGuardExecutable` empty. Config and credential files must be root-owned, with no writable or symlink parents. The service uses separate control/ingest mTLS identities as described above. Private keys remain in the root-only state directory; they are not Keychain-encrypted.
 
-The bundled installer accepts an optional administrator-issued provisioning directory containing `service.json`, `control-ca.pem`, `control-cert.pem`, `control-key.pem`, optional corresponding `ingest-*` files, and `enrollment-token`. In a local installation named `Soha.app`:
+The bundled installer accepts an optional administrator-issued provisioning directory containing `service.json`, `control-ca.pem`, `control-cert.pem`, `control-key.pem`, optional corresponding `ingest-*` files, and `enrollment-token`. Use the Team ID from your trusted release instructions for initial installation or when migrating a local ad-hoc installation to a Developer ID release.
 
 ```sh
-sudo /bin/sh /Applications/Soha.app/Contents/Resources/install-network-service.sh /absolute/path/to/provisioning
-# Later helper updates preserve the installed identity:
-sudo /bin/sh /Applications/Soha.app/Contents/Resources/install-network-service.sh
+sudo /bin/sh "/Applications/Soha Connect.app/Contents/Resources/install-network-service.sh" \
+  --team-id YOUR_TEAM_ID /absolute/path/to/provisioning
+# An existing Developer ID installation supplies the trusted team for upgrades.
+sudo /bin/sh "/Applications/Soha Connect.app/Contents/Resources/install-network-service.sh"
 ```
+
+The installer checks the App signature, the Helper signature, and the protected configuration before stopping the current daemon. The installer waits for the previous job to unload and release the IPC lock before replacing files. If startup fails, it waits for the candidate to stop before restoring the previous Helper and launch daemon. It checks readiness after restarting a previously running service. If shutdown or recovery cannot be confirmed, it retains the recovery files and reports their locations. After a failed first launch, retry without the provisioning directory so the service can reuse any enrollment state it already saved. For a locally built laboratory package, pass `--development-adhoc` before the optional provisioning directory. The development option only accepts ad-hoc packages and cannot replace a Developer ID installation.
 
 The root daemon authenticates Unix-socket peers by their OS UID; only the configured desktop user or root can issue requests. The App authenticates the server as root. A managed VPN intent contains the user's short-lived server authorization; local IPC cannot choose arbitrary routes or resources. Connection success requires a fresh WireGuard handshake and system readback. Closing the owned utun descriptor removes its routes; temporary DNS keys belong to the service's SystemConfiguration session. Route conflicts or incomplete cleanup block reconnection.
 
@@ -245,7 +259,7 @@ Updating the `.app` includes the new helper but does not silently replace the pr
 
 ## Trusted App Presence
 
-Service health and native App presence are separate. Without administrator provisioning, UI presence remains `unknown`. To enable it, add both `uiExecutable` and `uiCodeIdentity` to the protected service configuration. On macOS, use the installed `.app` path and `cdhash:<CDHash>` from `/usr/bin/codesign -d --verbose=4 /Applications/Soha.app`. The daemon verifies the actual Unix-socket peer PID/UID and its running code with Security.framework against that pinned CodeDirectory hash. On Windows, use the absolute installed `soha-app.exe` path under Program Files and `sha256:<lowercase SHA256>` from `Get-FileHash`; the daemon verifies the pipe peer PID, active desktop SID/session, protected path ACLs, and binary identity. Another program under the same user cannot refresh presence.
+Service health and native App presence are separate. Without administrator provisioning, UI presence remains `unknown`. To enable it, add both `uiExecutable` and `uiCodeIdentity` to the protected service configuration. On macOS, use the installed `.app` path and `cdhash:<CDHash>` from `/usr/bin/codesign -d --verbose=4 "/Applications/Soha Connect.app"`. The daemon verifies the actual Unix-socket peer PID/UID and its running code with Security.framework against that pinned CodeDirectory hash. On Windows, use the absolute installed `soha-app.exe` path under Program Files and `sha256:<lowercase SHA256>` from `Get-FileHash`; the daemon verifies the pipe peer PID, active desktop SID/session, protected path ACLs, and binary identity. Another program under the same user cannot refresh presence.
 
 The native host renews presence every 10 seconds; a missing renewal expires after 30 seconds. Hiding the main window in the tray keeps the App running; quitting or terminating the process stops renewals. Renderer requests cannot submit an online boolean or an observation timestamp. A changed UI build requires administrator verification and a new pin before service restart; routine enrollment does not silently trust new code. This signal identifies the approved native program and its liveness, not proof that an endpoint is tamper-proof.
 
@@ -265,11 +279,13 @@ Catalog entries may contain multiple `artifacts`; the app only returns the artif
 
 ## Mobile Preview
 
-Mobile support remains experimental and is outside the desktop foundation release. The generated tasks are smoke-test entry points only:
+The mobile interface includes the application portal, announcements, the user profile, and connection and appearance settings. The host uses app-private configuration storage and the platform secure credential store. Desktop enrollment, VPN, proxy, endpoint controls, and software installation are unavailable on mobile.
+
+The build tasks are:
 
 ```sh
-wails3 task android:run
 wails3 task ios:run
+wails3 task android:run
 ```
 
-Android requires API 35, build-tools 35, NDK 26.3, and a JDK. iOS requires macOS and full Xcode. Mobile VPN, enrollment, secure native token storage, and store packaging remain outside this first slice.
+iOS requires full Xcode and an iOS simulator or a signed device build. Android requires Android 6.0 or later for encrypted credentials, plus SDK and build-tools 35, NDK 26.3, and a JDK for builds. Android's Wails beta.16 asset bridge still needs a transport that preserves the App API's HTTP methods, request headers and response status. The mobile browser preview uses a simulated host and does not establish native login, secure credential persistence, VPN or store readiness.

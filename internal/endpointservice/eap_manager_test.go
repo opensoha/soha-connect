@@ -7,22 +7,26 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 type fakeEAPControl struct {
 	certificate     EAPCertificateResult
+	issueRequests   []string
 	activations     int
 	activationError error
 	issueError      error
 }
 
-func (control *fakeEAPControl) IssueEAPCertificate(context.Context, EAPCertificateRequest, string, string) (EAPCertificateResult, error) {
+func (control *fakeEAPControl) IssueEAPCertificate(_ context.Context, request EAPCertificateRequest, _, _ string) (EAPCertificateResult, error) {
+	control.issueRequests = append(control.issueRequests, request.RequestID)
 	return control.certificate, control.issueError
 }
 
@@ -40,6 +44,7 @@ type fakeEAPSystem struct {
 	cleanup      []EAPCleanup
 	cleanupError error
 	readbackErr  error
+	stageErr     error
 }
 
 func (system *fakeEAPSystem) Adapters(context.Context) ([]EAPAdapter, error) {
@@ -49,8 +54,125 @@ func (system *fakeEAPSystem) CreateCSR(context.Context, string) (string, error) 
 	return system.csr, nil
 }
 func (system *fakeEAPSystem) Stage(_ context.Context, _ string, profile AdmissionProfile, certificate EAPCertificateResult, _ EAPAdapter) (EAPStagedProfile, error) {
+	if system.stageErr != nil {
+		return EAPStagedProfile{}, system.stageErr
+	}
 	system.staged = append(system.staged, profile.ID)
 	return EAPStagedProfile{EAPArtifact: EAPArtifact{Path: "/Users/example/Soha-EAP.mobileconfig", SHA256: strings.Repeat("a", 64)}, IdentitySHA256: strings.Repeat("b", 64)}, nil
+}
+
+func TestAdmissionRenewalFallbackRequiresConfirmedActiveIdentity(t *testing.T) {
+	ctx := t.Context()
+	m, control, system, p := admissionFixture(t)
+	if err := m.Prepare(ctx, AdmissionInput{ProfileID: p.ID, AdapterID: "wifi-1"}); err != nil {
+		t.Fatal(err)
+	}
+	system.installed[p.ID] = control.certificate.Fingerprint
+	if err := m.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := control.certificate.ExpiresAt.Add(-30 * time.Minute)
+	m.now = func() time.Time { return now }
+	p.ClientCertificateFingerprint = control.certificate.Fingerprint
+	if err := m.Observe(&AdmissionConfiguration{Profiles: []AdmissionProfile{p}, RestrictionEpoch: 2}, now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	for _, issueErr := range []error{context.DeadlineExceeded, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}, syscall.ECONNREFUSED, io.EOF, io.ErrUnexpectedEOF} {
+		control.issueError = issueErr
+		if err := m.Check(ctx); !errors.Is(err, issueErr) {
+			t.Fatal(err)
+		}
+		if status, err := m.Status(ctx); err != nil || status.Profiles[0].State != "installed" {
+			t.Fatal(status, err)
+		}
+		if err := m.Connect(ctx, p.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	system.installed[p.ID] = "changed"
+	if m.Connect(ctx, p.ID) == nil {
+		t.Fatal("accepted changed system fingerprint")
+	}
+	system.installed[p.ID] = p.ClientCertificateFingerprint
+	m.profiles[0].ClientCertificateFingerprint = ""
+	if m.Connect(ctx, p.ID) == nil {
+		t.Fatal("accepted revoked identity")
+	}
+	m.profiles[0] = p
+	control.issueError = &RuntimeHTTPError{StatusCode: 403}
+	if err := m.Check(ctx); !errors.Is(err, control.issueError) || m.Connect(ctx, p.ID) == nil {
+		t.Fatal("renewal denial did not revoke fallback", err)
+	}
+	control.issueError = syscall.ECONNRESET
+	if err := m.Check(ctx); !errors.Is(err, control.issueError) || m.Connect(ctx, p.ID) != nil {
+		t.Fatal("expected fallback before expiry", err)
+	}
+	now = control.certificate.ExpiresAt
+	if m.Connect(ctx, p.ID) == nil {
+		t.Fatal("accepted expired identity")
+	}
+}
+
+func TestAdmissionCheckReplacesExpiredPendingCertificate(t *testing.T) {
+	m, control, _, profile := admissionFixture(t)
+	if err := m.Prepare(t.Context(), AdmissionInput{ProfileID: profile.ID, AdapterID: "wifi-1"}); err != nil {
+		t.Fatal(err)
+	}
+	first := m.state.Pending.RequestID
+	m.state.Pending.Certificate.ExpiresAt = m.now().Add(-time.Minute)
+	if err := m.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(control.issueRequests) != 2 || m.state.Pending == nil || m.state.Pending.RequestID == first {
+		t.Fatal("expired pending certificate blocked reissue")
+	}
+}
+
+func TestAdmissionBackgroundCheckResumesPendingRenewal(t *testing.T) {
+	ctx := context.Background()
+	manager, control, system, profile := admissionFixture(t)
+	if err := manager.Prepare(ctx, AdmissionInput{ProfileID: profile.ID, AdapterID: "wifi-1"}); err != nil {
+		t.Fatal(err)
+	}
+	system.installed[profile.ID] = control.certificate.Fingerprint
+	if err := manager.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	future := start.Add(22*time.Hour + 30*time.Minute)
+	manager.now = func() time.Time { return future }
+	replacement, csr, _ := eapCertificateFixture(t, func(c *x509.Certificate) { c.NotAfter = start.UTC().Truncate(time.Second).Add(46 * time.Hour) })
+	control.certificate, system.csr = replacement, csr
+	if err := manager.Observe(&AdmissionConfiguration{Profiles: []AdmissionProfile{profile}, RestrictionEpoch: 2}, future.Add(time.Minute), future); err != nil {
+		t.Fatal(err)
+	}
+	control.issueError = errors.New("temporary renewal transport failure")
+	if err := manager.Check(ctx); !errors.Is(err, control.issueError) || manager.diagnostic != "certificate_renewal_failed" {
+		t.Fatalf("renewal failure = %v (%s)", err, manager.diagnostic)
+	}
+	if manager.state.Pending == nil {
+		t.Fatal("renewal attempt was not retained")
+	}
+	requestID := manager.state.Pending.RequestID
+	control.issueError = nil
+	system.stageErr = errors.New("system temporarily unavailable")
+	if err := manager.Check(ctx); !errors.Is(err, system.stageErr) || manager.diagnostic != "certificate_installation_required" {
+		t.Fatalf("installation failure = %v (%s)", err, manager.diagnostic)
+	}
+	if !slices.Equal(control.issueRequests[1:], []string{requestID, requestID}) {
+		t.Fatalf("renewal changed its request: %v", control.issueRequests)
+	}
+	system.stageErr = nil
+	if err := manager.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(system.staged) != 2 || len(control.issueRequests) != 3 || control.activations != 1 {
+		t.Fatalf("staging retry issued or activated before readback: %+v", control)
+	}
+	system.installed[profile.ID] = replacement.Fingerprint
+	if err := manager.Check(ctx); err != nil || control.activations != 2 || manager.state.Active.RequestID != requestID {
+		t.Fatalf("installed renewal failed to activate: %v", err)
+	}
 }
 func (system *fakeEAPSystem) Readback(_ context.Context, _ string, profile AdmissionProfile, certificate EAPCertificateResult, _ EAPAdapter) error {
 	if system.readbackErr != nil {
