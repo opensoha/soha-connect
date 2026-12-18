@@ -125,7 +125,7 @@ func (manager *Manager) vpnPathsDisconnected() bool {
 func physicalUplinkFingerprint(routes []nativeRoute) string {
 	var values []string
 	for _, family := range []int{32, 128} {
-		var best uint32 = ^uint32(0)
+		best := ^uint32(0)
 		var exits []string
 		for _, r := range routes {
 			if r.Interface.Kind != "physical" || r.Destination.Bits() != 0 || r.Destination.Addr().BitLen() != family || r.Metric > best {
