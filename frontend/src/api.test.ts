@@ -5,6 +5,8 @@ import {
   buildWebSpaceURL,
   changePassword,
   createNetworkAccessGrant,
+  createVPNIntent,
+  vpnIntentValid,
   getBootstrap,
   getNetworkAdmissionChoices,
   getNetworkConnectionOptions,
@@ -55,6 +57,22 @@ describe('API transport', () => {
     setAccessToken(null)
     setSessionListener(null)
     vi.unstubAllGlobals()
+  })
+
+  it.each([-130_000, 130_000])('uses the server clock for VPN authorization with %i ms skew', async skew => {
+    const server = Date.parse('2026-12-17T09:00:00Z')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(server + skew)
+    try {
+      const data = { intentId: 'fixture', token: 'fixture', expiresAt: new Date(server + 120_000).toISOString() }
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data }, 200, { Date: new Date(server).toUTCString() })))
+      const intent = await createVPNIntent({ deviceId: 'device', profileId: 'vpn', selection: 'auto' })
+      expect(intent.expiresAt).toBe(data.expiresAt)
+      expect(vpnIntentValid(intent)).toBe(true)
+      clock.mockReturnValue(server + skew + 119_000)
+      expect(vpnIntentValid(intent)).toBe(false)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it.each([200, 401])('rejects a late response from a previous server (%i)', async (status) => {

@@ -946,17 +946,30 @@ export async function getVPNConnectionOptions(
 }
 export async function createVPNIntent(
   input: NetworkVPNConnectionIntentInput,
-): Promise<NetworkVPNConnectionIntentSecret> {
-  const data = envelopeData(
-    await request("/network-access/vpn/connection-intents", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  );
+): Promise<NetworkVPNConnectionIntentSecret & { localExpiresAt?: number }> {
+  const startedAt = Date.now();
+  const response = await requestResponse("/network-access/vpn/connection-intents", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  const data = envelopeData(await readPayload(response));
   if (!isRecord(data) || !hasStrings(data, ["intentId", "token", "expiresAt"]))
     throw contractError();
-  return data as unknown as NetworkVPNConnectionIntentSecret;
+  const intent = data as unknown as NetworkVPNConnectionIntentSecret;
+  const expiresAt = Date.parse(intent.expiresAt);
+  if (!Number.isFinite(expiresAt)) throw contractError();
+  const serverTime = Date.parse(response.headers.get("Date") ?? "");
+  // HTTP dates truncate milliseconds. Include transport time in the safety margin.
+  const localExpiresAt = Number.isFinite(serverTime)
+    ? startedAt + Math.min(120_000, expiresAt - serverTime - 1_000)
+    : Math.min(startedAt + 120_000, expiresAt);
+  return { ...intent, localExpiresAt };
 }
+
+export function vpnIntentValid(intent: Awaited<ReturnType<typeof createVPNIntent>>) {
+  return (intent.localExpiresAt ?? Date.parse(intent.expiresAt)) > Date.now();
+}
+
 export async function getVPNCurrentConnection(
   deviceId: string,
 ): Promise<NetworkVPNConnectionView | null> {

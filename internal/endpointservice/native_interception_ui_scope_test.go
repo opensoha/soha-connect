@@ -330,7 +330,8 @@ type nativeSubscriptionWGFixture struct{ fakeConfigurationExecutor }
 func (w *nativeSubscriptionWGFixture) Verify(context.Context, ConfigurationDesired, time.Time) ApplyOutcome {
 	return w.outcome
 }
-func TestNativeUIScopeAppSubscriptionEnableACKAndRestore(t *testing.T) {
+func activeNativeSubscription(t *testing.T) (*CoordinatedExecutor, *nativeTestPlatform, NativePeer, *nativeSubscriptionFixture, ConfigurationDesired, MihomoConfiguration, InterceptionStatus) {
+	t.Helper()
 	e, p, peer := nativeTestExecutor(t)
 	r := &nativeSubscriptionFixture{fakeMihomoRuntime: fakeMihomoRuntime{proxies: []string{"edge-a", "edge-b"}}}
 	e.mihomo = r
@@ -366,6 +367,55 @@ func TestNativeUIScopeAppSubscriptionEnableACKAndRestore(t *testing.T) {
 	if active.Status != "applied" || active.ReadbackHash != before.ReadbackHash {
 		t.Fatal("Native changed immutable Core ACK", before, active)
 	}
+	return e, p, peer, r, desired, original, status
+}
+
+func TestNativeReloadFailureRequiresVerifiedRetry(t *testing.T) {
+	e, p, _, r, desired, _, _ := activeNativeSubscription(t)
+	r.applyErrOnce = errors.New("injected apply failure")
+	if err := e.reapplyProxy(t.Context(), *desired.Mihomo); err == nil {
+		t.Fatal("reload succeeded")
+	}
+	view := e.LocalProxyInterception()
+	if view.State != interceptionFailed || view.ReasonCode != "native_reload_failed" || !view.DesiredSystemProxy || view.SystemProxy || view.CleanupPending || view.Capabilities.SystemProxy || e.native.session != nil || e.native.journal.Request.SystemProxy || p.restores != 1 {
+		t.Fatal(view)
+	}
+	retry := InterceptionIntent{RequestID: "retry-reload", ExpectedGeneration: view.Generation, SystemProxy: true}
+	if _, err := e.SetInterception(t.Context(), nativeScopePeer(e.native), retry); err == nil || p.writes != 1 {
+		t.Fatal("replayed inactive policy")
+	}
+	if err := e.reapplyProxy(t.Context(), *desired.Mihomo); err != nil {
+		t.Fatal(err)
+	}
+	if p.writes != 1 || !e.LocalProxyInterception().Capabilities.SystemProxy {
+		t.Fatal("expected explicit retry after verified reload")
+	}
+	if restored, err := e.SetInterception(t.Context(), nativeScopePeer(e.native), retry); err != nil || !restored.SystemProxy || restored.ReasonCode != "" {
+		t.Fatal(restored, err)
+	}
+}
+
+func TestNativeReactivationFailurePreservesTargetAndClearsOnLogout(t *testing.T) {
+	e, p, _, _, desired, _, _ := activeNativeSubscription(t)
+	p.unknown = true
+	if err := e.reapplyProxy(t.Context(), *desired.Mihomo); err == nil {
+		t.Fatal("expected activation failure")
+	}
+	view := e.LocalProxyInterception()
+	if !view.DesiredSystemProxy || view.SystemProxy || view.ReasonCode != "native_reload_failed" || view.CleanupPending {
+		t.Fatal(view)
+	}
+	scope := e.native.uiScope
+	scope.Generation++
+	scope.Authenticated = false
+	if view, err := e.SetNativeUIScope(t.Context(), nativeScopePeer(e.native), scope); err != nil || view.DesiredSystemProxy || view.State != interceptionInactive {
+		t.Fatal(view, err)
+	}
+}
+
+func TestNativeUIScopeAppSubscriptionEnableACKAndRestore(t *testing.T) {
+	e, p, peer, r, desired, original, status := activeNativeSubscription(t)
+	c, subscription := *desired.Mihomo, r.expectedURL
 	// The real public selection entry keeps Native active and advances only
 	// the authorized selection, preserving the immutable source/profile.
 	if selected, err := e.SelectMihomoApp(context.Background(), "edge-a"); err != nil || selected.SelectedProxy != "edge-a" {

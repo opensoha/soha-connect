@@ -136,6 +136,10 @@ func (e *CoordinatedExecutor) SetNativeUIScope(ctx context.Context, peer NativeP
 	n.uiLease.Store(until.UnixNano())
 	lease := &n.uiLease
 	time.AfterFunc(time.Until(until), func() { n.guard.expireUIScope(lease) })
+	if n.status.ReasonCode == "native_reload_failed" && (identityChanged || expired || !scope.Authenticated) {
+		n.status.DesiredSystemProxy, n.status.DesiredTUN = false, false
+		n.status.State, n.status.ReasonCode = interceptionInactive, ""
+	}
 	if mustPause || hasNative && n.uiScopeReason(n.base) != "" {
 		n.guard.set(nil, true)
 		if n.journal.Request.SystemProxy || n.journal.Request.TUN {
@@ -163,6 +167,9 @@ func (e *CoordinatedExecutor) SetNativeUIScope(ctx context.Context, peer NativeP
 func (e *CoordinatedExecutor) nativeStatusLocked() InterceptionStatus {
 	n := e.native
 	view := n.status
+	if view.ReasonCode == "native_reload_failed" && (!e.mihomoActive || e.previousMihomo == nil || !e.previousMihomo.Configuration.EnforcementUntil.After(time.Now())) {
+		view.Capabilities = InterceptionCapabilities{ReasonCode: "native_reload_failed"}
+	}
 	if view.Capabilities.SystemProxy || view.Capabilities.TUN {
 		if reason := n.uiScopeReason(n.base); reason != "" {
 			view.Capabilities = InterceptionCapabilities{ReasonCode: reason}

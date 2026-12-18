@@ -424,17 +424,7 @@ func (p *darwinNativePlatform) snapshot(ctx context.Context, s nativeSession, re
 	if snap.PrimaryServiceID == "" {
 		return snap, errDarwinNative
 	}
-	// An Ethernet-looking VPN is not physical without a matching public SC interface type.
-	for i := range interfaces {
-		if interfaces[i].Kind == "physical" {
-			interfaces[i].Kind = "unknown"
-			for _, svc := range network.Services {
-				if svc.Interface == interfaces[i].Name && (svc.Type == "Ethernet" || svc.Type == "IEEE80211") {
-					interfaces[i].Kind = "physical"
-				}
-			}
-		}
-	}
+	verifyDarwinPhysicalInterfaces(interfaces, network)
 	snap.Interfaces = interfaces
 	snap.Routes, err = p.calls.routes(interfaces)
 	if err != nil {
@@ -1075,4 +1065,18 @@ func darwinNativeFlushCommand(ctx context.Context, path string, args ...string) 
 	cmd := exec.CommandContext(ctx, path, args...)
 	// Nil standard streams are connected to the null device by os/exec.
 	return cmd.Run()
+}
+
+func verifyDarwinPhysicalInterfaces(interfaces []nativeInterface, network darwinNativeNetwork) {
+	// An Ethernet-looking VPN is not physical without a matching public SC interface type.
+	for i := range interfaces {
+		if interfaces[i].Kind == "physical" {
+			interfaces[i].Kind = "unknown"
+			for _, svc := range network.Services {
+				if svc.Interface == interfaces[i].Name && (svc.Type == "Ethernet" || svc.Type == "IEEE80211") {
+					interfaces[i].Kind = "physical"
+				}
+			}
+		}
+	}
 }

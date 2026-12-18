@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -358,8 +360,13 @@ func (manager *AdmissionManager) ensureIdentity(ctx context.Context, subjectID s
 		if err != nil {
 			var transport net.Error
 			var response *RuntimeHTTPError
-			if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &transport) && transport.Timeout() ||
-				errors.As(err, &response) && (response.StatusCode == 429 || response.StatusCode >= 500 && response.StatusCode <= 599) {
+			retryable := errors.As(err, &transport) && transport.Timeout() ||
+				errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ECONNRESET) ||
+				errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+			if errors.As(err, &response) {
+				retryable = response.StatusCode == 429 || response.StatusCode >= 500 && response.StatusCode <= 599
+			}
+			if retryable && !errors.Is(err, ErrEAPCertificateStale) && !errors.Is(err, context.Canceled) {
 				manager.retryableIssue = pending.RequestID
 			}
 			if errors.Is(err, ErrEAPCertificateStale) {

@@ -277,6 +277,52 @@ describe('managed VPN recovery', () => {
     expect(useAppStore.getState().vpnRecovery?.sessionId).toBe(connected.sessionId)
   })
 
+  it('reports both the switch error and the failure to verify the previous route', async () => {
+    vi.mocked(disconnectNetwork).mockResolvedValueOnce(disconnected)
+    vi.mocked(connectNetwork).mockRejectedValueOnce(new Error('switch failed first'))
+    await switchEntrance(() => vi.mocked(getNetworkStatus).mockRejectedValueOnce(new Error('status read failed second')))
+    expect(container.textContent).toContain('switch failed first')
+    expect(container.textContent).toContain('status read failed second')
+  })
+
+  it('uses only fresh authorization to restore the previous route after slow cleanup', async () => {
+    const cleanup = deferred<NetworkServiceStatus>()
+    vi.mocked(createVPNIntent).mockResolvedValueOnce({ ...intent, token: 'expired', expiresAt: new Date(Date.now() + 2000).toISOString() })
+    vi.mocked(disconnectNetwork).mockReturnValueOnce(cleanup.promise)
+    vi.mocked(connectNetwork).mockResolvedValueOnce(connected)
+    await switchEntrance(() => vi.mocked(getNetworkStatus).mockResolvedValue(disconnected))
+    expect(disconnectNetwork).toHaveBeenCalledOnce()
+    await flush(3000)
+    await act(async () => cleanup.resolve(disconnected))
+    await flush()
+    expect(createVPNIntent).toHaveBeenCalledTimes(2)
+    expect(createVPNIntent).toHaveBeenLastCalledWith({ deviceId: connected.deviceId, profileId: connected.profileId, selection: 'auto' })
+    expect(connectNetwork).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ intentToken: intent.token }))
+    expect(container.textContent).toContain('连接授权已过期')
+  })
+
+  it('shows an offline error during cleanup and leaves the previous route selected for manual reconnect', async () => {
+    const cleanup = deferred<NetworkServiceStatus>()
+    vi.mocked(disconnectNetwork).mockReturnValueOnce(cleanup.promise)
+    await switchEntrance(() => vi.mocked(getNetworkStatus).mockResolvedValue(disconnected))
+    await act(async () => onlineManager.setOnline(false))
+    await act(async () => cleanup.resolve(disconnected))
+    await flush()
+    expect(connectNetwork).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('网络已离线')
+    expect(container.querySelector('.vpn-auto-badge')).toBeTruthy()
+    await act(async () => onlineManager.setOnline(true))
+    await flush()
+    expect(createVPNIntent).toHaveBeenCalledOnce()
+  })
+
+  it('does not forward an expired automatic recovery grant', async () => {
+    vi.mocked(createVPNIntent).mockResolvedValueOnce({ ...intent, expiresAt: new Date().toISOString() })
+    await updateStatus(disconnected)
+    expect(createVPNIntent).toHaveBeenCalledOnce()
+    expect(connectNetwork).not.toHaveBeenCalled()
+  })
+
   it('stops a manual switch after sign-out starts during native cleanup', async () => {
     const cleanup = deferred<NetworkServiceStatus>()
     vi.mocked(disconnectNetwork).mockReturnValue(cleanup.promise)

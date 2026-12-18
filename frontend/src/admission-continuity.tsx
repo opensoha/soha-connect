@@ -81,32 +81,40 @@ export function AdmissionContinuity() {
           attempts = 0;
         }
         const cached = client.getQueryState<NetworkConnectionOptions>(optionsKey);
-        const fetchOptions = (staleTime: number) => client.fetchQuery({
-          queryKey: optionsKey,
-          queryFn: () => getNetworkAdmissionChoices(device),
-          staleTime,
-          networkMode: "always",
-          retry: false,
-        });
         if (link.connected) {
-          if (!link.openWifiSsid && onlineManager.isOnline()) await fetchOptions(offlineWindow / 2);
+          if (!link.openWifiSsid && onlineManager.isOnline()) {
+            await client.fetchQuery({
+              queryKey: optionsKey,
+              queryFn: () => getNetworkAdmissionChoices(device),
+              staleTime: offlineWindow / 2,
+              networkMode: "always",
+              retry: false,
+            });
+          }
           return;
         }
-        if (attempts >= maxAttempts || now - lastAttempt < 10_000) return;
-        let offline = !onlineManager.isOnline() || !navigator.onLine;
-        let transportFailure: unknown;
-        let authorized = cached?.data;
+        if (attempts >= maxAttempts || now - lastAttempt < 10_000 || (cached && cached.fetchStatus !== "idle")) return;
+        const authority = () => client.getQueryState<NetworkConnectionOptions>(optionsKey);
+        const sameSession = () => isCurrent() && accessToken === useAppStore.getState().session?.accessToken;
+        let offline = !onlineManager.isOnline();
         if (!offline) {
+          // A transport failure must not invalidate or refresh the last confirmed policy.
           try {
-            authorized = await fetchOptions(0);
+            const fresh = await getNetworkAdmissionChoices(device);
+            if (!sameSession() || authority() !== cached) return;
+            client.setQueryData(optionsKey, fresh);
           } catch (error) {
-            if (!networkUnavailable(error)) return;
-            transportFailure = error;
+            if (!sameSession() || authority() !== cached) return;
+            if (!networkUnavailable(error)) {
+              await client.invalidateQueries({ queryKey: optionsKey, exact: true, refetchType: "none" });
+              return;
+            }
             offline = true;
           }
         }
-        if (!authorized || (offline && (cached?.status !== "success" || cached.isInvalidated))) return;
-        if (!isCurrent()) return;
+        const authorization = authority();
+        if (!sameSession() || authorization?.status !== "success" || authorization.isInvalidated || !authorization.data) return;
+        const authorized = authorization.data;
         const candidates = authorized.items.filter((option) =>
           option.accessNetworkId && preference.autoConnect.includes(option.accessNetworkId) &&
           (!offline || (!option.strictOnline && option.policyVersion > 0)) && canAutoConnect(option, link),
@@ -123,20 +131,13 @@ export function AdmissionContinuity() {
         if (!target || !profileId) return;
         const current = await getNetworkLinkStatus();
         const currentAdmission = client.getQueryState<AdmissionStatus>(admissionKey);
-        const currentAuthority = client.getQueryState<NetworkConnectionOptions>(optionsKey);
-        if (offline && (!cached || !locallyAuthorized(state, cached.dataUpdatedAt) || !currentAuthority ||
-          currentAuthority.data !== cached.data || currentAuthority.dataUpdatedAt !== cached.dataUpdatedAt ||
-          currentAuthority.fetchStatus !== "idle" ||
-          (transportFailure ? currentAuthority.error !== transportFailure : currentAuthority.status !== "success" || currentAuthority.isInvalidated))) return;
-        const approved = (offline || currentAuthority?.status === "success") && currentAuthority?.data?.items.find((option) =>
-          option.accessNetworkId === profileId && option.siteId === target.siteId && option.ssid === target.ssid,
-        );
-        if (!isCurrent() || accessToken !== useAppStore.getState().session?.accessToken ||
+        if (authority() !== authorization || (offline && !locallyAuthorized(state, authorization.dataUpdatedAt))) return;
+        if (!sameSession() ||
           manualRevision !== revision || client.isMutating({ mutationKey: operationKey }) ||
           (currentAdmission !== initialAdmission && currentAdmission &&
             (currentAdmission.status !== "success" || !currentAdmission.data || !installedTLS(target, currentAdmission.data))) ||
           !readNetworkChoicePreferences(scope).autoConnect.includes(profileId) ||
-          !approved || approved.policyVersion !== target.policyVersion || (offline && approved.strictOnline) || !canAutoConnect(approved, current)) return;
+          !canAutoConnect(target, current)) return;
         attempts++;
         lastAttempt = Date.now();
         const result = await runAdmissionAction("connect", { profileId });

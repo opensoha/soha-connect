@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, createVPNIntent } from '@/api'
+import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError, createVPNIntent, vpnIntentValid } from '@/api'
 import { connectNetwork, getNetworkStatus, HostError } from '@/native/host'
 import { networkChoiceScope } from '@/network-choice-preferences'
 import { useAppStore, type VPNRecoveryPlan } from '@/store'
@@ -100,6 +100,9 @@ export function VPNRecovery() {
         ...(attempt.selection === 'auto' ? {} : { gatewayId: attempt.selection }),
       })
       if (!canSubmit()) return
+      if (!onlineManager.isOnline() || !navigator.onLine || !vpnIntentValid(intent)) {
+        throw new ApiError(0, 'network_error', 'VPN authorization unavailable')
+      }
 
       return connectNetwork({
         intentId: intent.intentId,

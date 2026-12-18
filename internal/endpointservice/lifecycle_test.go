@@ -262,6 +262,8 @@ func TestPhysicalUplinkFingerprint(t *testing.T) {
 	fingerprint := physicalUplinkFingerprint([]nativeRoute{a, b})
 	tunnel := a
 	tunnel.Interface.Kind = "tunnel"
+	tunnel.Interface.Index = 99
+	tunnel.Interface.Name = "utun99"
 	tunnel.Metric = 1
 	if physicalUplinkFingerprint([]nativeRoute{tunnel, b, a}) != fingerprint {
 		t.Fatal("tunnel changed physical exit")

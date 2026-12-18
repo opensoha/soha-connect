@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -299,6 +300,7 @@ func (c *MihomoController) installSOCKSBridges(g *mihomoEgress, configuration *M
 	if err != nil {
 		return err
 	}
+	configuration.BootstrapNodes = slices.Clone(configuration.BootstrapNodes)
 	for i, node := range configuration.BootstrapNodes {
 		if node["type"] != "socks5" || node["udp"] != true {
 			continue

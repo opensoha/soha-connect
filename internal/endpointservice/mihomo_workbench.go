@@ -165,11 +165,18 @@ func (e *CoordinatedExecutor) reapplyProxy(ctx context.Context, c MihomoConfigur
 		if err := e.restoreNativeWithSessionLocked(ctx, false, true); err != nil {
 			return err
 		}
-		if err := e.reloadProxyEngine(ctx, c, state); err != nil {
-			_ = peer.session.Close()
-			return err
+		err := e.reloadProxyEngine(ctx, c, state)
+		if err != nil {
+			err = errors.Join(err, peer.session.Close())
+		} else {
+			_, err = e.setInterceptionLocked(ctx, peer, intent)
 		}
-		_, err := e.setInterceptionLocked(ctx, peer, intent)
+		if err != nil && !n.status.CleanupPending && n.session == nil {
+			// Only keep the target for explicit retry. The durable journal must remain stopped.
+			n.status.DesiredSystemProxy, n.status.DesiredTUN = intent.SystemProxy, intent.TUN
+			n.status.State, n.status.ReasonCode = interceptionFailed, "native_reload_failed"
+			n.status.ObservedAt = time.Now().UTC()
+		}
 		return err
 	}
 	return e.reloadProxyEngine(ctx, c, state)

@@ -329,3 +329,19 @@ func TestMihomoSOCKSBridgePrivateRenderReadbackAndTLSChoice(t *testing.T) {
 		t.Fatal("source TLS verification/SNI/ALPN changed", err)
 	}
 }
+
+func TestSOCKSBridgePreservesProtectedUpstream(t *testing.T) {
+	c := &MihomoController{}
+	g := &mihomoEgress{}
+	g.until.Store(time.Now().Add(time.Minute).UnixNano())
+	defer g.closeBridges()
+	caller := managedMihomoConfiguration(9090)
+	caller.BootstrapNodes = []map[string]any{{"name": "node-a", "type": "socks5", "server": "8.8.8.8", "port": 1080, "udp": true}}
+	local := caller
+	if err := c.installSOCKSBridges(g, &local); err != nil {
+		t.Fatal(err)
+	}
+	if caller.BootstrapNodes[0]["server"] != "8.8.8.8" || local.BootstrapNodes[0]["server"] != "127.0.0.1" {
+		t.Fatal("bridge must preserve the upstream address for VPN route protection")
+	}
+}

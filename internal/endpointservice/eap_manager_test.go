@@ -7,10 +7,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -75,15 +77,17 @@ func TestAdmissionRenewalFallbackRequiresConfirmedActiveIdentity(t *testing.T) {
 	if err := m.Observe(&AdmissionConfiguration{Profiles: []AdmissionProfile{p}, RestrictionEpoch: 2}, now.Add(time.Hour), now); err != nil {
 		t.Fatal(err)
 	}
-	control.issueError = context.DeadlineExceeded
-	if err := m.Check(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal(err)
-	}
-	if status, err := m.Status(ctx); err != nil || status.Profiles[0].State != "installed" {
-		t.Fatal(status, err)
-	}
-	if err := m.Connect(ctx, p.ID); err != nil {
-		t.Fatal(err)
+	for _, issueErr := range []error{context.DeadlineExceeded, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}, syscall.ECONNREFUSED, io.EOF, io.ErrUnexpectedEOF} {
+		control.issueError = issueErr
+		if err := m.Check(ctx); !errors.Is(err, issueErr) {
+			t.Fatal(err)
+		}
+		if status, err := m.Status(ctx); err != nil || status.Profiles[0].State != "installed" {
+			t.Fatal(status, err)
+		}
+		if err := m.Connect(ctx, p.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	system.installed[p.ID] = "changed"
 	if m.Connect(ctx, p.ID) == nil {
@@ -95,6 +99,14 @@ func TestAdmissionRenewalFallbackRequiresConfirmedActiveIdentity(t *testing.T) {
 		t.Fatal("accepted revoked identity")
 	}
 	m.profiles[0] = p
+	control.issueError = &RuntimeHTTPError{StatusCode: 403}
+	if err := m.Check(ctx); !errors.Is(err, control.issueError) || m.Connect(ctx, p.ID) == nil {
+		t.Fatal("renewal denial did not revoke fallback", err)
+	}
+	control.issueError = syscall.ECONNRESET
+	if err := m.Check(ctx); !errors.Is(err, control.issueError) || m.Connect(ctx, p.ID) != nil {
+		t.Fatal("expected fallback before expiry", err)
+	}
 	now = control.certificate.ExpiresAt
 	if m.Connect(ctx, p.ID) == nil {
 		t.Fatal("accepted expired identity")

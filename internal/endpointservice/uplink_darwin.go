@@ -9,6 +9,11 @@ func uplinkFingerprint() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	network, err := darwinNativeNetworkRead()
+	if err != nil {
+		return "", err
+	}
+	verifyDarwinPhysicalInterfaces(adapters, network)
 	routes, err := darwinNativeRoutes(adapters)
 	if err != nil {
 		return "", err

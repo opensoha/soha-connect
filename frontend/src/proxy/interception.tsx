@@ -13,7 +13,9 @@ export function InterceptionPanel({scopeKey = "local", hideTitle = false}:{scope
  const [pending,setPending] = useState<{systemProxy:boolean;tun:boolean}|null>(null)
  const d = query.data
  const transitional = d?.state === 'preparing' || d?.state === 'stopping'
- const recovery = !!d && (d.cleanupPending || ['cleanup_pending','failed','suspended'].includes(d.state))
+ const reloadFailed = d?.state === 'failed' && d.reasonCode === 'native_reload_failed' && !d.cleanupPending && !d.systemProxy && !d.tun
+ const recovery = !!d && !reloadFailed && (d.cleanupPending || ['cleanup_pending','failed','suspended'].includes(d.state))
+ const retryDisabled = !d || (d.desiredSystemProxy && !d.capabilities.systemProxy) || (d.desiredTUN && !d.capabilities.tun)
  const known = !!d && ['inactive','preparing','active','stopping','suspended','cleanup_pending','failed'].includes(d.state)
  const disabled = busy || transitional || !known || !d || query.isError || query.isFetching
  async function apply(systemProxy:boolean,tun:boolean) {
@@ -47,6 +49,7 @@ export function InterceptionPanel({scopeKey = "local", hideTitle = false}:{scope
   trusted_native_ui_unavailable:net.interceptionReasonTrustedNativeUiUnavailable,
   native_interception_not_configured:net.interceptionReasonNativeInterceptionNotConfigured,
   native_journal_unreadable:net.interceptionReasonNativeJournalUnreadable,
+  native_reload_failed:net.interceptionReasonNativeReloadFailed,
   native_apply_failed:net.interceptionReasonNativeApplyFailed,
   native_restore_conflict:net.interceptionReasonNativeRestoreConflict,
   native_session_or_network_changed:net.interceptionReasonNativeSessionOrNetworkChanged,
@@ -75,7 +78,7 @@ export function InterceptionPanel({scopeKey = "local", hideTitle = false}:{scope
  {recovery && <Alert type="warning" showIcon title={net.interceptionRestoreFirst}/>}
  <Space wrap>
  {(recovery || d.desiredSystemProxy || d.desiredTUN || d.systemProxy || d.tun) && <Popconfirm placement="bottomLeft" styles={{root:{maxWidth:'calc(100vw - 32px)'}}} title={net.interceptionDisableConfirm} description={confirmation} onConfirm={()=>apply(false,false)} disabled={disabled}><Button disabled={disabled}>{net.interceptionDisableAndRestore}</Button></Popconfirm>}
- {!recovery && (d.desiredSystemProxy !== d.systemProxy || d.desiredTUN !== d.tun) && <Popconfirm placement="bottomLeft" styles={{root:{maxWidth:'calc(100vw - 32px)'}}} title={net.interceptionRetryConfirm} description={confirmation} onConfirm={()=>apply(d.desiredSystemProxy,d.desiredTUN)} disabled={disabled}><Button disabled={disabled}>{net.interceptionRetryTarget}</Button></Popconfirm>}
+ {!recovery && (d.desiredSystemProxy !== d.systemProxy || d.desiredTUN !== d.tun) && <Popconfirm placement="bottomLeft" styles={{root:{maxWidth:'calc(100vw - 32px)'}}} title={net.interceptionRetryConfirm} description={confirmation} onConfirm={()=>apply(d.desiredSystemProxy,d.desiredTUN)} disabled={disabled || retryDisabled}><Button disabled={disabled || retryDisabled}>{net.interceptionRetryTarget}</Button></Popconfirm>}
  </Space>
  </>}
  <Modal centered open={!!pending} title={net.interceptionChangeConfirm} onCancel={()=>setPending(null)} onOk={()=>pending && apply(pending.systemProxy,pending.tun)} okButtonProps={{disabled}} okText={net.interceptionConfirmChange} cancelText={net.interceptionCancel}>

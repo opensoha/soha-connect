@@ -153,13 +153,72 @@ it.each(["offline", "transport", "strict", "expired", "old", "revoked", "denied"
     } else {
       onlineManager.setOnline(false);
     }
-    await startContinuity();
-    if (scenario === "offline" || scenario === "transport") {
-      await vi.waitFor(() => expect(runAdmissionAction).toHaveBeenCalledExactlyOnceWith("connect", {profileId}));
-    } else {
-      expect(getNetworkLinkStatus).toHaveBeenCalled();
-      expect(runAdmissionAction).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getNetworkLinkStatus).mockImplementation(async () => {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return disconnected;
+      });
+      await startContinuity();
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      const earlyExit = ["strict", "revoked", "denied"].includes(scenario);
+      expect(getNetworkLinkStatus).toHaveBeenCalledTimes(earlyExit ? 1 : 2);
+      expect(getAdmissionStatus).toHaveBeenCalledTimes(earlyExit ? 0 : 1);
+      if (scenario === "offline" || scenario === "transport") {
+        expect(runAdmissionAction).toHaveBeenCalledExactlyOnceWith("connect", {profileId});
+      } else {
+        expect(runAdmissionAction).not.toHaveBeenCalled();
+      }
+      if (!onlineManager.isOnline()) expect(getNetworkAdmissionChoices).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
     }
-    if (!onlineManager.isOnline()) expect(getNetworkAdmissionChoices).not.toHaveBeenCalled();
   },
 );
+
+it.each(["retry", "invalidated", "denied", "revoked", "expired"])("rechecks a failed Wi-Fi association: %s", async scenario => {
+  const key = ["network-connection-options", networkChoiceScope(server, deviceId, userId)];
+  const option = { ...choices().items[0], strictOnline: undefined };
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    client.setQueryData(key, { items: [option], bootstrapNetworks: [] });
+    const until = new Date(now + 120_000).toISOString();
+    vi.mocked(getAdmissionStatus).mockResolvedValue({ ...installed, validUntil: until, certificateUntil: until });
+    vi.mocked(getNetworkAdmissionChoices).mockRejectedValue(Object.assign(new Error(), {code: "network_error"}));
+    vi.mocked(runAdmissionAction).mockRejectedValue(new Error("association failed"));
+    await startContinuity();
+    await vi.waitFor(() => expect(runAdmissionAction).toHaveBeenCalledOnce());
+    if (scenario === "invalidated") await client.invalidateQueries({queryKey: key});
+    if (scenario === "denied") vi.mocked(getNetworkAdmissionChoices).mockRejectedValueOnce(Object.assign(new Error(), { code: "forbidden" }));
+    if (scenario === "revoked") vi.mocked(getNetworkAdmissionChoices).mockResolvedValueOnce({ items: [], bootstrapNetworks: [] });
+    clock.mockReturnValue(now + (scenario === "expired" ? 61_000 : 12_000));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(getNetworkAdmissionChoices).toHaveBeenCalledTimes(2);
+    expect(runAdmissionAction).toHaveBeenCalledTimes(scenario === "retry" ? 2 : 1);
+    if (scenario === "denied" || scenario === "revoked") {
+      onlineManager.setOnline(false);
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(runAdmissionAction).toHaveBeenCalledOnce();
+    }
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("checks Core when only the browser reports offline", async () => {
+  const key = ["network-connection-options", networkChoiceScope(server, deviceId, userId)];
+  client.setQueryData(key, { items: [{ ...choices().items[0], strictOnline: undefined }], bootstrapNetworks: [] });
+  vi.mocked(getNetworkAdmissionChoices).mockResolvedValue({ items: [], bootstrapNetworks: [] });
+  const until = new Date(Date.now() + 60_000).toISOString();
+  vi.mocked(getAdmissionStatus).mockResolvedValue({ ...installed, validUntil: until, certificateUntil: until });
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    await startContinuity();
+    expect(getNetworkAdmissionChoices).toHaveBeenCalledOnce();
+    expect(client.getQueryData(key)).toMatchObject({ items: [] });
+    expect(runAdmissionAction).not.toHaveBeenCalled();
+  } finally {
+    online.mockRestore();
+  }
+});

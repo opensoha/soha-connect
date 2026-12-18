@@ -68,3 +68,11 @@ it('permits restoration with unavailable capabilities and pending cleanup',async
  await click('OK')
  expect(host.set.mock.calls[0][0]).toMatchObject({systemProxy:false,tun:false})
 })
+it('requires explicit confirmation to retry after a verified reload',async()=>{
+ const c = await mount({...initial,state:'failed',reasonCode:'native_reload_failed',desiredSystemProxy:true})
+ expect(c.textContent).toContain('Takeover stopped')
+ expect(host.set).not.toHaveBeenCalled()
+ await click('Retry target')
+ await click('OK')
+ expect(host.set).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({expectedGeneration:4,systemProxy:true,tun:false}))
+})
