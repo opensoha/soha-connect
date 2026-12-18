@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -488,8 +489,17 @@ func readRuntimeResponseLimit(response *http.Response, expectedStatus, limit int
 		return nil, errors.New("network runtime returned a non-JSON response")
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
-	if err != nil || len(raw) > limit {
+	if len(raw) > limit {
 		return nil, errors.New("network runtime response exceeded the safe limit")
+	}
+	if err != nil {
+		// Preserve transport classification without propagating arbitrary reader details.
+		for _, cause := range []error{io.ErrUnexpectedEOF, syscall.ECONNRESET, context.DeadlineExceeded, context.Canceled} {
+			if errors.Is(err, cause) {
+				return nil, fmt.Errorf("network runtime response interrupted: %w", cause)
+			}
+		}
+		return nil, errors.New("network runtime response read failed")
 	}
 	return raw, nil
 }
