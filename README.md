@@ -6,7 +6,7 @@ Source: [opensoha/soha-connect](https://github.com/opensoha/soha-connect). The e
 
 ## Prerequisites
 
-- Go 1.27.4
+- Go 1.27.5
 
 - Node.js 22.12+ (or a supported 24/26 release) and npm 10+
 - Wails CLI pinned to `v3.0.0-beta.16`
