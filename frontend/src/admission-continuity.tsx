@@ -1,5 +1,5 @@
 import { useLayoutEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { canSwitchToStrictWifi } from "@/admission-continuity-policy";
 import { getNetworkAdmissionChoices } from "@/api";
 import { getAdmissionStatus, getNetworkLinkStatus, runAdmissionAction } from "@/native/host";
@@ -10,6 +10,17 @@ import type { AdmissionStatus, NetworkConnectionOption, NetworkConnectionOptions
 const probeInterval = 5_000;
 const resumeGap = 25_000;
 const maxAttempts = 2;
+const offlineWindow = 60_000;
+
+function networkUnavailable(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "network_error";
+}
+
+function locallyAuthorized(state: AdmissionStatus, updatedAt: number) {
+  const now = Date.now();
+  return now >= updatedAt && now - updatedAt < offlineWindow &&
+    Date.parse(state.validUntil ?? "") > now && Date.parse(state.certificateUntil ?? "") > now;
+}
 
 function canAutoConnect(option: NetworkConnectionOption, link: NetworkLinkStatus) {
   return option.accessMedium === "wifi" && Boolean(option.ssid?.trim()) &&
@@ -69,16 +80,36 @@ export function AdmissionContinuity() {
           wasConnected = link.connected;
           attempts = 0;
         }
-        if (link.connected || attempts >= maxAttempts || now - lastAttempt < 10_000) return;
-        const authorized = await client.fetchQuery({
+        const cached = client.getQueryState<NetworkConnectionOptions>(optionsKey);
+        const fetchOptions = (staleTime: number) => client.fetchQuery({
           queryKey: optionsKey,
           queryFn: () => getNetworkAdmissionChoices(device),
-          staleTime: 0,
+          staleTime,
+          networkMode: "always",
+          retry: false,
         });
+        if (link.connected) {
+          if (!link.openWifiSsid && onlineManager.isOnline()) await fetchOptions(offlineWindow / 2);
+          return;
+        }
+        if (attempts >= maxAttempts || now - lastAttempt < 10_000) return;
+        let offline = !onlineManager.isOnline() || !navigator.onLine;
+        let transportFailure: unknown;
+        let authorized = cached?.data;
+        if (!offline) {
+          try {
+            authorized = await fetchOptions(0);
+          } catch (error) {
+            if (!networkUnavailable(error)) return;
+            transportFailure = error;
+            offline = true;
+          }
+        }
+        if (!authorized || (offline && (cached?.status !== "success" || cached.isInvalidated))) return;
         if (!isCurrent()) return;
         const candidates = authorized.items.filter((option) =>
           option.accessNetworkId && preference.autoConnect.includes(option.accessNetworkId) &&
-          canAutoConnect(option, link),
+          (!offline || (!option.strictOnline && option.policyVersion > 0)) && canAutoConnect(option, link),
         );
         if (candidates.length === 0) return;
         const state = await getAdmissionStatus();
@@ -93,7 +124,11 @@ export function AdmissionContinuity() {
         const current = await getNetworkLinkStatus();
         const currentAdmission = client.getQueryState<AdmissionStatus>(admissionKey);
         const currentAuthority = client.getQueryState<NetworkConnectionOptions>(optionsKey);
-        const approved = currentAuthority?.status === "success" && currentAuthority.data?.items.find((option) =>
+        if (offline && (!cached || !locallyAuthorized(state, cached.dataUpdatedAt) || !currentAuthority ||
+          currentAuthority.data !== cached.data || currentAuthority.dataUpdatedAt !== cached.dataUpdatedAt ||
+          currentAuthority.fetchStatus !== "idle" ||
+          (transportFailure ? currentAuthority.error !== transportFailure : currentAuthority.status !== "success" || currentAuthority.isInvalidated))) return;
+        const approved = (offline || currentAuthority?.status === "success") && currentAuthority?.data?.items.find((option) =>
           option.accessNetworkId === profileId && option.siteId === target.siteId && option.ssid === target.ssid,
         );
         if (!isCurrent() || accessToken !== useAppStore.getState().session?.accessToken ||
@@ -101,7 +136,7 @@ export function AdmissionContinuity() {
           (currentAdmission !== initialAdmission && currentAdmission &&
             (currentAdmission.status !== "success" || !currentAdmission.data || !installedTLS(target, currentAdmission.data))) ||
           !readNetworkChoicePreferences(scope).autoConnect.includes(profileId) ||
-          !approved || !canAutoConnect(approved, current)) return;
+          !approved || approved.policyVersion !== target.policyVersion || (offline && approved.strictOnline) || !canAutoConnect(approved, current)) return;
         attempts++;
         lastAttempt = Date.now();
         const result = await runAdmissionAction("connect", { profileId });

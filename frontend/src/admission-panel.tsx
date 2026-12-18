@@ -2,6 +2,7 @@ import { ApiOutlined, PoweroffOutlined, SettingOutlined, WifiOutlined } from "@a
 import { Alert, App, Button, Checkbox, Empty, Input, Select, Space, Tag } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useAppStore } from "@/store";
 import { useText } from "@/i18n";
 import { useNetworkText } from "@/i18n/network-i18n";
 import {
@@ -68,6 +69,7 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
   notice: ReactNode;
 }) {
   const text = useText();
+  const macOS = useAppStore(state => state.host?.app.platform === "darwin");
   const net = useNetworkText();
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
@@ -384,7 +386,7 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
                 <Tag>{needsPassword ? text.networkAdmissionPasswordMethod : text.networkAdmissionCertificateMethod}</Tag>
               </> : <Tag>{text.networkRadius8021X}</Tag>}
             </div>
-            {selectedChoice && !needsPassword && (
+            {selectedChoice && !needsPassword && (medium === "wifi" || wiredConnectSupported) && (
               <Space wrap>
                 <Checkbox
                   checked={preferences.autoConnect.includes(selectedChoice.key)}
@@ -428,9 +430,12 @@ export function AdmissionPanel({ medium, linkState, link, options, bootstrapNetw
           {text.networkAuthorizedWithoutProfile}
           <ul>{orderedOptions.map((option) => <li key={choiceKey(option)}>{option.networkName || option.ssid || option.siteName}</li>)}</ul>
         </>} /> : null}
+        {medium === "wifi" && linkKnownDisconnected && selectedChoice?.option.strictOnline && <Alert showIcon type="info" description={text.networkAdmissionOnlineHelp} />}
         {selected && !methodSupported ? <Alert showIcon type="info" description={text.networkAdmissionMethodUnsupported} /> : null}
         {systemPasswordPrompt && methodSupported ? <Alert showIcon type="info" description={query.data?.demo ? net.admissionDemoPasswordSimulated : text.networkAdmissionSystemPasswordHelp} /> : null}
-        {selected?.state === "installation_required" ? <Alert showIcon type="info" description={text.networkAdmissionInstallHelp} /> : null}
+        {selected?.state === "installation_required" ? <Alert showIcon type="info" description={macOS && selected.artifactPath
+          ? needsPassword ? text.networkAdmissionPasswordInstallHelp : text.networkAdmissionInstallHelp
+          : text.networkAdmissionPendingHelp} /> : null}
         {selected && selected.state !== "installed" && selected.state !== "action_required" ? <Alert showIcon type="warning" description={text.networkAdmissionTrustHelp} /> : null}
         {medium === "wired" && selected && !needsPassword ? <Alert showIcon type="info" description={text.networkAdmissionWiredHelp} /> : null}
         {diagnostic ? (

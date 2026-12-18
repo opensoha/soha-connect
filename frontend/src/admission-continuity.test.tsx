@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -57,6 +57,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
+  onlineManager.setOnline(true);
   container.remove();
   localStorage.clear();
 });
@@ -138,3 +139,27 @@ it("never prompts for a TTLS password in background recovery", async () => {
   await vi.waitFor(() => expect(getAdmissionStatus).toHaveBeenCalledTimes(1));
   expect(runAdmissionAction).not.toHaveBeenCalled();
 });
+
+it.each(["offline", "transport", "strict", "expired", "old", "revoked", "denied", "certificate"])(
+  "limits single-adapter recovery to fresh non-strict authorization: %s", async scenario => {
+    const option = choices().items[0];
+    const key = ["network-connection-options", networkChoiceScope(server,deviceId,userId)];
+    const cached = { items: scenario === "revoked" ? [] : [{ ...option, strictOnline: scenario === "strict" ? option.strictOnline : undefined }], bootstrapNetworks: [] };
+    client.setQueryData(key, cached, {updatedAt: Date.now() - (scenario === "old" ? 61_000 : 100)});
+    const expiry = (expired: boolean) => new Date(Date.now() + (expired ? -1000 : 60_000)).toISOString();
+    vi.mocked(getAdmissionStatus).mockResolvedValue({...installed, validUntil: expiry(scenario === "expired"), certificateUntil: expiry(scenario === "certificate")});
+    if (scenario === "transport" || scenario === "denied") {
+      vi.mocked(getNetworkAdmissionChoices).mockRejectedValue(Object.assign(new Error(), { code: scenario === "transport" ? "network_error" : "forbidden" }));
+    } else {
+      onlineManager.setOnline(false);
+    }
+    await startContinuity();
+    if (scenario === "offline" || scenario === "transport") {
+      await vi.waitFor(() => expect(runAdmissionAction).toHaveBeenCalledExactlyOnceWith("connect", {profileId}));
+    } else {
+      expect(getNetworkLinkStatus).toHaveBeenCalled();
+      expect(runAdmissionAction).not.toHaveBeenCalled();
+    }
+    if (!onlineManager.isOnline()) expect(getNetworkAdmissionChoices).not.toHaveBeenCalled();
+  },
+);

@@ -90,9 +90,6 @@ func (system *DarwinEAPSystem) Remove(ctx context.Context, profile AdmissionProf
 		return err
 	}
 	if admissionMethod(profile) == "ttls" {
-		if err := system.validateAdapter(ctx, adapter); err != nil {
-			return err
-		}
 		if err := matchDarwinEAPPasswordProfile(installed, profile, system.deviceID, adapter, true); err != nil {
 			return err
 		}

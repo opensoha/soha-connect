@@ -53,7 +53,20 @@ func (s *DarwinEAPSystem) ReadbackPassword(ctx context.Context, id string, p Adm
 }
 
 func matchDarwinEAPPasswordProfile(installed map[string]any, p AdmissionProfile, deviceID string, a EAPAdapter, allowLegacyAutoJoin bool) error {
-	raw, err := renderEAPMobileconfig(p, deviceID, EAPCertificateResult{}, nil, "", a.EthernetPosition, time.Now())
+	if admissionMethod(p) != "ttls" || !identifierPattern.MatchString(deviceID) || !identifierPattern.MatchString(p.ID) || p.AccessMedium != a.Medium {
+		return errors.New("invalid managed password profile identity")
+	}
+	if !allowLegacyAutoJoin {
+		if err := validateAdmissionProfile(p, time.Now()); err != nil {
+			return err
+		}
+	}
+	// Removal compares the stored payload even after the adapter or its trust anchor expires.
+	payload, err := eapMobileconfigPayload(p, deviceID, "", nil, "", a.EthernetPosition)
+	if err != nil {
+		return err
+	}
+	raw, err := marshalEAPMobileconfig(payload)
 	if err != nil {
 		return err
 	}

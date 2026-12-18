@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -113,17 +114,18 @@ type eapState struct {
 }
 
 type AdmissionManager struct {
-	mu         sync.Mutex
-	control    EAPControl
-	system     EAPSystem
-	path       string
-	state      eapState
-	profiles   []AdmissionProfile
-	validUntil time.Time
-	observedAt time.Time
-	diagnostic string
-	now        func() time.Time
-	savedState []byte
+	mu             sync.Mutex
+	control        EAPControl
+	system         EAPSystem
+	path           string
+	state          eapState
+	profiles       []AdmissionProfile
+	validUntil     time.Time
+	observedAt     time.Time
+	retryableIssue string
+	diagnostic     string
+	now            func() time.Time
+	savedState     []byte
 }
 
 func NewAdmissionManager(directory, deviceID string, control EAPControl, system EAPSystem) (*AdmissionManager, error) {
@@ -241,7 +243,7 @@ func (manager *AdmissionManager) Status(ctx context.Context) (AdmissionStatus, e
 				if readErr == nil ||
 					(errors.Is(readErr, errEAPVolatileProfileAbsent) && manager.state.Pending == nil && manager.activeCurrent()) {
 					item.State = "installed"
-					if manager.state.Pending != nil {
+					if manager.state.Pending != nil && !manager.renewalFallback() {
 						item.State = "activation_pending"
 					}
 				} else if selection.ArtifactPath == "" {
@@ -351,8 +353,15 @@ func (manager *AdmissionManager) ensureIdentity(ctx context.Context, subjectID s
 		}
 	}
 	if pending.Certificate == nil {
+		manager.retryableIssue = ""
 		certificate, err := manager.control.IssueEAPCertificate(ctx, EAPCertificateRequest{RequestID: pending.RequestID, CSRPEM: pending.CSR}, manager.state.DeviceID, subjectID)
 		if err != nil {
+			var transport net.Error
+			var response *RuntimeHTTPError
+			if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &transport) && transport.Timeout() ||
+				errors.As(err, &response) && (response.StatusCode == 429 || response.StatusCode >= 500 && response.StatusCode <= 599) {
+				manager.retryableIssue = pending.RequestID
+			}
 			if errors.Is(err, ErrEAPCertificateStale) {
 				pending.Stale = true
 				manager.diagnostic = "certificate_prepare_required"
@@ -470,7 +479,7 @@ func (manager *AdmissionManager) Check(ctx context.Context) (checkErr error) {
 		return nil
 	}
 	pending, active := manager.state.Pending, manager.state.Active
-	needsIssue := pending != nil && pending.Certificate == nil
+	needsIssue := pending != nil && (pending.Certificate == nil || !pending.Certificate.ExpiresAt.After(manager.now()))
 	needsRenewal := pending == nil && active != nil && active.Certificate != nil && (!manager.activeCurrent() || !active.Certificate.ExpiresAt.After(manager.now().Add(time.Hour)))
 	if needsIssue || needsRenewal {
 		if err := manager.ensureIdentity(ctx, tlsSubject); err != nil {
@@ -655,11 +664,11 @@ func (manager *AdmissionManager) ConnectInput(ctx context.Context, input Admissi
 		if input.Password != "" {
 			return errors.New("certificate authentication has no password input")
 		}
-		if manager.state.Pending != nil || !manager.activeCurrent() {
+		if !manager.activeCurrent() || selection.Fingerprint != manager.state.Active.Certificate.Fingerprint || manager.state.Pending != nil && !manager.renewalFallback() {
 			return errors.New("EAP identity must be installed and activated before connecting")
 		}
 		if selection.Profile.ID == profileID && eapProfileHash(selection.Profile) == eapProfileHash(profile) {
-			if err := manager.system.Readback(ctx, selection.RequestID, profile, *manager.state.Active.Certificate, selection.Adapter); err != nil && !errors.Is(err, errEAPVolatileProfileAbsent) {
+			if err := manager.system.Readback(ctx, selection.RequestID, profile, *manager.state.Active.Certificate, selection.Adapter); err != nil && (manager.state.Pending != nil || !errors.Is(err, errEAPVolatileProfileAbsent)) {
 				return err
 			}
 			if !manager.validUntil.After(manager.now()) || !manager.activeCurrent() {
@@ -703,8 +712,26 @@ func (manager *AdmissionManager) currentProfile(id string) (AdmissionProfile, er
 	return AdmissionProfile{}, errors.New("EAP profile is no longer authorized")
 }
 
+func (manager *AdmissionManager) renewalFallback() bool {
+	pending := manager.state.Pending
+	if pending == nil || pending.Stale || pending.Certificate != nil || pending.ActivationAnchor != nil || pending.RequestID == "" || pending.RequestID != manager.retryableIssue || !manager.activeCurrent() {
+		return false
+	}
+	// A retry may use only an identity explicitly confirmed by current policy.
+	for _, selection := range manager.state.Selections {
+		if admissionMethod(selection.Profile) == "ttls" {
+			continue
+		}
+		current, err := manager.currentProfile(selection.Profile.ID)
+		if err != nil || current.ClientCertificateFingerprint != manager.state.Active.Certificate.Fingerprint || eapProfileHash(current) != eapProfileHash(selection.Profile) {
+			return false
+		}
+	}
+	return true
+}
+
 func (manager *AdmissionManager) targetCertificate() *EAPCertificateResult {
-	if manager.state.Pending != nil {
+	if manager.state.Pending != nil && !manager.renewalFallback() {
 		return manager.state.Pending.Certificate
 	}
 	if manager.state.Active != nil {

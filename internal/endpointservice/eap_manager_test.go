@@ -59,6 +59,63 @@ func (system *fakeEAPSystem) Stage(_ context.Context, _ string, profile Admissio
 	return EAPStagedProfile{EAPArtifact: EAPArtifact{Path: "/Users/example/Soha-EAP.mobileconfig", SHA256: strings.Repeat("a", 64)}, IdentitySHA256: strings.Repeat("b", 64)}, nil
 }
 
+func TestAdmissionRenewalFallbackRequiresConfirmedActiveIdentity(t *testing.T) {
+	ctx := t.Context()
+	m, control, system, p := admissionFixture(t)
+	if err := m.Prepare(ctx, AdmissionInput{ProfileID: p.ID, AdapterID: "wifi-1"}); err != nil {
+		t.Fatal(err)
+	}
+	system.installed[p.ID] = control.certificate.Fingerprint
+	if err := m.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := control.certificate.ExpiresAt.Add(-30 * time.Minute)
+	m.now = func() time.Time { return now }
+	p.ClientCertificateFingerprint = control.certificate.Fingerprint
+	if err := m.Observe(&AdmissionConfiguration{Profiles: []AdmissionProfile{p}, RestrictionEpoch: 2}, now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	control.issueError = context.DeadlineExceeded
+	if err := m.Check(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if status, err := m.Status(ctx); err != nil || status.Profiles[0].State != "installed" {
+		t.Fatal(status, err)
+	}
+	if err := m.Connect(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	system.installed[p.ID] = "changed"
+	if m.Connect(ctx, p.ID) == nil {
+		t.Fatal("accepted changed system fingerprint")
+	}
+	system.installed[p.ID] = p.ClientCertificateFingerprint
+	m.profiles[0].ClientCertificateFingerprint = ""
+	if m.Connect(ctx, p.ID) == nil {
+		t.Fatal("accepted revoked identity")
+	}
+	m.profiles[0] = p
+	now = control.certificate.ExpiresAt
+	if m.Connect(ctx, p.ID) == nil {
+		t.Fatal("accepted expired identity")
+	}
+}
+
+func TestAdmissionCheckReplacesExpiredPendingCertificate(t *testing.T) {
+	m, control, _, profile := admissionFixture(t)
+	if err := m.Prepare(t.Context(), AdmissionInput{ProfileID: profile.ID, AdapterID: "wifi-1"}); err != nil {
+		t.Fatal(err)
+	}
+	first := m.state.Pending.RequestID
+	m.state.Pending.Certificate.ExpiresAt = m.now().Add(-time.Minute)
+	if err := m.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(control.issueRequests) != 2 || m.state.Pending == nil || m.state.Pending.RequestID == first {
+		t.Fatal("expired pending certificate blocked reissue")
+	}
+}
+
 func TestAdmissionBackgroundCheckResumesPendingRenewal(t *testing.T) {
 	ctx := context.Background()
 	manager, control, system, profile := admissionFixture(t)
