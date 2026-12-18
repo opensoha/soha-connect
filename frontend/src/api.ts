@@ -750,12 +750,12 @@ function normalizePrincipal(value: Record<string, unknown>): Principal {
   };
 }
 
-function isAnnouncement(value: unknown): value is Omit<Announcement, "summary"> & { content?: string; summary?: string } {
+function isAnnouncement(value: unknown): value is Omit<Announcement, "summary"> & { content?: string | null; summary?: string } {
   return (
     isRecord(value) &&
     hasStrings(value, ["id", "title", "level"]) &&
-    (typeof value.content === "string" || (value.content == null && typeof value.summary === "string")) &&
-    (value.publishedAt == null || typeof value.publishedAt === "string") &&
+    (typeof value.content === "string" || ((value.content === null || value.content === undefined) && typeof value.summary === "string")) &&
+    (value.publishedAt === null || value.publishedAt === undefined || typeof value.publishedAt === "string") &&
     typeof value.isRead === "boolean"
   );
 }

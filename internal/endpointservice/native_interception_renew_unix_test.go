@@ -46,36 +46,28 @@ func nativeRenewEcho(t *testing.T, network string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { closeFixture(t, l) })
-		go func() {
-			for {
-				c, err := l.Accept()
-				if err != nil {
-					return
-				}
-				go func() {
-					defer closeFixture(t, c)
-					if _, err := io.Copy(c, c); err != nil && !errors.Is(err, net.ErrClosed) {
-						t.Logf("fixture stream ended: %v", err)
-					}
-				}()
+		serveFixtureTCP(t, l, func(c net.Conn) {
+			if _, err := io.Copy(c, c); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Logf("fixture stream ended: %v", err)
 			}
-		}()
+		})
 		return l.Addr().String()
 	}
 	l, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { closeFixture(t, l) })
+	done := make(chan struct{})
+	t.Cleanup(func() { closeFixture(t, l); <-done })
 	go func() {
+		defer close(done)
 		buf := make([]byte, 64)
 		for {
 			n, a, err := l.ReadFrom(buf)
 			if err != nil {
 				return
 			}
-			if _, err := l.WriteTo(buf[:n], a); err != nil {
+			if _, err := l.WriteTo(buf[:n], a); err != nil && !errors.Is(err, net.ErrClosed) {
 				t.Errorf("fixture l.WriteTo: %v", err)
 			}
 		}

@@ -63,69 +63,99 @@ func fakeEchoSOCKS(t *testing.T, address string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { closeFixture(t, listener) })
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer closeFixture(t, conn)
-				r := bufio.NewReader(conn)
-				header := make([]byte, 2)
-				if _, err = io.ReadFull(r, header); err != nil {
-					return
-				}
-				methods := make([]byte, int(header[1]))
-				if _, err = io.ReadFull(r, methods); err != nil {
-					return
-				}
-				if _, err := conn.Write([]byte{5, 2}); err != nil {
-					t.Errorf("fixture conn.Write: %v", err)
-				}
-				if _, err = io.ReadFull(r, header); err != nil {
-					return
-				}
-				if _, err := io.CopyN(io.Discard, r, int64(header[1])); err != nil {
-					t.Errorf("fixture io.CopyN: %v", err)
-				}
-				length, _ := r.ReadByte()
-				if _, err := io.CopyN(io.Discard, r, int64(length)); err != nil {
-					t.Errorf("fixture io.CopyN: %v", err)
-				}
-				if _, err := conn.Write([]byte{1, 0}); err != nil {
-					t.Errorf("fixture conn.Write: %v", err)
-				}
-				request := make([]byte, 4)
-				if _, err = io.ReadFull(r, request); err != nil {
-					return
-				}
-				count := 0
-				switch request[3] {
-				case 1:
-					count = 4
-				case 4:
-					count = 16
-				case 3:
-					n, _ := r.ReadByte()
-					count = int(n)
-				default:
-					return
-				}
-				if _, err = io.CopyN(io.Discard, r, int64(count+2)); err != nil {
-					return
-				}
-				if _, err := conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 0}); err != nil {
-					t.Errorf("fixture conn.Write: %v", err)
-				}
-				if _, err := io.Copy(conn, r); err != nil && !errors.Is(err, net.ErrClosed) {
-					t.Logf("fixture stream ended: %v", err)
-				}
-			}()
-		}
-	}()
+	serveFixtureTCP(t, listener, echoSOCKS)
 }
+func echoSOCKS(conn net.Conn) {
+	r := bufio.NewReader(conn)
+	header := make([]byte, 2)
+	if _, err := io.ReadFull(r, header); err != nil {
+		return
+	}
+	methods := make([]byte, int(header[1]))
+	if _, err := io.ReadFull(r, methods); err != nil {
+		return
+	}
+	if _, err := conn.Write([]byte{5, 2}); err != nil {
+		return
+	}
+	if _, err := io.ReadFull(r, header); err != nil {
+		return
+	}
+	if _, err := io.CopyN(io.Discard, r, int64(header[1])); err != nil {
+		return
+	}
+	length, err := r.ReadByte()
+	if err != nil {
+		return
+	}
+	if _, err := io.CopyN(io.Discard, r, int64(length)); err != nil {
+		return
+	}
+	if _, err := conn.Write([]byte{1, 0}); err != nil {
+		return
+	}
+	request := make([]byte, 4)
+	if _, err := io.ReadFull(r, request); err != nil {
+		return
+	}
+	count := 0
+	switch request[3] {
+	case 1:
+		count = 4
+	case 4:
+		count = 16
+	case 3:
+		n, err := r.ReadByte()
+		if err != nil {
+			return
+		}
+		count = int(n)
+	default:
+		return
+	}
+	if _, err := io.CopyN(io.Discard, r, int64(count+2)); err != nil {
+		return
+	}
+	if _, err := conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 0}); err != nil {
+		return
+	}
+	_, _ = io.Copy(conn, r)
+}
+func TestFixtureSOCKSInterruptedHandshake(t *testing.T) {
+	var client net.Conn
+	t.Run("partial auth", func(t *testing.T) {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		serveFixtureTCP(t, listener, echoSOCKS)
+		client, err = net.DialTimeout("tcp4", listener.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Write([]byte{5, 1, 2}); err != nil {
+			t.Fatal(err)
+		}
+		var reply [2]byte
+		if _, err := io.ReadFull(client, reply[:]); err != nil || reply != [2]byte{5, 2} {
+			t.Fatalf("method %v: %v", reply, err)
+		}
+		if _, err := client.Write([]byte{1, 4}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if client == nil {
+		return
+	}
+	defer closeFixture(t, client)
+	if _, err := client.Read(make([]byte, 1)); err == nil || isTimeout(err) {
+		t.Fatalf("peer not closed by fixture cleanup: %v", err)
+	}
+}
+
 func gateStream(t *testing.T, port int, node, secret string) (net.Conn, int) {
 	t.Helper()
 	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
@@ -163,21 +193,23 @@ func TestMihomoNarrowKeepsOwnedProcessAndUnaffectedStreams(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC()
 			config := twoNodeBundle(now)
+			startRelay := fixtureStreams(t)
 			relay := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, buffer, err := w.(http.Hijacker).Hijack()
 				if err != nil {
 					return
 				}
-				defer closeFixture(t, conn)
-				if _, err := buffer.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-					t.Errorf("fixture buffer.WriteString: %v", err)
-				}
-				if err := buffer.Flush(); err != nil {
-					t.Errorf("fixture buffer.Flush: %v", err)
-				}
-				if _, err := io.Copy(conn, buffer); err != nil && !errors.Is(err, net.ErrClosed) {
-					t.Logf("fixture stream ended: %v", err)
-				}
+				startRelay(conn, func() {
+					if _, err := buffer.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+						return
+					}
+					if err := buffer.Flush(); err != nil {
+						return
+					}
+					if _, err := io.Copy(conn, buffer); err != nil && !errors.Is(err, net.ErrClosed) {
+						t.Logf("fixture stream ended: %v", err)
+					}
+				})
 			}))
 			defer relay.Close()
 			config.Projection.Endpoints[0].URL = relay.URL

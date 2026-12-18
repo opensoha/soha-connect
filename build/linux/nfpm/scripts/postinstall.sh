@@ -3,11 +3,16 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 if [ -d /sys/kernel/security/apparmor ] &&
-   [ ! -e /etc/apparmor.d/disable/soha-app ] &&
-   [ -f /etc/apparmor.d/soha-app ] &&
-   [ ! -L /etc/apparmor.d/soha-app ] &&
-   command -v apparmor_parser >/dev/null 2>&1; then
-  apparmor_parser -r /etc/apparmor.d/soha-app || exit 1
+   [ ! -e /etc/apparmor.d/disable/soha-app ]; then
+  profile=/etc/apparmor.d/soha-app
+  if [ ! -f "$profile" ] || [ -L "$profile" ]; then
+    echo "Cannot load AppArmor profile soha-app. Restore the regular packaged profile." >&2
+    exit 1
+  elif command -v apparmor_parser >/dev/null 2>&1; then
+    apparmor_parser -r "$profile" || exit 1
+  else
+    echo "Warning: apparmor_parser is unavailable. The soha-app profile was not loaded." >&2
+  fi
 fi
 
 # Update desktop database for .desktop file changes

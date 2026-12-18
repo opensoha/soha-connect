@@ -262,6 +262,34 @@ func TestVerifyWindowsComponentsDetectsHashMismatch(t *testing.T) {
 	}
 }
 
+func TestCertificateAdviceCodes(t *testing.T) {
+	opts := testOptions(t)
+	opts.ServerURL = "://bad"
+	if got := NewDoctor(opts).checkCertificates(t.Context()); got.Code != "certificates_invalid_server" {
+		t.Fatalf("invalid address: %+v", got)
+	}
+	opts = testOptions(t)
+	opts.TLSProbe = func(context.Context, string) (TLSProbeResult, error) {
+		return TLSProbeResult{}, errors.New("handshake failed")
+	}
+	if got := NewDoctor(opts).checkCertificates(t.Context()); got.Code != "certificates_tls_failed" {
+		t.Fatalf("failed handshake: %+v", got)
+	}
+	opts = testOptions(t)
+	opts.AdmissionStatus = func(context.Context) (endpointservice.AdmissionStatus, error) {
+		return endpointservice.AdmissionStatus{Supported: true, CertificateUntil: time.Now().Add(7 * 24 * time.Hour)}, nil
+	}
+	if got := NewDoctor(opts).checkCertificates(t.Context()); got.Code != "certificates_admission_expiring" {
+		t.Fatalf("local certificate: %+v", got)
+	}
+	opts.TLSProbe = func(context.Context, string) (TLSProbeResult, error) {
+		return TLSProbeResult{Checked: true, DaysRemaining: 10}, nil
+	}
+	if got := NewDoctor(opts).checkCertificates(t.Context()); got.Code != "certificates_expiring" {
+		t.Fatalf("server certificate first: %+v", got)
+	}
+}
+
 func TestCheckCertificatesExpiredTLS(t *testing.T) {
 	options := testOptions(t)
 	options.TLSProbe = func(context.Context, string) (TLSProbeResult, error) {

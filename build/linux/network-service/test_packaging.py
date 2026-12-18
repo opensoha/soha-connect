@@ -58,6 +58,63 @@ class FakePlatform:
         self.calls.append(("ready-managed" if bootstrap else "ready", pid))
 
 
+class AppArmorScriptTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.profile = self.root / "soha-app"
+        self.profile.write_text("fixture")
+        self.profiles = self.root / "profiles"
+        self.profiles.write_text("soha-app (enforce)\n")
+
+    def run_hook(self, name, action="remove", parser=":"):
+        script = (Path(__file__).resolve().parents[1] / "nfpm" / "scripts" / (name + ".sh")).read_text()
+        script = script.replace("/sys/kernel/security/apparmor", ".").replace("/etc/apparmor.d", ".")
+        script = script.replace("/usr/bin/python3 /usr/share/soha-app/network-service/manage.py uninstall", "echo uninstall")
+        self.assertNotIn("manage.py", script)
+        script = script.replace("update-desktop-database", "update_desktop_database")
+        script = script.replace("update-mime-database", "update_mime_database")
+        mocks = """
+update_desktop_database() { :; }
+update_mime_database() { :; }
+apparmor_parser() { echo "parser $1"; %s; }
+""" % parser
+        return subprocess.run(["sh", "-c", mocks + script, name, action], cwd=self.root,
+                              capture_output=True, text=True, timeout=5)
+
+    def test_load_and_verify_unload(self):
+        installed = self.run_hook("postinstall")
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertIn("parser -r", installed.stdout)
+        removed = self.run_hook("preremove", parser=": > profiles")
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertEqual(removed.stdout.splitlines(), ["uninstall", "parser -R"])
+        self.assertEqual(self.run_hook("preremove").stdout.splitlines(), ["uninstall"])
+
+    def test_invalid_profile_is_rejected_before_service_removal(self):
+        self.profile.unlink()
+        for kind in ("missing", "symlink"):
+            if kind == "symlink":
+                self.profile.symlink_to(self.profiles)
+            for name in ("postinstall", "preremove"):
+                with self.subTest(kind=kind, hook=name):
+                    result = self.run_hook(name)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("AppArmor", result.stderr)
+                    self.assertEqual(result.stdout, "")
+        for action in ("upgrade", "1"):
+            result = self.run_hook("preremove", action)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+
+    def test_parser_failure_and_residual_profile_fail_removal(self):
+        self.assertNotEqual(self.run_hook("preremove", parser="return 1").returncode, 0)
+        result = self.run_hook("preremove")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("still loaded", result.stderr)
+
+
 class PackagingTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

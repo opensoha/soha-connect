@@ -448,7 +448,7 @@ func (doctor *Doctor) checkCertificates(ctx context.Context) CheckItem {
 	target, parseErr := url.Parse(doctor.serverURL)
 	if parseErr != nil || target.Hostname() == "" {
 		item.Status = CheckError
-		item.Code = "certificates_tls_failed"
+		item.Code = "certificates_invalid_server"
 		item.Summary = "The server URL is invalid, so TLS and enrollment state cannot be verified."
 		item.Remediation = "Set a valid Soha Server address, then run the check again."
 		details["error"] = "invalid_server_url"
@@ -502,14 +502,14 @@ func (doctor *Doctor) checkCertificates(ctx context.Context) CheckItem {
 				if days <= 0 {
 					setIssue(CheckError, "certificates_admission_expired", "Renew this device's EAP certificate or enroll the device again, then run the check again.")
 				} else if days < 30 {
-					setIssue(CheckWarning, "certificates_expiring", "Renew this device's EAP certificate before it expires.")
+					setIssue(CheckWarning, "certificates_admission_expiring", "Renew this device's EAP certificate before it expires.")
 				}
 			}
 			actionRequired := false
 			for _, profile := range admission.Profiles {
 				switch profile.State {
 				case "authorization_expired":
-					setIssue(CheckError, "certificates_admission_expired", "Renew this device's EAP authorization or enroll the device again, then run the check again.")
+					setIssue(CheckError, "certificates_authorization_expired", "Renew this device's EAP authorization or enroll the device again, then run the check again.")
 				case "drift", "action_required", "installation_required", "activation_pending":
 					actionRequired = true
 				}
@@ -541,7 +541,7 @@ func (doctor *Doctor) checkCertificates(ctx context.Context) CheckItem {
 			case "revoked", "removed", "recovery_required", "conflict", "rejected", "expired":
 				setIssue(CheckError, "certificates_enrollment_revoked", "Enroll this device again or ask your administrator to restore its network access.")
 			case "", "unavailable":
-				setIssue(CheckWarning, "certificates_enrollment_unavailable", "Complete this device's enrollment, then run the check again.")
+				setIssue(CheckWarning, "certificates_enrollment_required", "Complete this device's enrollment, then run the check again.")
 			default:
 				setIssue(CheckWarning, "certificates_enrollment_incomplete", "Complete the pending device enrollment or approval, then run the check again.")
 			}

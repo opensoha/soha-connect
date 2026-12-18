@@ -60,6 +60,16 @@ describe('API transport', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each([
+    { summary: 'legacy' },
+    { content: null, summary: 'legacy' },
+    { content: 'legacy', summary: 'other' },
+  ])('handles legacy content %j', async (fields) => {
+    const item = { id: 'news', title: '维护', level: 'info', isRead: true, publishedAt: null, ...fields }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: { items: [item], unreadCount: 0 } })))
+    expect((await getAnnouncementInbox()).items[0]).toMatchObject({ summary: 'legacy', isRead: true, publishedAt: null })
+  })
+
   it('maps Core announcement content without dropping read state', async () => {
     const item = { id: 'news', title: '维护', level: 'info', content: '今晚升级', isRead: false, publishedAt: '2026-12-18T00:00:00Z' }
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: {

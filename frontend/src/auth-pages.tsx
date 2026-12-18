@@ -401,6 +401,11 @@ export function LoginPage() {
   }, [hostedUnassigned, host?.hostedAllocation?.status, retryLoginAllocation])
 
   const loginOptionsUnavailable = optionsQuery.isError || providersQuery.isError
+  const loginConnectionStatus = hostedUnassigned
+    ? 'unconfigured'
+    : loginOptionsUnavailable
+      ? 'offline'
+      : connection?.status ?? 'checking'
   const connectionCopy =
     connection &&
     connection.status !== 'online' &&
@@ -429,7 +434,7 @@ export function LoginPage() {
               ? providerPending.name
               : branding.slogan || text.loginDescription}
           </p>
-          <div className={`login-server connection-indicator ${hostedUnassigned ? 'unconfigured' : loginOptionsUnavailable ? 'offline' : connection?.status ?? 'checking'}`}>
+          <div className={`login-server connection-indicator ${loginConnectionStatus}`}>
             <i />{' '}
             {hostedUnassigned ? text.hostedAllocationUnassigned : host?.serverUrl}
           </div>
