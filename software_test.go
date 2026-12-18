@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/auth"
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 )
 
 type testSoftwareCatalog struct {
@@ -29,7 +30,7 @@ func (catalog testSoftwareCatalog) List(context.Context, string) ([]softwareCata
 	return catalog.items, nil
 }
 
-func authenticatedSoftwareTestHost(t *testing.T, serverURL string, config *configStore) *appHost {
+func authenticatedSoftwareTestHost(t *testing.T, serverURL string, config *appconfig.Store) *appHost {
 	t.Helper()
 	host, err := newTestAppHost(http.NotFoundHandler(), serverURL, config, false, "test", AppInfo{})
 	if err != nil {
@@ -369,7 +370,7 @@ func TestSoftwareInstallFollowsAuthenticatedSession(t *testing.T) {
 		}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			host := authenticatedSoftwareTestHost(t, source, newConfigStore(filepath.Join(t.TempDir(), "config.json")))
+			host := authenticatedSoftwareTestHost(t, source, appconfig.NewStore(filepath.Join(t.TempDir(), "config.json")))
 			library := newSoftwareLibrary(host, catalog)
 			library.downloadDir = t.TempDir()
 			host.setRuntimeAPI(&appRuntime{software: library, networkDisabled: true})

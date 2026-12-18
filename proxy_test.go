@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/auth"
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 )
 
 func TestAppHandlerRoutesOnlySohaAPI(t *testing.T) {
@@ -525,7 +526,7 @@ func TestAppHostConnectionStates(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			serverURL := test.server(t)
-			host, err := newTestAppHost(http.NotFoundHandler(), defaultServerURL, nil, false, "test", AppInfo{})
+			host, err := newTestAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, nil, false, "test", AppInfo{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -576,7 +577,7 @@ func TestAppHostSwitchDoesNotLeakOldCredentials(t *testing.T) {
 		}
 	})
 
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	ring := newMemoryKeyring()
 	host, err := newAppHost(http.NotFoundHandler(), serverA.URL, store, false, "default", AppInfo{}, ring)
 	if err != nil {
@@ -672,7 +673,7 @@ func TestAppHostRejectsConcurrentSwitchPreparation(t *testing.T) {
 		_, _ = io.WriteString(writer, `{"data":{"verification":{"sliderEnabled":false},"localPasswordLoginEnabled":true}}`)
 		return true
 	})
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	host, err := newTestAppHost(http.NotFoundHandler(), serverA.URL, store, false, "default", AppInfo{})
 	if err != nil {
 		t.Fatal(err)
@@ -754,7 +755,7 @@ func TestAppHostRejectsSwitchWhenTargetChangesDuringProbe(t *testing.T) {
 		_, _ = io.WriteString(writer, `{"status":"ok","postgres":"ok"}`)
 		return true
 	})
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	host, err := newTestAppHost(http.NotFoundHandler(), serverA.URL, store, false, "default", AppInfo{})
 	if err != nil {
 		t.Fatal(err)
@@ -826,7 +827,7 @@ func TestAppHostSwitchContinuesWhenOldServerIsOffline(t *testing.T) {
 		return true
 	})
 
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	host, err := newTestAppHost(http.NotFoundHandler(), serverAURL, store, false, "default", AppInfo{})
 	if err != nil {
 		t.Fatal(err)
@@ -893,7 +894,7 @@ func TestAppHostActivationFailureRollsBackPendingSwitch(t *testing.T) {
 	if err := os.WriteFile(blockedDirectory, []byte("blocked"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := newConfigStore(filepath.Join(blockedDirectory, "config.json"))
+	store := appconfig.NewStore(filepath.Join(blockedDirectory, "config.json"))
 	host, err := newTestAppHost(http.NotFoundHandler(), serverA.URL, store, false, "default", AppInfo{})
 	if err != nil {
 		t.Fatal(err)
@@ -977,7 +978,7 @@ func TestAppHostLateLoginResponseCannotUnblockNewServer(t *testing.T) {
 		return true
 	})
 
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	host, err := newTestAppHost(http.NotFoundHandler(), serverA.URL, store, false, "default", AppInfo{})
 	if err != nil {
 		t.Fatal(err)
@@ -1059,7 +1060,7 @@ func TestAppHostRejectsLateAPIResponseAfterServerSwitch(t *testing.T) {
 		return true
 	})
 
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	host, err := newTestAppHost(http.NotFoundHandler(), serverA.URL, store, false, "default", AppInfo{})
 	if err != nil {
 		t.Fatal(err)
@@ -1124,7 +1125,7 @@ func TestAppHostRejectsLateAPIResponseAfterServerSwitch(t *testing.T) {
 }
 
 func TestAppHostOpenLogDirectory(t *testing.T) {
-	host, err := newTestAppHost(http.NotFoundHandler(), defaultServerURL, nil, false, "test", AppInfo{})
+	host, err := newTestAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, nil, false, "test", AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1154,7 +1155,7 @@ func TestAppHostOpenLogDirectory(t *testing.T) {
 }
 
 func TestAppHostRejectsUntrustedMutationOrigin(t *testing.T) {
-	host, err := newTestAppHost(http.NotFoundHandler(), defaultServerURL, nil, false, "test", AppInfo{})
+	host, err := newTestAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, nil, false, "test", AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1251,9 +1252,9 @@ func TestAppHostAcceptsNativeWailsMutationsWithoutOrigin(t *testing.T) {
 }
 
 func TestAppHostSessionClearPersistsBlockAndExpiresAuthCookies(t *testing.T) {
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	ring := newMemoryKeyring()
-	host, err := newAppHost(http.NotFoundHandler(), defaultServerURL, store, false, "default", AppInfo{}, ring)
+	host, err := newAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, store, false, "default", AppInfo{}, ring)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1271,7 +1272,7 @@ func TestAppHostSessionClearPersistsBlockAndExpiresAuthCookies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.ServerURL != defaultServerURL || !config.CredentialsBlocked {
+	if config.ServerURL != appconfig.DefaultServerURL || !config.CredentialsBlocked {
 		t.Fatalf("persisted cleared session = %#v", config)
 	}
 	if _, err := ring.Get(auth.KeyringService, auth.CredentialAccount(host.target.Load())); !errors.Is(err, errTestKeyringNotFound) {

@@ -22,6 +22,7 @@ import (
 
 	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/opensoha/soha-connect/internal/cleanup"
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/zalando/go-keyring"
@@ -67,11 +68,11 @@ type AppInfo struct {
 }
 
 type hostState struct {
-	ServerURL            string                  `json:"serverUrl"`
-	ConfigurationSource  string                  `json:"configurationSource"`
-	ManagedByEnvironment bool                    `json:"managedByEnvironment"`
-	HostedAllocation     *hostedAllocationStatus `json:"hostedAllocation,omitempty"`
-	App                  AppInfo                 `json:"app"`
+	ServerURL            string                      `json:"serverUrl"`
+	ConfigurationSource  string                      `json:"configurationSource"`
+	ManagedByEnvironment bool                        `json:"managedByEnvironment"`
+	HostedAllocation     *appconfig.AllocationStatus `json:"hostedAllocation,omitempty"`
+	App                  AppInfo                     `json:"app"`
 }
 
 type appHost struct {
@@ -79,7 +80,7 @@ type appHost struct {
 	proxy                *httputil.ReverseProxy
 	target               atomic.Pointer[url.URL]
 	client               *http.Client
-	config               *configStore
+	config               *appconfig.Store
 	locked               bool
 	appInfo              AppInfo
 	stateMu              sync.RWMutex
@@ -104,9 +105,9 @@ type appHost struct {
 	runtimeAPI           http.Handler
 	presetURL            string
 	hostedAllocatorURL   string
-	machineAllocations   machineAllocationStore
+	machineAllocations   appconfig.AllocationStore
 	hostedMu             sync.Mutex
-	hostedAllocation     *hostedAllocationStatus
+	hostedAllocation     *appconfig.AllocationStatus
 
 	softwareInstallCtx    context.Context
 	cancelSoftwareInstall context.CancelFunc
@@ -117,13 +118,13 @@ type proxyTargetContextKey struct{}
 func newAppHost(
 	static http.Handler,
 	rawServerURL string,
-	config *configStore,
+	config *appconfig.Store,
 	locked bool,
 	source string,
 	info AppInfo,
 	credentialKeyring keyring.Keyring,
 ) (*appHost, error) {
-	normalized, err := normalizeServerURL(rawServerURL)
+	normalized, err := appconfig.NormalizeServerURL(rawServerURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid SOHA_SERVER_URL: %w", err)
 	}
@@ -296,7 +297,7 @@ func (h *appHost) currentState() hostState {
 	}
 }
 
-func (h *appHost) hostedAllocationSnapshot() *hostedAllocationStatus {
+func (h *appHost) hostedAllocationSnapshot() *appconfig.AllocationStatus {
 	h.hostedMu.Lock()
 	defer h.hostedMu.Unlock()
 	if h.hostedAllocation == nil {
@@ -561,7 +562,7 @@ func (h *appHost) handleOpenBrowser(writer http.ResponseWriter, request *http.Re
 }
 
 func (h *appHost) checkServer(ctx context.Context, rawServerURL string) connectionCheck {
-	normalized, err := normalizeServerURL(rawServerURL)
+	normalized, err := appconfig.NormalizeServerURL(rawServerURL)
 	if err != nil {
 		return connectionCheck{
 			Status: connectionIncompatible,
@@ -684,7 +685,7 @@ func (h *appHost) getJSON(ctx context.Context, target *url.URL, path string, out
 	if err := decoder.Decode(output); err != nil {
 		return response.StatusCode, auth.ErrContractMismatch
 	}
-	if err := ensureJSONEOF(decoder); err != nil {
+	if err := appconfig.EnsureJSONEOF(decoder); err != nil {
 		return response.StatusCode, auth.ErrContractMismatch
 	}
 	if limited.N == 0 {
@@ -964,7 +965,7 @@ func decodeRequestJSON(request *http.Request, output any) error {
 	if err := decoder.Decode(output); err != nil {
 		return err
 	}
-	return ensureJSONEOF(decoder)
+	return appconfig.EnsureJSONEOF(decoder)
 }
 
 func clearAuthCookieHeaders(header http.Header, secure bool) {

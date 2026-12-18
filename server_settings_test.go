@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 )
 
 func TestConnectionConfigureSavesOfflineWithoutHealthProbe(t *testing.T) {
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
-	host, err := newTestAppHost(http.NotFoundHandler(), defaultServerURL, store, false, configurationSourceDefault, AppInfo{})
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	host, err := newTestAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, store, false, appconfig.SourceDefault, AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +25,7 @@ func TestConnectionConfigureSavesOfflineWithoutHealthProbe(t *testing.T) {
 		t.Fatalf("configure status = %d body=%s", response.Code, response.Body.String())
 	}
 	state := decodeHostState(t, response)
-	if state.ServerURL != "https://offline.example.com" || state.ConfigurationSource != configurationSourceSaved || state.ManagedByEnvironment {
+	if state.ServerURL != "https://offline.example.com" || state.ConfigurationSource != appconfig.SourceSaved || state.ManagedByEnvironment {
 		t.Fatalf("state = %#v", state)
 	}
 	saved, err := store.Load()
@@ -33,7 +35,7 @@ func TestConnectionConfigureSavesOfflineWithoutHealthProbe(t *testing.T) {
 }
 
 func TestConnectionConfigureRejectsInvalidURL(t *testing.T) {
-	host, err := newTestAppHost(http.NotFoundHandler(), defaultServerURL, newConfigStore(filepath.Join(t.TempDir(), "config.json")), false, configurationSourceDefault, AppInfo{})
+	host, err := newTestAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, appconfig.NewStore(filepath.Join(t.TempDir(), "config.json")), false, appconfig.SourceDefault, AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,22 +48,22 @@ func TestConnectionConfigureRejectsInvalidURL(t *testing.T) {
 
 func TestConnectionResetUsesMachinePresetAndDeletesUserOverride(t *testing.T) {
 	dir := t.TempDir()
-	store := newConfigStore(filepath.Join(dir, "config.json"))
+	store := appconfig.NewStore(filepath.Join(dir, "config.json"))
 	if err := store.Save("https://saved.example.com", true); err != nil {
 		t.Fatal(err)
 	}
-	host, err := newTestAppHost(http.NotFoundHandler(), "https://saved.example.com", store, false, configurationSourceSaved, AppInfo{})
+	host, err := newTestAppHost(http.NotFoundHandler(), "https://saved.example.com", store, false, appconfig.SourceSaved, AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setServerResolution("https://preset.example.com", "", unavailableMachineAllocationStore{}, nil)
+	host.setServerResolution("https://preset.example.com", "", appconfig.UnavailableAllocationStore{}, nil)
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, newJSONRequest(http.MethodPost, hostPrefix+"/connections/reset", `{}`))
 	if response.Code != http.StatusOK {
 		t.Fatalf("reset status = %d body=%s", response.Code, response.Body.String())
 	}
 	state := decodeHostState(t, response)
-	if state.ServerURL != "https://preset.example.com" || state.ConfigurationSource != configurationSourcePreset {
+	if state.ServerURL != "https://preset.example.com" || state.ConfigurationSource != appconfig.SourcePreset {
 		t.Fatalf("state = %#v", state)
 	}
 	if _, err := store.Load(); !errors.Is(err, os.ErrNotExist) {
@@ -75,23 +77,23 @@ func TestHostedAllocationRetryUsesCachedAliasWithoutNetwork(t *testing.T) {
 		requests.Add(1)
 	}))
 	defer allocator.Close()
-	store := newFileMachineAllocationStore(t.TempDir())
-	if err := store.Save(hostedAllocationState{Credential: "abcdefghijklmnopqrstuvwxyz123456", Alias: "k7m2x9b4"}); err != nil {
+	store := appconfig.NewFileAllocationStore(t.TempDir())
+	if err := store.Save(appconfig.AllocationState{Credential: "abcdefghijklmnopqrstuvwxyz123456", Alias: "k7m2x9b4"}); err != nil {
 		t.Fatal(err)
 	}
-	host, err := newTestAppHost(http.NotFoundHandler(), defaultServerURL, nil, false, configurationSourceHosted, AppInfo{})
+	host, err := newTestAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, nil, false, appconfig.SourceHosted, AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setServerResolution("", allocator.URL, store, &hostedAllocationStatus{Status: hostedAllocationStatusFailed, Code: "machine_allocation_unavailable", Retryable: true})
+	host.setServerResolution("", allocator.URL, store, &appconfig.AllocationStatus{Status: appconfig.AllocationFailed, Code: "machine_allocation_unavailable", Retryable: true})
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, newJSONRequest(http.MethodPost, hostPrefix+"/hosted-allocation/retry", `{}`))
 	if response.Code != http.StatusOK {
 		t.Fatalf("retry status = %d body=%s", response.Code, response.Body.String())
 	}
 	state := decodeHostState(t, response)
-	if state.ServerURL != "https://k7m2x9b4.app.opensoha.com" || state.ConfigurationSource != configurationSourceHosted ||
-		state.HostedAllocation == nil || state.HostedAllocation.Status != hostedAllocationStatusResolved {
+	if state.ServerURL != "https://k7m2x9b4.app.opensoha.com" || state.ConfigurationSource != appconfig.SourceHosted ||
+		state.HostedAllocation == nil || state.HostedAllocation.Status != appconfig.AllocationResolved {
 		t.Fatalf("state = %#v", state)
 	}
 	if requests.Load() != 0 {
@@ -100,30 +102,30 @@ func TestHostedAllocationRetryUsesCachedAliasWithoutNetwork(t *testing.T) {
 }
 
 func TestHostedAllocationRetryFailureKeepsCurrentTarget(t *testing.T) {
-	host, err := newTestAppHost(http.NotFoundHandler(), defaultServerURL, nil, false, configurationSourceHosted, AppInfo{})
+	host, err := newTestAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, nil, false, appconfig.SourceHosted, AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setServerResolution("", "https://allocator.example.com/allocate", unavailableMachineAllocationStore{}, &hostedAllocationStatus{Status: hostedAllocationStatusFailed})
+	host.setServerResolution("", "https://allocator.example.com/allocate", appconfig.UnavailableAllocationStore{}, &appconfig.AllocationStatus{Status: appconfig.AllocationFailed})
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, newJSONRequest(http.MethodPost, hostPrefix+"/hosted-allocation/retry", `{}`))
 	if response.Code != http.StatusOK {
 		t.Fatalf("retry status = %d body=%s", response.Code, response.Body.String())
 	}
 	state := decodeHostState(t, response)
-	if state.ServerURL != defaultServerURL || state.HostedAllocation == nil ||
-		state.HostedAllocation.Status != hostedAllocationStatusFailed ||
+	if state.ServerURL != appconfig.DefaultServerURL || state.HostedAllocation == nil ||
+		state.HostedAllocation.Status != appconfig.AllocationFailed ||
 		state.HostedAllocation.Code != "machine_allocation_unavailable" {
 		t.Fatalf("state = %#v", state)
 	}
 }
 
 func TestHostedAllocationRetryRejectedWhenUserServerIsActive(t *testing.T) {
-	host, err := newTestAppHost(http.NotFoundHandler(), "https://saved.example.com", nil, false, configurationSourceSaved, AppInfo{})
+	host, err := newTestAppHost(http.NotFoundHandler(), "https://saved.example.com", nil, false, appconfig.SourceSaved, AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setServerResolution("", "https://allocator.example.com/allocate", unavailableMachineAllocationStore{}, nil)
+	host.setServerResolution("", "https://allocator.example.com/allocate", appconfig.UnavailableAllocationStore{}, nil)
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, newJSONRequest(http.MethodPost, hostPrefix+"/hosted-allocation/retry", `{}`))
 	if response.Code != http.StatusConflict {
@@ -143,8 +145,8 @@ func decodeHostState(t *testing.T, response *httptest.ResponseRecorder) hostStat
 }
 
 func TestOfflineServerChangeRejectsAuthenticatedScope(t *testing.T) {
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
-	host, err := newTestAppHost(http.NotFoundHandler(), "https://active.example.com", store, false, configurationSourceSaved, AppInfo{})
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	host, err := newTestAppHost(http.NotFoundHandler(), "https://active.example.com", store, false, appconfig.SourceSaved, AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}

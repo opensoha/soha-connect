@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/cleanup"
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
@@ -21,6 +22,7 @@ import (
 const fallbackAppVersion = "0.2.0"
 
 var appBuildVersion string
+var hostedAllocatorURL string
 
 //go:embed all:frontend/dist
 var assets embed.FS
@@ -48,21 +50,21 @@ func main() {
 		defer cleanup.Close(logCloser)
 	}
 	logging.Log.Info("application started", "component", "startup", "event", "app.started", "platform", runtime.GOOS, "arch", runtime.GOARCH)
-	config := newConfigStore(configPath)
-	configDir := applicationExecutableDir()
-	presetURL, presetErr := loadMachineServerPreset(configDir)
+	config := appconfig.NewStore(configPath)
+	configDir := appconfig.ExecutableDir()
+	presetURL, presetErr := appconfig.LoadMachineServerPreset(configDir)
 	if presetErr != nil && !os.IsNotExist(presetErr) {
 		logging.Log.Warn("machine server preset ignored", "component", "startup", "event", "app.configuration.preset_ignored", "error", presetErr, "error_type", logging.ErrorType(presetErr))
 	}
-	allocatorURL, allocatorErr := loadHostedAllocatorConfiguration(configDir)
+	allocatorURL, allocatorErr := appconfig.LoadHostedAllocatorConfiguration(configDir, hostedAllocatorURL)
 	if allocatorErr != nil && !os.IsNotExist(allocatorErr) {
 		logging.Log.Warn("hosted allocator configuration ignored", "component", "startup", "event", "app.configuration.allocator_ignored", "error", allocatorErr, "error_type", logging.ErrorType(allocatorErr))
 	}
-	allocationContext, cancelAllocation := context.WithTimeout(context.Background(), hostedAllocationTimeout)
-	serverConfig := initialServerConfiguration(allocationContext, config, presetURL, allocatorURL, nil)
+	allocationContext, cancelAllocation := context.WithTimeout(context.Background(), appconfig.AllocationTimeout)
+	serverConfig := appconfig.InitialServer(allocationContext, config, presetURL, allocatorURL, nil)
 	cancelAllocation()
 	serverURL, locked, source, credentialsBlocked := serverConfig.ServerURL, serverConfig.Locked, serverConfig.Source, serverConfig.CredentialsBlocked
-	deviceID, err := loadOrCreateDeviceID(filepath.Join(filepath.Dir(configPath), "device-id"))
+	deviceID, err := appconfig.LoadOrCreateDeviceID(filepath.Join(filepath.Dir(configPath), "device-id"))
 	if err != nil {
 		logging.Log.Error("device identity unavailable", "component", "startup", "event", "app.device.identity_unavailable", "error", err, "error_type", logging.ErrorType(err))
 		os.Exit(1)

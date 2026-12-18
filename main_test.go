@@ -2,9 +2,7 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"image/png"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -21,24 +19,6 @@ func (window *recordingWindow) Show() application.Window {
 	return nil
 }
 func (window *recordingWindow) Focus() { window.calls = append(window.calls, "focus") }
-
-func TestInitialServerConfigurationRestoresBlockedEnvironmentSession(t *testing.T) {
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
-	if err := store.Save("https://soha.example.com", true); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("SOHA_SERVER_URL", "https://soha.example.com")
-	config := initialServerConfiguration(context.Background(), store, "", "", unavailableMachineAllocationStore{})
-	if config.ServerURL != "https://soha.example.com" || !config.Locked || config.Source != "environment" || !config.CredentialsBlocked {
-		t.Fatalf("environment session state = %#v", config)
-	}
-
-	t.Setenv("SOHA_SERVER_URL", "https://other.example.com")
-	config = initialServerConfiguration(context.Background(), store, "", "", unavailableMachineAllocationStore{})
-	if config.CredentialsBlocked {
-		t.Fatal("blocked state from another server was reused")
-	}
-}
 
 func TestResolvedAppVersionUsesBuildInjection(t *testing.T) {
 	previous := appBuildVersion

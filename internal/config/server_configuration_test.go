@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"context"
@@ -21,7 +21,7 @@ func TestLoadMachineServerPreset(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, machineServerPresetFilename), []byte("  https://soha.example.com/  \n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got, err := loadMachineServerPreset(dir)
+		got, err := LoadMachineServerPreset(dir)
 		if err != nil || got != "https://soha.example.com" {
 			t.Fatalf("preset = %q, %v", got, err)
 		}
@@ -31,7 +31,7 @@ func TestLoadMachineServerPreset(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, machineServerPresetFilename), []byte("\xef\xbb\xbfhttps://soha.example.com"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got, err := loadMachineServerPreset(dir)
+		got, err := LoadMachineServerPreset(dir)
 		if err != nil || got != "https://soha.example.com" {
 			t.Fatalf("preset = %q, %v", got, err)
 		}
@@ -48,13 +48,13 @@ func TestLoadMachineServerPreset(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, machineServerPresetFilename), []byte(contents), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := loadMachineServerPreset(dir); err == nil || got != "" {
+			if got, err := LoadMachineServerPreset(dir); err == nil || got != "" {
 				t.Fatalf("invalid preset accepted: %q, %v", got, err)
 			}
 		})
 	}
 	t.Run("missing", func(t *testing.T) {
-		if _, err := loadMachineServerPreset(t.TempDir()); !os.IsNotExist(err) {
+		if _, err := LoadMachineServerPreset(t.TempDir()); !os.IsNotExist(err) {
 			t.Fatalf("missing preset error = %v", err)
 		}
 	})
@@ -79,44 +79,44 @@ func TestHostedAllocatorConfigurationRequiresHTTPS(t *testing.T) {
 }
 
 func TestResolveServerConfigurationPriority(t *testing.T) {
-	saved := &storedConfig{Version: configVersion, ServerURL: "https://saved.example.com"}
+	saved := &StoredConfig{Version: configVersion, ServerURL: "https://saved.example.com"}
 	unreachable := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("allocator contacted when a higher-priority source exists")
 	}))
 	defer unreachable.Close()
 
-	config := resolveServerConfiguration(serverConfigurationInput{
+	config := ResolveServer(ServerInput{
 		EnvironmentURL: "https://environment.example.com",
 		SavedConfig:    saved,
 		PresetURL:      "https://preset.example.com",
 		AllocatorURL:   unreachable.URL,
-		DefaultURL:     defaultServerURL,
+		DefaultURL:     DefaultServerURL,
 	})
 	if config.ServerURL != "https://environment.example.com" || !config.Locked || config.Source != configurationSourceEnvironment {
 		t.Fatalf("environment priority = %#v", config)
 	}
 
-	config = resolveServerConfiguration(serverConfigurationInput{
+	config = ResolveServer(ServerInput{
 		SavedConfig:  saved,
 		PresetURL:    "https://preset.example.com",
 		AllocatorURL: unreachable.URL,
-		DefaultURL:   defaultServerURL,
+		DefaultURL:   DefaultServerURL,
 	})
-	if config.ServerURL != "https://saved.example.com" || config.Source != configurationSourceSaved {
+	if config.ServerURL != "https://saved.example.com" || config.Source != SourceSaved {
 		t.Fatalf("saved priority = %#v", config)
 	}
 
-	config = resolveServerConfiguration(serverConfigurationInput{
+	config = ResolveServer(ServerInput{
 		PresetURL:    "https://preset.example.com",
 		AllocatorURL: unreachable.URL,
-		DefaultURL:   defaultServerURL,
+		DefaultURL:   DefaultServerURL,
 	})
-	if config.ServerURL != "https://preset.example.com" || config.Source != configurationSourcePreset {
+	if config.ServerURL != "https://preset.example.com" || config.Source != SourcePreset {
 		t.Fatalf("preset priority = %#v", config)
 	}
 
-	config = resolveServerConfiguration(serverConfigurationInput{DefaultURL: defaultServerURL})
-	if config.ServerURL != defaultServerURL || config.Source != configurationSourceDefault {
+	config = ResolveServer(ServerInput{DefaultURL: DefaultServerURL})
+	if config.ServerURL != DefaultServerURL || config.Source != SourceDefault {
 		t.Fatalf("development default = %#v", config)
 	}
 }
@@ -127,18 +127,18 @@ func TestResolveServerConfigurationUsesCachedHostedAliasWithoutNetwork(t *testin
 		requests.Add(1)
 	}))
 	defer allocator.Close()
-	store := newFileMachineAllocationStore(t.TempDir())
-	if err := store.Save(hostedAllocationState{Credential: "credential-abcdefghijklmnopqrstuvwxyz", Alias: "k7m2x9b4"}); err != nil {
+	store := NewFileAllocationStore(t.TempDir())
+	if err := store.Save(AllocationState{Credential: "credential-abcdefghijklmnopqrstuvwxyz", Alias: "k7m2x9b4"}); err != nil {
 		t.Fatal(err)
 	}
-	config := resolveServerConfiguration(serverConfigurationInput{
+	config := ResolveServer(ServerInput{
 		AllocatorURL:       allocator.URL,
 		MachineAllocations: store,
 		AllocatorClient:    allocator.Client(),
-		DefaultURL:         defaultServerURL,
+		DefaultURL:         DefaultServerURL,
 	})
-	if config.ServerURL != "https://k7m2x9b4.app.opensoha.com" || config.Source != configurationSourceHosted ||
-		config.HostedAllocation == nil || config.HostedAllocation.Status != hostedAllocationStatusResolved {
+	if config.ServerURL != "https://k7m2x9b4.app.opensoha.com" || config.Source != SourceHosted ||
+		config.HostedAllocation == nil || config.HostedAllocation.Status != AllocationResolved {
 		t.Fatalf("hosted cached result = %#v", config)
 	}
 	if requests.Load() != 0 {
@@ -180,10 +180,10 @@ func TestAllocateHostedAliasFirstAllocationAndCache(t *testing.T) {
 		_, _ = io.WriteString(writer, `{"alias":"k7m2x9b4"}`)
 	}))
 	defer allocator.Close()
-	store := newFileMachineAllocationStore(t.TempDir())
+	store := NewFileAllocationStore(t.TempDir())
 
-	alias, status := allocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
-	if alias != "k7m2x9b4" || status.Status != hostedAllocationStatusResolved {
+	alias, status := AllocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
+	if alias != "k7m2x9b4" || status.Status != AllocationResolved {
 		t.Fatalf("allocation = %q, %#v", alias, status)
 	}
 	if !validAllocationCredential(seenCredential) {
@@ -194,8 +194,8 @@ func TestAllocateHostedAliasFirstAllocationAndCache(t *testing.T) {
 		t.Fatalf("stored state = %#v, %v", state, err)
 	}
 
-	alias, status = allocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
-	if alias != "k7m2x9b4" || status.Status != hostedAllocationStatusResolved {
+	alias, status = AllocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
+	if alias != "k7m2x9b4" || status.Status != AllocationResolved {
 		t.Fatalf("cached allocation = %q, %#v", alias, status)
 	}
 	if requests.Load() != 1 {
@@ -205,7 +205,7 @@ func TestAllocateHostedAliasFirstAllocationAndCache(t *testing.T) {
 }
 
 func TestAllocateHostedAliasRetriesWithSameCredentialAfterLostResponse(t *testing.T) {
-	store := newFileMachineAllocationStore(t.TempDir())
+	store := NewFileAllocationStore(t.TempDir())
 	var requests atomic.Int32
 	var credentials []string
 	allocator := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -223,8 +223,8 @@ func TestAllocateHostedAliasRetriesWithSameCredentialAfterLostResponse(t *testin
 	}))
 	defer allocator.Close()
 
-	alias, status := allocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
-	if alias != "" || status.Status != hostedAllocationStatusFailed || !status.Retryable {
+	alias, status := AllocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
+	if alias != "" || status.Status != AllocationFailed || !status.Retryable {
 		t.Fatalf("first allocation = %q, %#v", alias, status)
 	}
 	state, err := store.Load()
@@ -232,8 +232,8 @@ func TestAllocateHostedAliasRetriesWithSameCredentialAfterLostResponse(t *testin
 		t.Fatalf("credential was not retained before retry: %#v, %v", state, err)
 	}
 
-	alias, status = allocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
-	if alias != "k7m2x9b4" || status.Status != hostedAllocationStatusResolved {
+	alias, status = AllocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
+	if alias != "k7m2x9b4" || status.Status != AllocationResolved {
 		t.Fatalf("retry allocation = %q, %#v", alias, status)
 	}
 	if len(credentials) != 2 || credentials[0] != credentials[1] {
@@ -263,9 +263,9 @@ func TestAllocateHostedAliasRejectsInvalidResponses(t *testing.T) {
 			client.CheckRedirect = func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			}
-			store := newFileMachineAllocationStore(t.TempDir())
-			alias, status := allocateHostedAlias(context.Background(), store, client, allocator.URL)
-			if alias != "" || status.Status != hostedAllocationStatusFailed {
+			store := NewFileAllocationStore(t.TempDir())
+			alias, status := AllocateHostedAlias(context.Background(), store, client, allocator.URL)
+			if alias != "" || status.Status != AllocationFailed {
 				t.Fatalf("allocation = %q, %#v", alias, status)
 			}
 			state, err := store.Load()
@@ -280,12 +280,12 @@ func TestAllocateHostedAliasRejectsInvalidResponses(t *testing.T) {
 }
 
 func TestAllocateHostedAliasRequiresMachineStatePort(t *testing.T) {
-	alias, status := allocateHostedAlias(context.Background(), nil, nil, "https://allocator.example.com/allocate")
-	if alias != "" || status.Status != hostedAllocationStatusFailed || status.Code != "machine_allocation_unavailable" {
+	alias, status := AllocateHostedAlias(context.Background(), nil, nil, "https://allocator.example.com/allocate")
+	if alias != "" || status.Status != AllocationFailed || status.Code != "machine_allocation_unavailable" {
 		t.Fatalf("allocation without machine state = %q, %#v", alias, status)
 	}
-	alias, status = allocateHostedAlias(context.Background(), unavailableMachineAllocationStore{}, nil, "https://allocator.example.com/allocate")
-	if alias != "" || status.Status != hostedAllocationStatusFailed || status.Code != "machine_allocation_unavailable" {
+	alias, status = AllocateHostedAlias(context.Background(), UnavailableAllocationStore{}, nil, "https://allocator.example.com/allocate")
+	if alias != "" || status.Status != AllocationFailed || status.Code != "machine_allocation_unavailable" {
 		t.Fatalf("allocation with unavailable machine state = %q, %#v", alias, status)
 	}
 }
@@ -309,8 +309,26 @@ func TestFileMachineAllocationStoreRejectsUnknownFields(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"credential":"abcdefghijklmnopqrstuvwxyz123456","alias":"k7m2x9b4","secret":"x"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := newFileMachineAllocationStore(dir)
+	store := NewFileAllocationStore(dir)
 	if _, err := store.Load(); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("unknown field error = %v", err)
+	}
+}
+
+func TestInitialServerConfigurationRestoresBlockedEnvironmentSession(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save("https://soha.example.com", true); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SOHA_SERVER_URL", "https://soha.example.com")
+	config := InitialServer(context.Background(), store, "", "", UnavailableAllocationStore{})
+	if config.ServerURL != "https://soha.example.com" || !config.Locked || config.Source != "environment" || !config.CredentialsBlocked {
+		t.Fatalf("environment session state = %#v", config)
+	}
+
+	t.Setenv("SOHA_SERVER_URL", "https://other.example.com")
+	config = InitialServer(context.Background(), store, "", "", UnavailableAllocationStore{})
+	if config.CredentialsBlocked {
+		t.Fatal("blocked state from another server was reused")
 	}
 }

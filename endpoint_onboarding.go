@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 )
 
@@ -359,7 +360,7 @@ func (call onboardingCoreCall) do(method, path string, input any, result any) er
 	if result == nil || response.StatusCode != http.StatusOK {
 		return &onboardingCoreError{status: response.StatusCode, code: envelope.Error.Code}
 	}
-	if decodeErr != nil || !envelope.Success || envelope.Data == nil || ensureJSONEOF(decoder) != nil {
+	if decodeErr != nil || !envelope.Success || envelope.Data == nil || appconfig.EnsureJSONEOF(decoder) != nil {
 		return errors.New("invalid Core endpoint onboarding response")
 	}
 	return nil

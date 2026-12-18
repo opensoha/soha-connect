@@ -18,6 +18,7 @@ import (
 
 	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/opensoha/soha-connect/internal/cleanup"
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 )
 
 type scopeTestSink struct {
@@ -192,7 +193,7 @@ func TestNativeUIScopeSwitchPrepareAndSaveFailure(t *testing.T) {
 			if err := os.WriteFile(blocked, []byte("x"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			host, err := newAppHost(http.NotFoundHandler(), first.URL, newConfigStore(filepath.Join(blocked, "config")), false, "test", AppInfo{}, newMemoryKeyring())
+			host, err := newAppHost(http.NotFoundHandler(), first.URL, appconfig.NewStore(filepath.Join(blocked, "config")), false, "test", AppInfo{}, newMemoryKeyring())
 			if err != nil {
 				t.Fatal(err)
 			}

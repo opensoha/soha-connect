@@ -7,13 +7,14 @@ import (
 	"net/url"
 
 	"github.com/opensoha/soha-connect/internal/auth"
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 )
 
 func (h *appHost) setServerResolution(
 	presetURL string,
 	allocatorURL string,
-	machineAllocations machineAllocationStore,
-	status *hostedAllocationStatus,
+	machineAllocations appconfig.AllocationStore,
+	status *appconfig.AllocationStatus,
 ) {
 	h.presetURL = presetURL
 	h.hostedAllocatorURL = allocatorURL
@@ -23,7 +24,7 @@ func (h *appHost) setServerResolution(
 	h.hostedMu.Unlock()
 }
 
-func (h *appHost) setHostedAllocation(status *hostedAllocationStatus) {
+func (h *appHost) setHostedAllocation(status *appconfig.AllocationStatus) {
 	h.hostedMu.Lock()
 	defer h.hostedMu.Unlock()
 	h.hostedAllocation = status
@@ -94,14 +95,14 @@ func (h *appHost) handleConnectionReset(writer http.ResponseWriter, request *htt
 		writeError(writer, http.StatusBadRequest, "invalid_request", "Request body must be an empty JSON object")
 		return
 	}
-	ctx, cancel := context.WithTimeout(request.Context(), hostedAllocationTimeout)
+	ctx, cancel := context.WithTimeout(request.Context(), appconfig.AllocationTimeout)
 	defer cancel()
-	resolved := resolveServerConfiguration(serverConfigurationInput{
+	resolved := appconfig.ResolveServer(appconfig.ServerInput{
 		PresetURL:          h.presetURL,
 		AllocatorURL:       h.hostedAllocatorURL,
 		MachineAllocations: h.machineAllocations,
 		Context:            ctx,
-		DefaultURL:         defaultServerURL,
+		DefaultURL:         appconfig.DefaultServerURL,
 	})
 	target, err := url.Parse(resolved.ServerURL)
 	if err != nil {
@@ -139,7 +140,7 @@ func (h *appHost) handleConnectionConfigure(writer http.ResponseWriter, request 
 		writeError(writer, http.StatusBadRequest, "invalid_request", "A valid server URL is required")
 		return
 	}
-	normalized, err := normalizeServerURL(input.ServerURL)
+	normalized, err := appconfig.NormalizeServerURL(input.ServerURL)
 	if err != nil {
 		writeData(writer, http.StatusUnprocessableEntity, connectionCheck{
 			Status: connectionIncompatible,
@@ -152,7 +153,7 @@ func (h *appHost) handleConnectionConfigure(writer http.ResponseWriter, request 
 		writeError(writer, http.StatusBadRequest, "invalid_server_url", "Server URL is invalid")
 		return
 	}
-	oldTarget, err := h.switchLoginTarget(target, configurationSourceSaved, func() error {
+	oldTarget, err := h.switchLoginTarget(target, appconfig.SourceSaved, func() error {
 		return h.config.Save(normalized, true)
 	})
 	if err != nil {
@@ -179,7 +180,7 @@ func (h *appHost) handleHostedAllocationRetry(writer http.ResponseWriter, reques
 	h.stateMu.RLock()
 	source := h.source
 	h.stateMu.RUnlock()
-	if source != configurationSourceHosted && source != configurationSourceDefault {
+	if source != appconfig.SourceHosted && source != appconfig.SourceDefault {
 		writeError(writer, http.StatusConflict, "hosted_allocation_not_active", "Hosted allocation is not the active server source")
 		return
 	}
@@ -188,20 +189,20 @@ func (h *appHost) handleHostedAllocationRetry(writer http.ResponseWriter, reques
 		writeError(writer, http.StatusBadRequest, "invalid_request", "Request body must be an empty JSON object")
 		return
 	}
-	ctx, cancel := context.WithTimeout(request.Context(), hostedAllocationTimeout)
+	ctx, cancel := context.WithTimeout(request.Context(), appconfig.AllocationTimeout)
 	defer cancel()
-	alias, status := allocateHostedAlias(ctx, h.machineAllocations, nil, h.hostedAllocatorURL)
-	if status.Status != hostedAllocationStatusResolved {
+	alias, status := appconfig.AllocateHostedAlias(ctx, h.machineAllocations, nil, h.hostedAllocatorURL)
+	if status.Status != appconfig.AllocationResolved {
 		h.setHostedAllocation(&status)
 		writeData(writer, http.StatusOK, h.currentState())
 		return
 	}
-	target, err := url.Parse(hostedServerURL(alias))
+	target, err := url.Parse(appconfig.HostedServerURL(alias))
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, "hosted_allocation_invalid", "Allocated server URL is invalid")
 		return
 	}
-	oldTarget, err := h.switchLoginTarget(target, configurationSourceHosted, func() error {
+	oldTarget, err := h.switchLoginTarget(target, appconfig.SourceHosted, func() error {
 		if h.target.Load() != previousTarget {
 			return errLoginTargetBusy
 		}

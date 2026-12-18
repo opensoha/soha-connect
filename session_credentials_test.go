@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/opensoha/soha-connect/internal/auth"
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/zalando/go-keyring"
 )
@@ -86,7 +87,7 @@ func (m *memoryKeyring) DeleteAll(service string) error {
 func newTestAppHost(
 	static http.Handler,
 	rawServerURL string,
-	config *configStore,
+	config *appconfig.Store,
 	locked bool,
 	source string,
 	info AppInfo,
@@ -167,7 +168,7 @@ func TestAppHostRefreshRejectionClearsStoredCredential(t *testing.T) {
 				_, _ = io.WriteString(writer, `{"error":{"code":"unauthorized","message":"expired"}}`)
 			}))
 			defer upstream.Close()
-			store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
+			store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
 			host, err := newAppHost(http.NotFoundHandler(), upstream.URL, store, false, "test", AppInfo{}, ring)
 			if err != nil {
 				t.Fatal(err)
@@ -228,7 +229,7 @@ func TestAppHostLogoutUsesAndClearsStoredRefreshCredential(t *testing.T) {
 		_, _ = io.WriteString(writer, `{"status":"ok"}`)
 	}))
 	defer upstream.Close()
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	host, err := newAppHost(http.NotFoundHandler(), upstream.URL, store, false, "test", AppInfo{}, ring)
 	if err != nil {
 		t.Fatal(err)
@@ -255,8 +256,8 @@ func TestAppHostLogoutUsesAndClearsStoredRefreshCredential(t *testing.T) {
 
 func TestAppHostCredentialDeleteFailureRemainsBlocked(t *testing.T) {
 	ring := newMemoryKeyring()
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
-	host, err := newAppHost(http.NotFoundHandler(), defaultServerURL, store, false, "test", AppInfo{}, ring)
+	store := appconfig.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	host, err := newAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, store, false, "test", AppInfo{}, ring)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +325,7 @@ func TestAppHostCredentialStoreUnavailableFailsClosed(t *testing.T) {
 
 func TestAppHostLateRefreshRejectionDoesNotClearNewCredential(t *testing.T) {
 	ring := newMemoryKeyring()
-	host, err := newAppHost(http.NotFoundHandler(), defaultServerURL, nil, false, "test", AppInfo{}, ring)
+	host, err := newAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, nil, false, "test", AppInfo{}, ring)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +344,7 @@ func TestAppHostLateRefreshRejectionDoesNotClearNewCredential(t *testing.T) {
 
 func TestAppHostLateRefreshSuccessDoesNotOverwriteNewCredential(t *testing.T) {
 	ring := newMemoryKeyring()
-	host, err := newAppHost(http.NotFoundHandler(), defaultServerURL, nil, false, "test", AppInfo{}, ring)
+	host, err := newAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, nil, false, "test", AppInfo{}, ring)
 	if err != nil {
 		t.Fatal(err)
 	}

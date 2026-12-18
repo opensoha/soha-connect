@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"encoding/json"
@@ -20,25 +20,25 @@ import (
 
 const (
 	configVersion    = 1
-	defaultServerURL = "http://127.0.0.1:8080"
+	DefaultServerURL = "http://127.0.0.1:8080"
 )
 
-type storedConfig struct {
+type StoredConfig struct {
 	Version            int    `json:"version"`
 	ServerURL          string `json:"serverUrl"`
 	CredentialsBlocked bool   `json:"credentialsBlocked,omitempty"`
 }
 
-type configStore struct {
+type Store struct {
 	path string
 	mu   sync.Mutex
 }
 
-func newConfigStore(path string) *configStore {
-	return &configStore{path: path}
+func NewStore(path string) *Store {
+	return &Store{path: path}
 }
 
-func loadOrCreateDeviceID(path string) (string, error) {
+func LoadOrCreateDeviceID(path string) (string, error) {
 	id, err := readDeviceID(path)
 	if err == nil {
 		return id, nil
@@ -111,45 +111,45 @@ func validDeviceID(id string) bool {
 	return true
 }
 
-func (s *configStore) Load() (storedConfig, error) {
+func (s *Store) Load() (StoredConfig, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	file, err := os.Open(s.path)
 	if err != nil {
-		return storedConfig{}, err
+		return StoredConfig{}, err
 	}
 	defer cleanup.Close(file)
 
 	decoder := json.NewDecoder(io.LimitReader(file, 4097))
 	decoder.DisallowUnknownFields()
-	var config storedConfig
+	var config StoredConfig
 	if err := decoder.Decode(&config); err != nil {
-		return storedConfig{}, fmt.Errorf("decode app config: %w", err)
+		return StoredConfig{}, fmt.Errorf("decode app config: %w", err)
 	}
-	if err := ensureJSONEOF(decoder); err != nil {
-		return storedConfig{}, err
+	if err := EnsureJSONEOF(decoder); err != nil {
+		return StoredConfig{}, err
 	}
 	if config.Version != configVersion {
-		return storedConfig{}, fmt.Errorf("unsupported app config version %d", config.Version)
+		return StoredConfig{}, fmt.Errorf("unsupported app config version %d", config.Version)
 	}
-	normalized, err := normalizeServerURL(config.ServerURL)
+	normalized, err := NormalizeServerURL(config.ServerURL)
 	if err != nil {
-		return storedConfig{}, err
+		return StoredConfig{}, err
 	}
 	config.ServerURL = normalized
 	return config, nil
 }
 
-func (s *configStore) Save(serverURL string, credentialsBlocked bool) (saveErr error) {
+func (s *Store) Save(serverURL string, credentialsBlocked bool) (saveErr error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	normalized, err := normalizeServerURL(serverURL)
+	normalized, err := NormalizeServerURL(serverURL)
 	if err != nil {
 		return err
 	}
-	payload, err := json.MarshalIndent(storedConfig{
+	payload, err := json.MarshalIndent(StoredConfig{
 		Version:            configVersion,
 		ServerURL:          normalized,
 		CredentialsBlocked: credentialsBlocked,
@@ -201,7 +201,7 @@ func (s *configStore) Save(serverURL string, credentialsBlocked bool) (saveErr e
 // Delete removes the user-level server override without touching installer
 // presets, machine allocation state, or credentials belonging to the old
 // server.
-func (s *configStore) Delete() error {
+func (s *Store) Delete() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -214,7 +214,7 @@ func (s *configStore) Delete() error {
 	return privatefile.SyncDirectory(filepath.Dir(s.path))
 }
 
-func ensureJSONEOF(decoder *json.Decoder) error {
+func EnsureJSONEOF(decoder *json.Decoder) error {
 	var extra any
 	err := decoder.Decode(&extra)
 	if errors.Is(err, io.EOF) {
@@ -226,7 +226,7 @@ func ensureJSONEOF(decoder *json.Decoder) error {
 	return errors.New("app config contains multiple JSON values")
 }
 
-func normalizeServerURL(raw string) (string, error) {
+func NormalizeServerURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	parsed, err := url.Parse(trimmed)
 	if err != nil {

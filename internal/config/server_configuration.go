@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bytes"
@@ -25,45 +25,40 @@ import (
 
 const (
 	configurationSourceEnvironment = "environment"
-	configurationSourceSaved       = "saved"
-	configurationSourcePreset      = "preset"
-	configurationSourceHosted      = "hosted"
-	configurationSourceDefault     = "default"
+	SourceSaved                    = "saved"
+	SourcePreset                   = "preset"
+	SourceHosted                   = "hosted"
+	SourceDefault                  = "default"
 
 	machineServerPresetFilename     = "app-server-url.txt"
 	machineHostedAllocatorFilename  = "app-hosted-allocator-url.txt"
 	hostedAllocationStateFilename   = "hosted-allocation.json"
 	maxMachineConfigurationFileSize = 4 << 10
-	hostedAllocationTimeout         = 4 * time.Second
+	AllocationTimeout               = 4 * time.Second
 	hostedAllocatorResponseLimit    = 4 << 10
 	hostedAllocationCredentialBytes = 32
 
-	hostedAllocationStatusResolved    = "resolved"
+	AllocationResolved                = "resolved"
 	hostedAllocationStatusUnassigned  = "unassigned"
-	hostedAllocationStatusFailed      = "failed"
+	AllocationFailed                  = "failed"
 	hostedAllocationStatusUnavailable = "unavailable"
 	hostedAllocationStatusDisabled    = "disabled"
 
 	hostedAllocationAliasDomainSuffix = ".app.opensoha.com"
 )
 
-// hostedAllocatorURL is injected at build time for official packages. B2 must
-// provide a real fixed HTTPS allocator endpoint before hosted onboarding is
-// enabled; a placeholder value must not be shipped.
-var hostedAllocatorURL string
-
 var hostedAliasPattern = regexp.MustCompile(`^[a-z0-9]{8}$`)
 
 // hostedAllocationStatus is safe to expose to the renderer. The allocation
 // credential never leaves the machine-state port.
-type hostedAllocationStatus struct {
+type AllocationStatus struct {
 	Status    string `json:"status"`
 	Code      string `json:"code,omitempty"`
 	Retryable bool   `json:"retryable,omitempty"`
 	Alias     string `json:"alias,omitempty"`
 }
 
-type hostedAllocationState struct {
+type AllocationState struct {
 	Credential string `json:"credential"`
 	Alias      string `json:"alias,omitempty"`
 }
@@ -73,20 +68,20 @@ type hostedAllocationState struct {
 // bootstrap IPC that reads/writes a protected machine directory. Tests inject
 // a temporary directory implementation; production must not silently fall
 // back to a user-writable or global secret file.
-type machineAllocationStore interface {
-	Load() (hostedAllocationState, error)
-	Save(hostedAllocationState) error
+type AllocationStore interface {
+	Load() (AllocationState, error)
+	Save(AllocationState) error
 }
 
 var errMachineAllocationUnavailable = errors.New("machine allocation state is unavailable")
 
-type unavailableMachineAllocationStore struct{}
+type UnavailableAllocationStore struct{}
 
-func (unavailableMachineAllocationStore) Load() (hostedAllocationState, error) {
-	return hostedAllocationState{}, errMachineAllocationUnavailable
+func (UnavailableAllocationStore) Load() (AllocationState, error) {
+	return AllocationState{}, errMachineAllocationUnavailable
 }
 
-func (unavailableMachineAllocationStore) Save(hostedAllocationState) error {
+func (UnavailableAllocationStore) Save(AllocationState) error {
 	return errMachineAllocationUnavailable
 }
 
@@ -95,32 +90,32 @@ type fileMachineAllocationStore struct {
 	mu   sync.Mutex
 }
 
-func newFileMachineAllocationStore(directory string) *fileMachineAllocationStore {
+func NewFileAllocationStore(directory string) *fileMachineAllocationStore {
 	return &fileMachineAllocationStore{path: filepath.Join(directory, hostedAllocationStateFilename)}
 }
 
-func (store *fileMachineAllocationStore) Load() (hostedAllocationState, error) {
+func (store *fileMachineAllocationStore) Load() (AllocationState, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
 	file, err := os.Open(store.path)
 	if err != nil {
-		return hostedAllocationState{}, err
+		return AllocationState{}, err
 	}
 	defer func() { _ = file.Close() }()
 	decoder := json.NewDecoder(io.LimitReader(file, maxMachineConfigurationFileSize+1))
 	decoder.DisallowUnknownFields()
-	var state hostedAllocationState
+	var state AllocationState
 	if err := decoder.Decode(&state); err != nil {
-		return hostedAllocationState{}, fmt.Errorf("decode hosted allocation state: %w", err)
+		return AllocationState{}, fmt.Errorf("decode hosted allocation state: %w", err)
 	}
-	if err := ensureJSONEOF(decoder); err != nil {
-		return hostedAllocationState{}, err
+	if err := EnsureJSONEOF(decoder); err != nil {
+		return AllocationState{}, err
 	}
 	return state, nil
 }
 
-func (store *fileMachineAllocationStore) Save(state hostedAllocationState) error {
+func (store *fileMachineAllocationStore) Save(state AllocationState) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
@@ -163,55 +158,55 @@ func writeProtectedFile(path string, payload []byte, mode os.FileMode) error {
 	return privatefile.SyncDirectory(dir)
 }
 
-type serverConfiguration struct {
+type Server struct {
 	ServerURL          string
 	Locked             bool
 	Source             string
 	CredentialsBlocked bool
-	HostedAllocation   *hostedAllocationStatus
+	HostedAllocation   *AllocationStatus
 	HostedAllocatorURL string
-	MachineAllocations machineAllocationStore
+	MachineAllocations AllocationStore
 	PresetURL          string
 }
 
-type serverConfigurationInput struct {
+type ServerInput struct {
 	EnvironmentURL     string
-	SavedConfig        *storedConfig
+	SavedConfig        *StoredConfig
 	PresetURL          string
 	AllocatorURL       string
-	MachineAllocations machineAllocationStore
+	MachineAllocations AllocationStore
 	AllocatorClient    *http.Client
 	Context            context.Context
 	DefaultURL         string
 }
 
-func initialServerConfiguration(
+func InitialServer(
 	ctx context.Context,
-	store *configStore,
+	store *Store,
 	presetURL string,
 	allocatorURL string,
-	machineAllocations machineAllocationStore,
-) serverConfiguration {
-	input := serverConfigurationInput{
+	machineAllocations AllocationStore,
+) Server {
+	input := ServerInput{
 		EnvironmentURL:     os.Getenv("SOHA_SERVER_URL"),
 		PresetURL:          presetURL,
 		AllocatorURL:       allocatorURL,
 		MachineAllocations: machineAllocations,
 		Context:            ctx,
-		DefaultURL:         defaultServerURL,
+		DefaultURL:         DefaultServerURL,
 	}
 	if config, err := store.Load(); err == nil {
 		input.SavedConfig = &config
 	}
-	return resolveServerConfiguration(input)
+	return ResolveServer(input)
 }
 
-func resolveServerConfiguration(input serverConfigurationInput) serverConfiguration {
+func ResolveServer(input ServerInput) Server {
 	if input.DefaultURL == "" {
-		input.DefaultURL = defaultServerURL
+		input.DefaultURL = DefaultServerURL
 	}
 	if raw := strings.TrimSpace(input.EnvironmentURL); raw != "" {
-		result := serverConfiguration{
+		result := Server{
 			ServerURL:          raw,
 			Locked:             true,
 			Source:             configurationSourceEnvironment,
@@ -219,21 +214,21 @@ func resolveServerConfiguration(input serverConfigurationInput) serverConfigurat
 			HostedAllocatorURL: input.AllocatorURL,
 			MachineAllocations: input.MachineAllocations,
 		}
-		if normalized, err := normalizeServerURL(raw); err == nil {
+		if normalized, err := NormalizeServerURL(raw); err == nil {
 			result.ServerURL = normalized
 			result.CredentialsBlocked = input.SavedConfig != nil &&
 				input.SavedConfig.ServerURL == normalized &&
 				input.SavedConfig.CredentialsBlocked
 		}
 		if input.AllocatorURL != "" {
-			result.HostedAllocation = &hostedAllocationStatus{Status: hostedAllocationStatusDisabled}
+			result.HostedAllocation = &AllocationStatus{Status: hostedAllocationStatusDisabled}
 		}
 		return result
 	}
 	if input.SavedConfig != nil {
-		return serverConfiguration{
+		return Server{
 			ServerURL:          input.SavedConfig.ServerURL,
-			Source:             configurationSourceSaved,
+			Source:             SourceSaved,
 			CredentialsBlocked: input.SavedConfig.CredentialsBlocked,
 			PresetURL:          input.PresetURL,
 			HostedAllocatorURL: input.AllocatorURL,
@@ -241,11 +236,11 @@ func resolveServerConfiguration(input serverConfigurationInput) serverConfigurat
 		}
 	}
 	if preset := strings.TrimSpace(input.PresetURL); preset != "" {
-		normalized, err := normalizeServerURL(preset)
+		normalized, err := NormalizeServerURL(preset)
 		if err == nil {
-			return serverConfiguration{
+			return Server{
 				ServerURL:          normalized,
-				Source:             configurationSourcePreset,
+				Source:             SourcePreset,
 				PresetURL:          normalized,
 				HostedAllocatorURL: input.AllocatorURL,
 				MachineAllocations: input.MachineAllocations,
@@ -258,41 +253,41 @@ func resolveServerConfiguration(input serverConfigurationInput) serverConfigurat
 			ctx = context.Background()
 		}
 		var alias string
-		status := hostedAllocationStatus{Status: hostedAllocationStatusUnassigned, Retryable: true}
+		status := AllocationStatus{Status: hostedAllocationStatusUnassigned, Retryable: true}
 		if input.MachineAllocations != nil {
-			alias, status = allocateHostedAlias(ctx, input.MachineAllocations, input.AllocatorClient, allocator)
+			alias, status = AllocateHostedAlias(ctx, input.MachineAllocations, input.AllocatorClient, allocator)
 		}
-		result := serverConfiguration{
+		result := Server{
 			ServerURL:          input.DefaultURL,
-			Source:             configurationSourceHosted,
+			Source:             SourceHosted,
 			HostedAllocation:   &status,
 			PresetURL:          input.PresetURL,
 			HostedAllocatorURL: allocator,
 			MachineAllocations: input.MachineAllocations,
 		}
-		if status.Status == hostedAllocationStatusResolved {
-			result.ServerURL = hostedServerURL(alias)
+		if status.Status == AllocationResolved {
+			result.ServerURL = HostedServerURL(alias)
 		}
 		return result
 	}
-	return serverConfiguration{
+	return Server{
 		ServerURL:          input.DefaultURL,
-		Source:             configurationSourceDefault,
+		Source:             SourceDefault,
 		PresetURL:          input.PresetURL,
 		MachineAllocations: input.MachineAllocations,
 	}
 }
 
-func loadMachineServerPreset(executableDir string) (string, error) {
+func LoadMachineServerPreset(executableDir string) (string, error) {
 	raw, err := readMachineConfigurationText(filepath.Join(executableDir, machineServerPresetFilename))
 	if err != nil {
 		return "", err
 	}
-	return normalizeServerURL(raw)
+	return NormalizeServerURL(raw)
 }
 
-func loadHostedAllocatorConfiguration(executableDir string) (string, error) {
-	raw := strings.TrimSpace(hostedAllocatorURL)
+func LoadHostedAllocatorConfiguration(executableDir, injectedURL string) (string, error) {
+	raw := strings.TrimSpace(injectedURL)
 	if raw == "" {
 		fileValue, err := readMachineConfigurationText(filepath.Join(executableDir, machineHostedAllocatorFilename))
 		if err != nil {
@@ -355,18 +350,18 @@ func normalizeHostedAllocatorURL(raw string) (string, error) {
 	return parsed.String(), nil
 }
 
-func allocateHostedAlias(
+func AllocateHostedAlias(
 	ctx context.Context,
-	store machineAllocationStore,
+	store AllocationStore,
 	client *http.Client,
 	allocatorURL string,
-) (string, hostedAllocationStatus) {
+) (string, AllocationStatus) {
 	if store == nil {
 		alias, err := endpointservice.CallHostedAlias(ctx)
 		if err != nil || !validHostedAlias(alias) {
 			return "", hostedAllocationFailure("machine_allocation_unavailable", true)
 		}
-		return alias, hostedAllocationStatus{Status: hostedAllocationStatusResolved, Alias: alias}
+		return alias, AllocationStatus{Status: AllocationResolved, Alias: alias}
 	}
 	if _, err := normalizeHostedAllocatorURL(allocatorURL); err != nil {
 		return "", hostedAllocationFailure("hosted_allocator_invalid_configuration", false)
@@ -376,8 +371,8 @@ func allocateHostedAlias(
 		return "", hostedAllocationFailure("machine_allocation_unavailable", false)
 	}
 	if validHostedAlias(state.Alias) {
-		return state.Alias, hostedAllocationStatus{
-			Status: hostedAllocationStatusResolved,
+		return state.Alias, AllocationStatus{
+			Status: AllocationResolved,
 			Alias:  state.Alias,
 		}
 	}
@@ -408,15 +403,15 @@ func allocateHostedAlias(
 	if err := store.Save(state); err != nil {
 		return "", hostedAllocationFailure("machine_allocation_write_failed", true)
 	}
-	return alias, hostedAllocationStatus{
-		Status: hostedAllocationStatusResolved,
+	return alias, AllocationStatus{
+		Status: AllocationResolved,
 		Alias:  alias,
 	}
 }
 
-func hostedAllocationFailure(code string, retryable bool) hostedAllocationStatus {
-	return hostedAllocationStatus{
-		Status:    hostedAllocationStatusFailed,
+func hostedAllocationFailure(code string, retryable bool) AllocationStatus {
+	return AllocationStatus{
+		Status:    AllocationFailed,
 		Code:      code,
 		Retryable: retryable,
 	}
@@ -449,7 +444,7 @@ func validHostedAlias(alias string) bool {
 	return hostedAliasPattern.MatchString(alias)
 }
 
-func hostedServerURL(alias string) string {
+func HostedServerURL(alias string) string {
 	return "https://" + alias + hostedAllocationAliasDomainSuffix
 }
 
@@ -504,7 +499,7 @@ func requestHostedAlias(
 	if err := decoder.Decode(&allocation); err != nil {
 		return "", errHostedAllocatorInvalidAlias
 	}
-	if err := ensureJSONEOF(decoder); err != nil {
+	if err := EnsureJSONEOF(decoder); err != nil {
 		return "", errHostedAllocatorInvalidAlias
 	}
 	if !validHostedAlias(allocation.Alias) {
@@ -518,14 +513,14 @@ func newHostedAllocatorHTTPClient() *http.Client {
 	transport.Proxy = nil
 	return &http.Client{
 		Transport: transport,
-		Timeout:   hostedAllocationTimeout,
+		Timeout:   AllocationTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 }
 
-func applicationExecutableDir() string {
+func ExecutableDir() string {
 	executable, err := os.Executable()
 	if err != nil {
 		return ""

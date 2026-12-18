@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/cleanup"
+	appconfig "github.com/opensoha/soha-connect/internal/config"
 	"github.com/opensoha/soha-connect/internal/logging"
 )
 
@@ -128,7 +129,7 @@ type serverSoftwarePackage struct {
 }
 
 func newServerSoftwareCatalog(rawServerURL string) (*serverSoftwareCatalog, error) {
-	normalized, err := normalizeServerURL(rawServerURL)
+	normalized, err := appconfig.NormalizeServerURL(rawServerURL)
 	if err != nil {
 		return nil, err
 	}

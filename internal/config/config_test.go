@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bytes"
@@ -43,7 +43,7 @@ func TestNormalizeServerURL(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := normalizeServerURL(test.input)
+			got, err := NormalizeServerURL(test.input)
 			if test.wantErr {
 				if err == nil {
 					t.Fatalf("normalizeServerURL(%q) succeeded, want error", test.input)
@@ -62,7 +62,7 @@ func TestNormalizeServerURL(t *testing.T) {
 
 func TestConfigStoreSaveAndLoad(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
-	store := newConfigStore(path)
+	store := NewStore(path)
 
 	if err := store.Save("http://127.0.0.1:8080/", false); err != nil {
 		t.Fatal(err)
@@ -88,11 +88,11 @@ func TestConfigStoreSaveAndLoad(t *testing.T) {
 
 func TestLoadOrCreateDeviceIDPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "device-id")
-	first, err := loadOrCreateDeviceID(path)
+	first, err := LoadOrCreateDeviceID(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := loadOrCreateDeviceID(path)
+	second, err := LoadOrCreateDeviceID(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestLoadOrCreateDeviceIDPreservesExistingFiles(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			id, err := loadOrCreateDeviceID(path)
+			id, err := LoadOrCreateDeviceID(path)
 			want := strings.TrimSpace(contents)
 			if validDeviceID(want) {
 				if err != nil || id != want {
@@ -249,7 +249,7 @@ func TestDeviceIDProcessHelper(t *testing.T) {
 	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
 		t.Fatal(err)
 	}
-	id, err := loadOrCreateDeviceID(path)
+	id, err := LoadOrCreateDeviceID(path)
 	if os.Getenv("SOHA_APP_DEVICE_ID_TEST_EXPECT_MISSING") == "1" {
 		if !errors.Is(err, os.ErrNotExist) || id != "" {
 			t.Fatalf("missing device identity = %q, %v", id, err)
@@ -276,14 +276,14 @@ func TestConfigStoreRejectsUnknownFields(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"version":1,"serverUrl":"https://soha.example.com","token":"secret"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newConfigStore(path).Load(); err == nil {
+	if _, err := NewStore(path).Load(); err == nil {
 		t.Fatal("expected config with unknown field to fail")
 	}
 }
 
 func TestConfigStoreConcurrentSaveAndLoad(t *testing.T) {
-	store := newConfigStore(filepath.Join(t.TempDir(), "config.json"))
-	if err := store.Save(defaultServerURL, false); err != nil {
+	store := NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(DefaultServerURL, false); err != nil {
 		t.Fatal(err)
 	}
 
