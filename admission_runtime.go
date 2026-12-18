@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/logging"
 )
 
 func (runtimeAPI *appRuntime) handleAdmission(writer http.ResponseWriter, request *http.Request, action string) {
@@ -56,7 +57,7 @@ func (runtimeAPI *appRuntime) handleAdmission(writer http.ResponseWriter, reques
 		}
 	}
 	if err != nil {
-		appLog.Warn("endpoint admission request failed", "component", "network", "event", "app.network.admission.failed", "action", action, "error_type", logErrorType(err))
+		logging.Log.Warn("endpoint admission request failed", "component", "network", "event", "app.network.admission.failed", "action", action, "error_type", logging.ErrorType(err))
 		writeError(writer, http.StatusConflict, "admission_operation_failed", "准入操作未完成，请检查配置安装、证书有效期和 Soha 网络服务")
 		return
 	}

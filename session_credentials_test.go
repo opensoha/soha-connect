@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/zalando/go-keyring"
 )
 
@@ -311,9 +312,9 @@ func TestAppHostCredentialDeleteFailureRemainsBlocked(t *testing.T) {
 	}
 	ring.deleteErr = errors.New("delete unavailable")
 	var logs bytes.Buffer
-	previousLogger := appLog
-	appLog = newAppLogger(&logs)
-	defer func() { appLog = previousLogger }()
+	previousLogger := logging.Log
+	logging.Log = logging.New(&logs)
+	defer func() { logging.Log = previousLogger }()
 
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, newJSONRequest(http.MethodPost, hostPrefix+"/session/clear", `{}`))

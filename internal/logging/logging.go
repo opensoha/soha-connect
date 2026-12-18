@@ -1,4 +1,4 @@
-package main
+package logging
 
 import (
 	"fmt"
@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/opensoha/soha-connect/internal/privatefile"
 )
 
 const (
@@ -15,9 +17,9 @@ const (
 	appLogMaxBytes = 5 << 20
 )
 
-var appLog = newAppLogger(os.Stderr)
+var Log = New(os.Stderr)
 
-func newAppLogger(writer io.Writer) *slog.Logger {
+func New(writer io.Writer) *slog.Logger {
 	handler := slog.NewJSONHandler(writer, &slog.HandlerOptions{
 		AddSource: true,
 		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
@@ -41,16 +43,16 @@ func newAppLogger(writer io.Writer) *slog.Logger {
 	return slog.New(handler).With("service", "soha-app")
 }
 
-func configureAppLogging(logDirectory, version string) (io.Closer, error) {
+func Configure(logDirectory, version string) (io.Closer, error) {
 	writer, err := openRotatingLogWriter(filepath.Join(logDirectory, appLogFileName), appLogMaxBytes)
 	if err != nil {
 		return nil, err
 	}
-	appLog = newAppLogger(io.MultiWriter(writer, os.Stderr)).With("app_version", version)
+	Log = New(io.MultiWriter(writer, os.Stderr)).With("app_version", version)
 	return writer, nil
 }
 
-func logErrorType(err error) string {
+func ErrorType(err error) string {
 	return fmt.Sprintf("%T", err)
 }
 
@@ -74,7 +76,7 @@ func openRotatingLogWriter(path string, maxBytes int64) (*rotatingLogWriter, err
 		return nil, fmt.Errorf("secure app log directory: %w", err)
 	}
 	if info, err := os.Stat(path); err == nil && info.Size() >= maxBytes {
-		if err := replaceFile(path, path+".1"); err != nil {
+		if err := privatefile.Replace(path, path+".1"); err != nil {
 			return nil, fmt.Errorf("rotate app log: %w", err)
 		}
 	} else if err != nil && !os.IsNotExist(err) {
@@ -126,7 +128,7 @@ func (writer *rotatingLogWriter) rotate() error {
 		return err
 	}
 	writer.file = nil
-	if err := replaceFile(writer.path, writer.path+".1"); err != nil {
+	if err := privatefile.Replace(writer.path, writer.path+".1"); err != nil {
 		return err
 	}
 	file, size, err := openLogFile(writer.path)

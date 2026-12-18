@@ -1,5 +1,5 @@
 //go:build !darwin && !linux && !windows
 
-package main
+package inventory
 
 func observeCurrentOpenWiFiSSID() string { return "" }

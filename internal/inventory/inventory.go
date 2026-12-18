@@ -1,4 +1,4 @@
-package main
+package inventory
 
 import (
 	"net"
@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-type EndpointDeviceReportedFacts struct {
+type DeviceFacts struct {
 	OSName            string                     `json:"osName,omitempty"`
 	OSVersion         string                     `json:"osVersion,omitempty"`
 	OSBuild           string                     `json:"osBuild,omitempty"`
@@ -33,7 +33,7 @@ type EndpointNetworkInterface struct {
 	DNSServers    []string `json:"dnsServers,omitempty"`
 }
 
-type NetworkLinkStatus struct {
+type LinkStatus struct {
 	Known         bool     `json:"known,omitempty"`
 	Connected     bool     `json:"connected"`
 	Medium        string   `json:"medium,omitempty"`
@@ -44,12 +44,12 @@ type NetworkLinkStatus struct {
 	DNSServers    []string `json:"dnsServers"`
 }
 
-func observedNetworkAddress() NetworkLinkStatus {
+func observedNetworkAddress() LinkStatus {
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		return NetworkLinkStatus{DNSServers: []string{}}
+		return LinkStatus{DNSServers: []string{}}
 	}
-	status := NetworkLinkStatus{Known: true, DNSServers: []string{}}
+	status := LinkStatus{Known: true, DNSServers: []string{}}
 	for _, iface := range interfaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -60,7 +60,7 @@ func observedNetworkAddress() NetworkLinkStatus {
 			continue
 		}
 		if hasRoutableLinkAddress(addresses) {
-			return NetworkLinkStatus{Known: true, Connected: true, DNSServers: []string{}}
+			return LinkStatus{Known: true, Connected: true, DNSServers: []string{}}
 		}
 	}
 	return status
@@ -76,7 +76,7 @@ func hasRoutableLinkAddress(addresses []net.Addr) bool {
 	return false
 }
 
-func collectEndpointInventory(appVersion string, collectedAt time.Time) (string, EndpointDeviceReportedFacts) {
+func Collect(appVersion string, collectedAt time.Time) (string, DeviceFacts) {
 	deviceType, facts := collectPlatformFacts()
 	facts.Architecture = runtime.GOARCH
 	facts.AgentVersion = appVersion

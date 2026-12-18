@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,7 +16,11 @@ import (
 	"sync"
 	"time"
 
+	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
+
 	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/inventory"
+	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
@@ -73,7 +76,7 @@ type appRuntime struct {
 	networkMihomoCall       func(context.Context, string, *endpointservice.MihomoAppInput) (endpointservice.MihomoAppStatus, error)
 	networkAdmissionCall    func(context.Context, string, *endpointservice.AdmissionInput) (endpointservice.AdmissionStatus, error)
 	openAdmissionProfile    func(context.Context, string) error
-	networkLinkStatus       func() NetworkLinkStatus
+	networkLinkStatus       func() inventory.LinkStatus
 	networkDoctorFactory    func() networkDoctorRunner
 	networkDoctorMu         sync.Mutex
 	deviceID                string
@@ -211,7 +214,7 @@ func (runtimeAPI *appRuntime) handleNetworkMihomo(writer http.ResponseWriter, re
 	defer cancel()
 	status, err := runtimeAPI.networkMihomoCall(ctx, action, input)
 	if err != nil {
-		appLog.Warn("endpoint mihomo request failed", "component", "network", "event", "app.network.mihomo.failed", "action", action, "error_type", logErrorType(err))
+		logging.Log.Warn("endpoint mihomo request failed", "component", "network", "event", "app.network.mihomo.failed", "action", action, "error_type", logging.ErrorType(err))
 		httpStatus := http.StatusConflict
 		if action == "mihomo_status" || errors.Is(err, endpointservice.ErrIPCUnsupported) {
 			httpStatus = http.StatusServiceUnavailable
@@ -249,7 +252,7 @@ func (runtimeAPI *appRuntime) handleNetwork(writer http.ResponseWriter, request 
 	defer cancel()
 	status, err := runtimeAPI.networkCall(ctx, action, input)
 	if err != nil {
-		appLog.Warn("endpoint network request failed", "component", "network", "event", "app.network.request.failed", "action", action, "error_type", logErrorType(err))
+		logging.Log.Warn("endpoint network request failed", "component", "network", "event", "app.network.request.failed", "action", action, "error_type", logging.ErrorType(err))
 		httpStatus := http.StatusConflict
 		if action == "status" || errors.Is(err, endpointservice.ErrIPCUnsupported) {
 			httpStatus = http.StatusServiceUnavailable

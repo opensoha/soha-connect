@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/opensoha/soha-connect/internal/networkdoctor"
 )
 
@@ -75,12 +76,12 @@ func logNetworkDoctorFailure(action string, err error) {
 		"component", "network",
 		"event", "app.network.doctor.failed",
 		"action", action,
-		"error_type", logErrorType(err),
+		"error_type", logging.ErrorType(err),
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		attrs = append(attrs, "timeout", true)
 	}
-	appLog.Warn("network doctor request failed", attrs...)
+	logging.Log.Warn("network doctor request failed", attrs...)
 }
 
 func newNetworkDoctor(runtimeAPI *appRuntime, host *appHost) networkDoctorRunner {

@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/cleanup"
+	"github.com/opensoha/soha-connect/internal/inventory"
+	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/zalando/go-keyring"
 )
 
@@ -55,17 +57,17 @@ type connectionCheck struct {
 }
 
 type AppInfo struct {
-	Name            string                       `json:"name"`
-	Version         string                       `json:"version"`
-	Platform        string                       `json:"platform"`
-	Arch            string                       `json:"arch"`
-	DeviceID        string                       `json:"deviceId,omitempty"`
-	Hostname        string                       `json:"hostname,omitempty"`
-	DeviceType      string                       `json:"deviceType,omitempty"`
-	ReportedFacts   *EndpointDeviceReportedFacts `json:"reportedFacts,omitempty"`
-	LogDirectory    string                       `json:"logDirectory"`
-	UpdateSupported bool                         `json:"updateSupported"`
-	UpdateState     string                       `json:"updateState,omitempty"`
+	Name            string                 `json:"name"`
+	Version         string                 `json:"version"`
+	Platform        string                 `json:"platform"`
+	Arch            string                 `json:"arch"`
+	DeviceID        string                 `json:"deviceId,omitempty"`
+	Hostname        string                 `json:"hostname,omitempty"`
+	DeviceType      string                 `json:"deviceType,omitempty"`
+	ReportedFacts   *inventory.DeviceFacts `json:"reportedFacts,omitempty"`
+	LogDirectory    string                 `json:"logDirectory"`
+	UpdateSupported bool                   `json:"updateSupported"`
+	UpdateState     string                 `json:"updateState,omitempty"`
 }
 
 type hostState struct {
@@ -358,7 +360,7 @@ func (h *appHost) handleState(writer http.ResponseWriter, request *http.Request)
 	}
 	if request.Header.Get("X-Wails-Window-Id") != "" {
 		h.rendererReady.Do(func() {
-			appLog.Info("renderer ready", "component", "renderer", "event", "app.renderer.ready")
+			logging.Log.Info("renderer ready", "component", "renderer", "event", "app.renderer.ready")
 		})
 	}
 	writeData(writer, http.StatusOK, h.currentState())
@@ -774,7 +776,7 @@ func (h *appHost) newReverseProxy() *httputil.ReverseProxy {
 		},
 		ModifyResponse: h.modifyProxyResponse,
 		ErrorHandler: func(writer http.ResponseWriter, request *http.Request, proxyErr error) {
-			appLog.Error("Soha server is unavailable", "component", "http_proxy", "event", "app.proxy.upstream_unavailable", "request_id", request.Header.Get("X-Request-ID"), "error", proxyErr, "error_type", logErrorType(proxyErr))
+			logging.Log.Error("Soha server is unavailable", "component", "http_proxy", "event", "app.proxy.upstream_unavailable", "request_id", request.Header.Get("X-Request-ID"), "error", proxyErr, "error_type", logging.ErrorType(proxyErr))
 			writeError(writer, http.StatusBadGateway, "upstream_unavailable", "Soha server is unavailable")
 		},
 	}
@@ -793,7 +795,7 @@ func (h *appHost) modifyProxyResponse(response *http.Response) error {
 		return err
 	}
 	if event := proxyRejectionEvent(request, response.StatusCode); event != "" {
-		appLog.Warn("upstream request rejected", "component", "http_proxy", "event", "app.proxy.rejected", "reason", event, "status", response.StatusCode, "request_id", request.Header.Get("X-Request-ID"))
+		logging.Log.Warn("upstream request rejected", "component", "http_proxy", "event", "app.proxy.rejected", "reason", event, "status", response.StatusCode, "request_id", request.Header.Get("X-Request-ID"))
 	}
 	isPasswordLogin := request.Method == http.MethodPost && request.URL.Path == "/api/v1/auth/login"
 	isRefresh := request.Method == http.MethodPost && request.URL.Path == "/api/v1/auth/refresh"
@@ -874,7 +876,7 @@ func (h *appHost) persistAuthenticatedLocked(requestTarget *url.URL, refreshToke
 	h.replaceRefreshCredentialLocked(requestTarget, refreshToken)
 	if h.config != nil {
 		if err := h.config.Save(requestTarget.String(), false); err != nil {
-			appLog.Error("session state persistence failed", "component", "session", "event", "app.session.persist_failed", "error", err, "error_type", logErrorType(err))
+			logging.Log.Error("session state persistence failed", "component", "session", "event", "app.session.persist_failed", "error", err, "error_type", logging.ErrorType(err))
 		}
 	}
 	h.credentialsBlocked.Store(false)

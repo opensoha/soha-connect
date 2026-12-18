@@ -1,14 +1,14 @@
 //go:build !darwin && !linux
 
-package main
+package inventory
 
 import "runtime"
 
-func collectPlatformFacts() (string, EndpointDeviceReportedFacts) {
-	return inferDeviceType(runtime.GOOS, "", false), EndpointDeviceReportedFacts{OSName: runtime.GOOS}
+func collectPlatformFacts() (string, DeviceFacts) {
+	return inferDeviceType(runtime.GOOS, "", false), DeviceFacts{OSName: runtime.GOOS}
 }
 
-func collectNetworkLinkStatus() NetworkLinkStatus {
+func CollectLinkStatus() LinkStatus {
 	status := observedNetworkAddress()
 	if status.Connected {
 		if ssid := observeCurrentOpenWiFiSSID(); ssid != "" {

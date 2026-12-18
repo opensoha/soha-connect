@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/logging"
 )
 
 type nativeUIScope = endpointservice.NativeUIScope
@@ -125,6 +126,6 @@ func (h *appHost) publishNativeUIScope() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := sink.setNativeUIScope(ctx, scope); err != nil {
-		appLog.Warn("native UI scope notification failed", "component", "session", "event", "app.session.native_scope_failed", "error_type", logErrorType(err))
+		logging.Log.Warn("native UI scope notification failed", "component", "session", "event", "app.session.native_scope_failed", "error_type", logging.ErrorType(err))
 	}
 }

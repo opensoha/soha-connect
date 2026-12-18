@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package main
+package inventory
 
 /*
 #cgo LDFLAGS: -framework Foundation -framework CoreWLAN

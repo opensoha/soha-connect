@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/privatefile"
 )
 
 func TestNormalizeServerURL(t *testing.T) {
@@ -148,7 +150,7 @@ func TestPublishFileDoesNotReplaceExisting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := publishFile(source, target); !errors.Is(err, os.ErrExist) {
+	if err := privatefile.Publish(source, target); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("publish to existing target = %v, want ErrExist", err)
 	}
 	for path, want := range map[string]string{source: "endpoint-candidate\n", target: "endpoint-winner\n"} {

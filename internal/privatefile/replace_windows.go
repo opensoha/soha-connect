@@ -1,10 +1,10 @@
 //go:build windows
 
-package main
+package privatefile
 
 import "golang.org/x/sys/windows"
 
-func replaceFile(source string, target string) error {
+func Replace(source string, target string) error {
 	sourcePointer, err := windows.UTF16PtrFromString(source)
 	if err != nil {
 		return err
@@ -20,7 +20,7 @@ func replaceFile(source string, target string) error {
 	)
 }
 
-func publishFile(source string, target string) error {
+func Publish(source string, target string) error {
 	sourcePointer, err := windows.UTF16PtrFromString(source)
 	if err != nil {
 		return err
@@ -32,6 +32,6 @@ func publishFile(source string, target string) error {
 	return windows.MoveFileEx(sourcePointer, targetPointer, windows.MOVEFILE_WRITE_THROUGH)
 }
 
-func syncDirectory(string) error {
+func SyncDirectory(string) error {
 	return nil
 }

@@ -1,5 +1,5 @@
 //go:build darwin && !cgo
 
-package main
+package inventory
 
 func observeOpenWiFiSSID(string) string { return "" }

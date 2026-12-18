@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/zalando/go-keyring"
 )
 
@@ -145,9 +146,9 @@ func TestAppRuntimeDisabledNetworkNeverTouchesHost(t *testing.T) {
 			t.Fatal("disabled instance contacted admission IPC")
 			return endpointservice.AdmissionStatus{}, nil
 		},
-		networkLinkStatus: func() NetworkLinkStatus {
+		networkLinkStatus: func() inventory.LinkStatus {
 			t.Fatal("disabled instance inspected native links")
-			return NetworkLinkStatus{}
+			return inventory.LinkStatus{}
 		},
 	}
 	for _, path := range []string{"status", "link", "connect", "disconnect", "mihomo", "mihomo/selection", "mihomo/refresh", "admission", "admission/check", "admission/prepare", "admission/open", "admission/cleanup", "future-action"} {

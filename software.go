@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/cleanup"
+	"github.com/opensoha/soha-connect/internal/logging"
 )
 
 const maxSoftwarePackageSize int64 = 4 << 30
@@ -330,7 +331,7 @@ func (library *softwareLibrary) ServeHTTP(writer http.ResponseWriter, request *h
 func (library *softwareLibrary) list(writer http.ResponseWriter, request *http.Request) {
 	items, err := library.loadCatalog(request.Context(), request.Header.Get("Authorization"))
 	if err != nil {
-		appLog.Error("software catalog is unavailable", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unavailable", "error_type", logErrorType(err))
+		logging.Log.Error("software catalog is unavailable", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unavailable", "error_type", logging.ErrorType(err))
 		writeError(writer, http.StatusServiceUnavailable, "catalog_unavailable", "软件目录暂不可用")
 		return
 	}
@@ -399,7 +400,7 @@ func (library *softwareLibrary) install(writer http.ResponseWriter, request *htt
 		return
 	}
 	if err != nil {
-		appLog.Error("software catalog is unavailable", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unavailable", "error_type", logErrorType(err))
+		logging.Log.Error("software catalog is unavailable", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unavailable", "error_type", logging.ErrorType(err))
 		writeError(writer, http.StatusServiceUnavailable, "catalog_unavailable", "软件目录暂不可用")
 		return
 	}
@@ -459,14 +460,14 @@ func (library *softwareLibrary) runInstall(ctx context.Context, taskID string, i
 			library.updateTask(taskID, softwareTaskFailed, 0, "登录状态已变化，安装已取消")
 			return
 		}
-		appLog.Error("software download failed", "component", "software", "event", "app.software.download_failed", "software_id", item.ID, "task_id", taskID, "error_type", logErrorType(err))
+		logging.Log.Error("software download failed", "component", "software", "event", "app.software.download_failed", "software_id", item.ID, "task_id", taskID, "error_type", logging.ErrorType(err))
 		library.updateTask(taskID, softwareTaskFailed, 0, "安装包下载或校验失败")
 		return
 	}
 	if err := library.openInstaller(ctx, taskID, path); err != nil {
 		if errors.Is(err, errSoftwareSessionChanged) {
 			if err := os.RemoveAll(filepath.Dir(path)); err != nil {
-				appLog.Warn("cancelled software installer cleanup failed", "component", "software", "event", "app.software.cleanup_failed", "task_id", taskID, "error_type", logErrorType(err))
+				logging.Log.Warn("cancelled software installer cleanup failed", "component", "software", "event", "app.software.cleanup_failed", "task_id", taskID, "error_type", logging.ErrorType(err))
 			}
 			library.updateTask(taskID, softwareTaskFailed, 0, "登录状态已变化，安装已取消")
 			return

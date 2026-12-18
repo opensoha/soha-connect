@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/opensoha/soha-connect/internal/cleanup"
+	"github.com/opensoha/soha-connect/internal/privatefile"
 )
 
 const (
@@ -73,12 +74,12 @@ func loadOrCreateDeviceID(path string) (string, error) {
 	if err := file.Close(); err != nil {
 		return "", fmt.Errorf("close device id: %w", err)
 	}
-	if err := publishFile(file.Name(), path); errors.Is(err, os.ErrExist) {
+	if err := privatefile.Publish(file.Name(), path); errors.Is(err, os.ErrExist) {
 		return readDeviceID(path)
 	} else if err != nil {
 		return "", fmt.Errorf("publish device id: %w", err)
 	}
-	if err := syncDirectory(filepath.Dir(path)); err != nil {
+	if err := privatefile.SyncDirectory(filepath.Dir(path)); err != nil {
 		return "", fmt.Errorf("sync device id directory: %w", err)
 	}
 	return id, nil
@@ -189,11 +190,11 @@ func (s *configStore) Save(serverURL string, credentialsBlocked bool) (saveErr e
 	if err := temporary.Close(); err != nil {
 		return fmt.Errorf("close temporary app config: %w", err)
 	}
-	if err := replaceFile(temporaryPath, s.path); err != nil {
+	if err := privatefile.Replace(temporaryPath, s.path); err != nil {
 		return fmt.Errorf("replace app config: %w", err)
 	}
 
-	return syncDirectory(dir)
+	return privatefile.SyncDirectory(dir)
 }
 
 // Delete removes the user-level server override without touching installer
@@ -209,7 +210,7 @@ func (s *configStore) Delete() error {
 		}
 		return fmt.Errorf("remove app config: %w", err)
 	}
-	return syncDirectory(filepath.Dir(s.path))
+	return privatefile.SyncDirectory(filepath.Dir(s.path))
 }
 
 func ensureJSONEOF(decoder *json.Decoder) error {

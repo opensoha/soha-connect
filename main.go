@@ -12,6 +12,8 @@ import (
 
 	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/inventory"
+	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -28,33 +30,33 @@ var trayIcon []byte
 
 func main() {
 	if err := validateTask112Demo(); err != nil {
-		appLog.Error("demo configuration invalid", "error", err)
+		logging.Log.Error("demo configuration invalid", "error", err)
 		os.Exit(1)
 	}
 	instance, err := loadPlatformAppInstance()
 	if err != nil {
-		appLog.Error("application paths unavailable", "component", "startup", "event", "app.paths.unavailable", "error", err, "error_type", logErrorType(err))
+		logging.Log.Error("application paths unavailable", "component", "startup", "event", "app.paths.unavailable", "error", err, "error_type", logging.ErrorType(err))
 		os.Exit(1)
 	}
 	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
 	configPath, logDirectory := instance.configPath, instance.logDirectory
 	appVersion := resolvedAppVersion()
-	logCloser, err := configureAppLogging(logDirectory, appVersion)
+	logCloser, err := logging.Configure(logDirectory, appVersion)
 	if err != nil {
-		appLog.Warn("file logging unavailable", "component", "startup", "event", "app.logging.file_unavailable", "error", err, "error_type", logErrorType(err))
+		logging.Log.Warn("file logging unavailable", "component", "startup", "event", "app.logging.file_unavailable", "error", err, "error_type", logging.ErrorType(err))
 	} else {
 		defer cleanup.Close(logCloser)
 	}
-	appLog.Info("application started", "component", "startup", "event", "app.started", "platform", runtime.GOOS, "arch", runtime.GOARCH)
+	logging.Log.Info("application started", "component", "startup", "event", "app.started", "platform", runtime.GOOS, "arch", runtime.GOARCH)
 	config := newConfigStore(configPath)
 	configDir := applicationExecutableDir()
 	presetURL, presetErr := loadMachineServerPreset(configDir)
 	if presetErr != nil && !os.IsNotExist(presetErr) {
-		appLog.Warn("machine server preset ignored", "component", "startup", "event", "app.configuration.preset_ignored", "error", presetErr, "error_type", logErrorType(presetErr))
+		logging.Log.Warn("machine server preset ignored", "component", "startup", "event", "app.configuration.preset_ignored", "error", presetErr, "error_type", logging.ErrorType(presetErr))
 	}
 	allocatorURL, allocatorErr := loadHostedAllocatorConfiguration(configDir)
 	if allocatorErr != nil && !os.IsNotExist(allocatorErr) {
-		appLog.Warn("hosted allocator configuration ignored", "component", "startup", "event", "app.configuration.allocator_ignored", "error", allocatorErr, "error_type", logErrorType(allocatorErr))
+		logging.Log.Warn("hosted allocator configuration ignored", "component", "startup", "event", "app.configuration.allocator_ignored", "error", allocatorErr, "error_type", logging.ErrorType(allocatorErr))
 	}
 	allocationContext, cancelAllocation := context.WithTimeout(context.Background(), hostedAllocationTimeout)
 	serverConfig := initialServerConfiguration(allocationContext, config, presetURL, allocatorURL, nil)
@@ -62,15 +64,15 @@ func main() {
 	serverURL, locked, source, credentialsBlocked := serverConfig.ServerURL, serverConfig.Locked, serverConfig.Source, serverConfig.CredentialsBlocked
 	deviceID, err := loadOrCreateDeviceID(filepath.Join(filepath.Dir(configPath), "device-id"))
 	if err != nil {
-		appLog.Error("device identity unavailable", "component", "startup", "event", "app.device.identity_unavailable", "error", err, "error_type", logErrorType(err))
+		logging.Log.Error("device identity unavailable", "component", "startup", "event", "app.device.identity_unavailable", "error", err, "error_type", logging.ErrorType(err))
 		os.Exit(1)
 	}
 	hostname, hostnameErr := os.Hostname()
 	if hostnameErr != nil {
-		appLog.Warn("device hostname unavailable", "component", "startup", "event", "app.device.hostname_unavailable", "error", hostnameErr, "error_type", logErrorType(hostnameErr))
+		logging.Log.Warn("device hostname unavailable", "component", "startup", "event", "app.device.hostname_unavailable", "error", hostnameErr, "error_type", logging.ErrorType(hostnameErr))
 	}
 	hostname = strings.TrimSpace(hostname)
-	deviceType, reportedFacts := collectEndpointInventory(appVersion, time.Now())
+	deviceType, reportedFacts := inventory.Collect(appVersion, time.Now())
 
 	host, err := newAppHost(
 		application.AssetFileServerFS(assets),
@@ -93,7 +95,7 @@ func main() {
 		instance.keyring(platformSessionKeyring()),
 	)
 	if err != nil {
-		appLog.Error("server configuration invalid", "component", "startup", "event", "app.server.configuration_invalid", "error", err, "error_type", logErrorType(err))
+		logging.Log.Error("server configuration invalid", "component", "startup", "event", "app.server.configuration_invalid", "error", err, "error_type", logging.ErrorType(err))
 		os.Exit(1)
 	}
 	host.credentialsBlocked.Store(credentialsBlocked)
@@ -116,7 +118,7 @@ func main() {
 		networkAdmissionCall:      endpointservice.CallAdmissionIPC,
 		networkAdmissionScopeCall: endpointservice.CallAdmissionUIScopeIPC,
 		openAdmissionProfile:      openNativeAdmissionProfile,
-		networkLinkStatus:         collectNetworkLinkStatus,
+		networkLinkStatus:         inventory.CollectLinkStatus,
 	}
 	runtimeAPI.software.downloadDir = instance.downloadDir
 	runtimeAPI.deviceID = deviceID
@@ -147,7 +149,7 @@ func main() {
 		options.SingleInstance = &application.SingleInstanceOptions{
 			UniqueID: instance.id,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				appLog.Info("second application instance received", "component", "runtime", "event", "app.second_instance.received")
+				logging.Log.Info("second application instance received", "component", "runtime", "event", "app.second_instance.received")
 				if window == nil {
 					return
 				}
@@ -160,7 +162,7 @@ func main() {
 	if !mobile {
 		runtimeAPI.software.openFile = app.Browser.OpenFile
 		if err := configureAppUpdater(app.Context(), runtimeAPI, app.Updater); err != nil {
-			appLog.Warn("application updates are unavailable", "component", "updater", "event", "app.updater.unavailable", "error", err, "error_type", logErrorType(err))
+			logging.Log.Warn("application updates are unavailable", "component", "updater", "event", "app.updater.unavailable", "error", err, "error_type", logging.ErrorType(err))
 		}
 		host.appInfo.UpdateSupported = runtimeAPI.updater != nil
 		if runtimeAPI.updater != nil {
@@ -224,14 +226,14 @@ func main() {
 	if !instance.networkDisabled {
 		app.OnShutdown(func() {
 			if err := host.releaseNativeUIScope(runtimeAPI); err != nil {
-				appLog.Warn("native UI scope release failed", "component", "network", "event", "app.shutdown.native_scope_failed", "error_type", logErrorType(err))
+				logging.Log.Warn("native UI scope release failed", "component", "network", "event", "app.shutdown.native_scope_failed", "error_type", logging.ErrorType(err))
 			}
 		})
 		go endpointservice.RunNativeUIPresenceWithScope(app.Context(), host.nativeUIScopeSnapshot)
 	}
 
 	if err := app.Run(); err != nil {
-		appLog.Error("application runtime stopped with an error", "component", "runtime", "event", "app.runtime.failed", "error", err, "error_type", logErrorType(err))
+		logging.Log.Error("application runtime stopped with an error", "component", "runtime", "event", "app.runtime.failed", "error", err, "error_type", logging.ErrorType(err))
 		os.Exit(1)
 	}
 }

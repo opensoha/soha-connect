@@ -157,10 +157,10 @@ func writeProtectedFile(path string, payload []byte, mode os.FileMode) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := replaceFile(temporaryPath, path); err != nil {
+	if err := privatefile.Replace(temporaryPath, path); err != nil {
 		return err
 	}
-	return syncDirectory(dir)
+	return privatefile.SyncDirectory(dir)
 }
 
 type serverConfiguration struct {

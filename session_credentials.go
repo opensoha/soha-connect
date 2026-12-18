@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/zalando/go-keyring"
 )
 
@@ -102,7 +103,7 @@ func (h *appHost) injectStoredRefreshCredential(request *http.Request, target *u
 		return
 	}
 	if err != nil {
-		appLog.Warn("session credential read failed", "component", "session", "event", "app.session.credential_read_failed", "error", err, "error_type", logErrorType(err))
+		logging.Log.Warn("session credential read failed", "component", "session", "event", "app.session.credential_read_failed", "error", err, "error_type", logging.ErrorType(err))
 		return
 	}
 	if token != "" {
@@ -118,10 +119,10 @@ func (h *appHost) replaceRefreshCredentialLocked(target *url.URL, token string) 
 	if err := h.credentialKeyring.Set(sessionKeyringService, account, token); err == nil {
 		return
 	} else {
-		appLog.Warn("session credential write failed", "component", "session", "event", "app.session.credential_write_failed", "error", err, "error_type", logErrorType(err))
+		logging.Log.Warn("session credential write failed", "component", "session", "event", "app.session.credential_write_failed", "error", err, "error_type", logging.ErrorType(err))
 	}
 	if err := h.credentialKeyring.Delete(sessionKeyringService, account); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-		appLog.Warn("session credential cleanup failed", "component", "session", "event", "app.session.credential_cleanup_failed", "error", err, "error_type", logErrorType(err))
+		logging.Log.Warn("session credential cleanup failed", "component", "session", "event", "app.session.credential_cleanup_failed", "error", err, "error_type", logging.ErrorType(err))
 	}
 }
 
@@ -131,7 +132,7 @@ func (h *appHost) deleteRefreshCredentialLocked(target *url.URL) {
 	}
 	if err := h.credentialKeyring.Delete(sessionKeyringService, refreshCredentialAccount(target)); err != nil &&
 		!errors.Is(err, keyring.ErrNotFound) {
-		appLog.Warn("session credential deletion failed", "component", "session", "event", "app.session.credential_delete_failed", "error", err, "error_type", logErrorType(err))
+		logging.Log.Warn("session credential deletion failed", "component", "session", "event", "app.session.credential_delete_failed", "error", err, "error_type", logging.ErrorType(err))
 	}
 }
 
@@ -156,14 +157,14 @@ func (h *appHost) blockSession(target *url.URL, rejectedToken string, generation
 			return
 		}
 		if err != nil && !errors.Is(err, keyring.ErrNotFound) {
-			appLog.Warn("session credential read failed", "component", "session", "event", "app.session.credential_read_failed", "error", err, "error_type", logErrorType(err))
+			logging.Log.Warn("session credential read failed", "component", "session", "event", "app.session.credential_read_failed", "error", err, "error_type", logging.ErrorType(err))
 		}
 	}
 	h.invalidateNativeUIScopeLocked()
 	h.deleteRefreshCredentialLocked(target)
 	if h.config != nil {
 		if err := h.config.Save(target.String(), true); err != nil {
-			appLog.Error("cleared session state persistence failed", "component", "session", "event", "app.session.clear_persist_failed", "error", err, "error_type", logErrorType(err))
+			logging.Log.Error("cleared session state persistence failed", "component", "session", "event", "app.session.clear_persist_failed", "error", err, "error_type", logging.ErrorType(err))
 		}
 	}
 	h.credentialsBlocked.Store(true)
@@ -184,7 +185,7 @@ func (h *appHost) markRefreshed(requestTarget *url.URL, previousToken, nextToken
 			return false
 		}
 		if err != nil && !errors.Is(err, keyring.ErrNotFound) {
-			appLog.Warn("session credential read failed", "component", "session", "event", "app.session.credential_read_failed", "error", err, "error_type", logErrorType(err))
+			logging.Log.Warn("session credential read failed", "component", "session", "event", "app.session.credential_read_failed", "error", err, "error_type", logging.ErrorType(err))
 		}
 	}
 	h.persistAuthenticatedLocked(requestTarget, nextToken)

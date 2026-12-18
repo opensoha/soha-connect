@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/endpointservice"
+	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
@@ -120,8 +121,8 @@ func TestVPNRecoveryBridge(t *testing.T) {
 
 func TestAppRuntimeReportsNativeNetworkLink(t *testing.T) {
 	t.Parallel()
-	runtimeAPI := &appRuntime{networkLinkStatus: func() NetworkLinkStatus {
-		return NetworkLinkStatus{Connected: true, Medium: "wifi", InterfaceName: "en0", IPAddress: "192.0.2.10", Gateway: "192.0.2.1", DNSServers: []string{"192.0.2.53"}}
+	runtimeAPI := &appRuntime{networkLinkStatus: func() inventory.LinkStatus {
+		return inventory.LinkStatus{Connected: true, Medium: "wifi", InterfaceName: "en0", IPAddress: "192.0.2.10", Gateway: "192.0.2.1", DNSServers: []string{"192.0.2.53"}}
 	}}
 	response := httptest.NewRecorder()
 	runtimeAPI.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/app/v1/network/link", nil))

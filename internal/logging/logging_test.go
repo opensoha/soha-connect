@@ -1,4 +1,4 @@
-package main
+package logging
 
 import (
 	"encoding/json"
@@ -11,15 +11,15 @@ import (
 )
 
 func TestConfigureAppLoggingWritesCanonicalJSON(t *testing.T) {
-	previousLogger := appLog
-	defer func() { appLog = previousLogger }()
+	previousLogger := Log
+	defer func() { Log = previousLogger }()
 
 	logDirectory := t.TempDir()
-	closer, err := configureAppLogging(logDirectory, "test-version")
+	closer, err := Configure(logDirectory, "test-version")
 	if err != nil {
 		t.Fatal(err)
 	}
-	appLog.Info("application started", "component", "startup", "event", "app.started")
+	Log.Info("application started", "component", "startup", "event", "app.started")
 	if err := closer.Close(); err != nil {
 		t.Fatal(err)
 	}

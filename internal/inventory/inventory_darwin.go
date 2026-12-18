@@ -1,6 +1,6 @@
 //go:build darwin
 
-package main
+package inventory
 
 import (
 	"context"
@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-func collectPlatformFacts() (string, EndpointDeviceReportedFacts) {
+func collectPlatformFacts() (string, DeviceFacts) {
 	model := systemValue("/usr/sbin/sysctl", "-n", "hw.model")
-	return inferDeviceType("darwin", model, hasInternalBattery()), EndpointDeviceReportedFacts{
+	return inferDeviceType("darwin", model, hasInternalBattery()), DeviceFacts{
 		OSName:       firstNonEmpty(systemValue("/usr/bin/sw_vers", "-productName"), "macOS"),
 		OSVersion:    systemValue("/usr/bin/sw_vers", "-productVersion"),
 		OSBuild:      systemValue("/usr/bin/sw_vers", "-buildVersion"),
@@ -21,10 +21,10 @@ func collectPlatformFacts() (string, EndpointDeviceReportedFacts) {
 	}
 }
 
-func collectNetworkLinkStatus() NetworkLinkStatus {
+func CollectLinkStatus() LinkStatus {
 	route := systemValue("/sbin/route", "-n", "get", "default")
 	interfaceName := parseNetworkValue(route, "interface")
-	status := NetworkLinkStatus{
+	status := LinkStatus{
 		InterfaceName: interfaceName,
 		Gateway:       parseNetworkValue(route, "gateway"),
 		DNSServers:    parseDNSServers(systemValue("/usr/sbin/scutil", "--dns")),
