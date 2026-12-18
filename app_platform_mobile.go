@@ -60,6 +60,9 @@ type mobileRefreshCredential struct {
 }
 
 func (ring mobileSessionKeyring) Set(service, user, password string) error {
+	if service == "" || user == "" || password == "" {
+		return errors.New("mobile session credential is invalid")
+	}
 	value, err := json.Marshal(mobileRefreshCredential{Account: user, Token: password})
 	if err != nil {
 		return err

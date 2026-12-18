@@ -1,7 +1,11 @@
 #!/bin/sh
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 
 if [ -d /sys/kernel/security/apparmor ] &&
    [ ! -e /etc/apparmor.d/disable/soha-app ] &&
+   [ -f /etc/apparmor.d/soha-app ] &&
+   [ ! -L /etc/apparmor.d/soha-app ] &&
    command -v apparmor_parser >/dev/null 2>&1; then
   apparmor_parser -r /etc/apparmor.d/soha-app || exit 1
 fi

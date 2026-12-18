@@ -10,6 +10,18 @@ import unittest
 DEPLOY = Path(__file__).with_name("deploy-apk.sh")
 
 
+class AndroidCompatibility(unittest.TestCase):
+    def test_api23_network_receiver_and_api24_default_callback(self):
+        source = (DEPLOY.parent / "app/src/main/java/com/wails/app/MainActivity.java").read_text()
+        guard = source.index("if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {", source.index("private void registerSystemEventReceivers"))
+        callback = source.index("connectivityManager.registerDefaultNetworkCallback(")
+        fallback = source.index("} else {", callback)
+        self.assertLess(guard, callback)
+        self.assertIn("ConnectivityManager.CONNECTIVITY_ACTION", source[fallback:source.index("private void unregisterSystemEventReceivers")])
+        self.assertIn("safeUnregister(connectivityReceiver)", source)
+        self.assertIn("connectivityManager.unregisterNetworkCallback(networkCallback)", source)
+
+
 class TestDeployAPK(unittest.TestCase):
     def setUp(self):
         fixture = tempfile.TemporaryDirectory()

@@ -19,6 +19,8 @@ release: "1"
 contents:
   - src: "./bin/soha-app"
     dst: "/usr/local/bin/soha-app"
+    file_info:
+      mode: 0755
   - src: "./bin/linux-network-service/soha-app-service"
     dst: "/usr/share/soha-app/network-service/soha-app-service"
     file_info:

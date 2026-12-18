@@ -1,4 +1,6 @@
 #!/bin/sh
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 set -eu
 
 # Package upgrades replace staged assets only; the active helper is administrator-managed.
@@ -10,6 +12,8 @@ esac
 
 if [ -r /sys/kernel/security/apparmor/profiles ] &&
    grep -q '^soha-app (' /sys/kernel/security/apparmor/profiles &&
+   [ -f /etc/apparmor.d/soha-app ] &&
+   [ ! -L /etc/apparmor.d/soha-app ] &&
    command -v apparmor_parser >/dev/null 2>&1; then
   apparmor_parser -R /etc/apparmor.d/soha-app
 fi

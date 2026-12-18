@@ -12,7 +12,7 @@ from unittest import mock
 import manage
 import stage
 import version_receipt
-from verify_companion import verify_companion
+from verify_companion import verify_companion, verify_staged
 
 
 class FakePlatform:
@@ -288,7 +288,20 @@ class PackagingTests(unittest.TestCase):
         binary = self.assets / "soha-app-service"
         with mock.patch.object(stage, "build_version", return_value="0.2.0"):
             stage.stage(binary, self.assets, output, config, companion, binary)
-            verify_companion(companion, "0.2.0")
+            manifest = verify_companion(companion, "0.2.0")
+            verify_staged(output, manifest)
+            extra = output / "unexpected"
+            extra.touch()
+            with self.assertRaises(ValueError):
+                verify_staged(output, manifest)
+            extra.unlink()
+            saved = self.root / "saved-manifest"
+            (output / "manifest.json").rename(saved)
+            (output / "manifest.json").symlink_to(saved)
+            with self.assertRaises(ValueError):
+                stage.stage(binary, self.assets, output, config, companion, binary)
+            (output / "manifest.json").unlink()
+            saved.rename(output / "manifest.json")
             stage.stage(binary, self.assets, output, config, companion, binary)
             with self.assertRaises(ValueError):
                 verify_companion(companion, "0.2.1")
