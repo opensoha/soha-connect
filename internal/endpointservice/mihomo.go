@@ -498,6 +498,7 @@ func (executor *CoordinatedExecutor) applyMihomoAppState(ctx context.Context, co
 		executor.recoverMihomo(ctx, "mihomo_state_save_failed")
 		return executor.currentMihomoAppStatus(), err
 	}
+	configuration.clearBootstrap()
 	executor.rememberAppMihomo(configuration, state, status)
 	executor.appClearPending = false
 	return executor.currentMihomoAppStatus(), nil
@@ -747,8 +748,10 @@ func (controller *MihomoController) applySource(ctx context.Context, configurati
 	if configuration.Egress == nil {
 		configuration.Egress = controller.nativeEgress
 	}
-	if err := prepareMihomoBootstrap(ctx, &configuration, subscriptionURL); err != nil {
-		return MihomoAppStatus{}, err
+	if len(configuration.BootstrapNodes) == 0 {
+		if err := prepareMihomoBootstrap(ctx, &configuration, subscriptionURL); err != nil {
+			return MihomoAppStatus{}, err
+		}
 	}
 	if configuration.NativePlan != nil {
 		for _, node := range configuration.BootstrapNodes {

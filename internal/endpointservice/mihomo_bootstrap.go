@@ -200,3 +200,10 @@ func bootstrapConfiguration(egress []guardedEgress) MihomoConfiguration {
 	}
 	return c
 }
+
+// A preflight pins one reload only. Future refreshes must resolve the source again.
+func (c *MihomoConfiguration) clearBootstrap() {
+	c.BootstrapNodes = nil
+	c.GuardUDPExplicit = nil
+	c.GuardSourceNodes = nil
+}

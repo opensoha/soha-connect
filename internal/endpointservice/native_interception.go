@@ -177,6 +177,10 @@ func (e *CoordinatedExecutor) authenticateInterception(ctx context.Context, c ne
 func (e *CoordinatedExecutor) SetInterception(ctx context.Context, peer NativePeer, intent InterceptionIntent) (InterceptionStatus, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.setInterceptionLocked(ctx, peer, intent)
+}
+
+func (e *CoordinatedExecutor) setInterceptionLocked(ctx context.Context, peer NativePeer, intent InterceptionIntent) (InterceptionStatus, error) {
 	n := e.native
 	if peer.session != nil {
 		defer func() {

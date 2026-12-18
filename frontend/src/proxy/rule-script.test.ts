@@ -22,3 +22,11 @@ it('rejects unsupported code and missing or ambiguous targets without partial im
     nodes: [...data.nodes, { nodeId: 'b', label: 'Office' }], groups: [],
   })).toBeNull()
 })
+
+it('uses the guarded selector for app subscriptions and projected nodes for managed subscriptions', () => {
+  const source = { ...data, groups: [{ groupId: 'main', label: 'Main', nodeIds: ['a'], selectedNodeId: 'a', type: 'select' }] }
+  const local = { ...source, mode: 'app_subscription' }
+  expect(importRuleScript(ruleScriptExample.replace('REJECT', 'Office'), [], local)).toBeNull()
+  expect(importRuleScript(ruleScriptExample.replace('REJECT', 'Main'), [], local)?.[0].action).toEqual({type:'group', targetId:'main'})
+  expect(importRuleScript(ruleScriptExample.replace('REJECT', 'Office'), [], {...source,mode:'managed_follow'})?.[0].action).toEqual({type:'node', targetId:'a'})
+})

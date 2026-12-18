@@ -415,6 +415,13 @@ func TestNativeUIScopeAppSubscriptionEnableACKAndRestore(t *testing.T) {
 	if view, err := e.SetInterception(context.Background(), NativePeer{owner: peer.owner, pid: peer.pid, session: &nativeTestSession{owner: peer.owner}}, InterceptionIntent{RequestID: "reenable-before-clear", ExpectedGeneration: stopped.Generation, SystemProxy: true}); err != nil || !view.SystemProxy {
 		t.Fatal(view, err)
 	}
+	restoresBeforeReload := p.restores
+	if err := e.reapplyProxy(t.Context(), c); err != nil {
+		t.Fatal("reload active subscription", err)
+	}
+	if got := e.LocalProxyInterception(); !got.SystemProxy || !got.DesiredSystemProxy || got.Generation != stopped.Generation+2 || p.restores != restoresBeforeReload+1 || r.lastSelectedProxy != "edge-a" {
+		t.Fatal("subscription reload lost takeover or selected node", got)
+	}
 	beforeClear, err := loadMihomoAppState(e.appStatePath)
 	if err != nil {
 		t.Fatal(err)
@@ -433,7 +440,7 @@ func TestNativeUIScopeAppSubscriptionEnableACKAndRestore(t *testing.T) {
 	if cleared, err := e.ClearMihomoApp(context.Background()); err != nil || cleared.Configured {
 		t.Fatal("clear", cleared, err)
 	}
-	if view := e.LocalProxyInterception(); view.SystemProxy || view.CleanupPending || p.restores != 2 {
+	if view := e.LocalProxyInterception(); view.SystemProxy || view.CleanupPending || p.restores != restoresBeforeReload+2 {
 		t.Fatal("clear left Native OS interception", view)
 	}
 }

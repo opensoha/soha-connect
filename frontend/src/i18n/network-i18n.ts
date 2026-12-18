@@ -176,7 +176,7 @@ export const networkZh = {
   proxyReapplyConfiguration: "应用当前配置",
   proxyConfigurationReapplied: "已重新应用当前配置。",
   proxySubscriptionUpdated: "订阅已更新。",
-  proxyRefreshImpact: "此操作可能启动或重载 Mihomo、中断当前连接，并将系统代理或 TUN 恢复为原来的设置。",
+  proxyRefreshImpact: "重载代理可能中断连接。系统代理和 TUN 将重新验证授权，恢复失败时请检查接管状态。",
   proxyProbeUnavailable: "当前没有可用的组织测速方案。",
   proxyProbeFailed: "测速失败",
   proxyRules: "规则",
@@ -196,8 +196,9 @@ export const networkZh = {
   proxyAdvanced: "高级诊断 / 可用功能",
 
   // Personal rules
+  rulesSavedInactive: "规则已保存，代理未运行。",
   rulesSaved: "已保存，请核对实际生效规则。",
-  rulesSaveFailed: "保存失败或版本冲突；草稿仍保留。",
+  rulesSaveFailed: "保存或加载未完成，请核对规则版本和接管状态。",
   rulesOrganizationRevision: "组织版本",
   rulesPersonalRevision: "个人版本",
   rulesRevisionsChanged: "版本已更新，草稿保留。",
@@ -461,7 +462,7 @@ export const networkEn: Record<keyof typeof networkZh, string> = {
   proxyReapplyConfiguration: "Reapply configuration",
   proxyConfigurationReapplied: "Current configuration reapplied.",
   proxySubscriptionUpdated: "Subscription updated.",
-  proxyRefreshImpact: "This can start or reload Mihomo, interrupt connections, and restore the previous system proxy or TUN settings.",
+  proxyRefreshImpact: "Reloading the proxy may interrupt connections. System proxy and TUN permissions will be checked again. Check their status if restoration fails.",
   proxyProbeUnavailable: "An organization-approved probe is currently unavailable.",
   proxyProbeFailed: "Probe failed",
   proxyRules: "Rules",
@@ -482,6 +483,7 @@ export const networkEn: Record<keyof typeof networkZh, string> = {
   proxyAdvanced: "Advanced / capabilities",
 
   // Personal rules
+  rulesSavedInactive: "Rules saved. The proxy is not running.",
   rulesSaved: "Saved. Review effective rules.",
   rulesSaveFailed:
     "Save failed or revisions conflicted. Your draft is retained.",

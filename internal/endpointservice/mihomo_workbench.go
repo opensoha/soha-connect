@@ -119,24 +119,83 @@ func (e *CoordinatedExecutor) proxyConfiguration() (MihomoConfiguration, error) 
 	return cloneMihomoConfiguration(*e.proxyDesired), nil
 }
 func (e *CoordinatedExecutor) reapplyProxy(ctx context.Context, c MihomoConfiguration) error {
-	if e.native != nil && e.native.session != nil {
-		dnsMode, pool := e.native.base.DNSMode, e.native.base.FakeIPRange
-		if err := e.restoreNativeLocked(ctx, false); err != nil {
+	if n := e.native; n != nil && n.session != nil {
+		if n.base == nil || n.status.CleanupPending || e.proxyNarrowed {
+			return errors.New("native proxy must be restored before reload")
+		}
+		if err := e.verifyNativeLocked(ctx); err != nil {
 			return err
 		}
-		c.NativePlan = nil
-		c.DNSMode = dnsMode
-		c.FakeIPRange = pool
+		c = cloneMihomoConfiguration(*n.base)
 	}
 	if !c.EnforcementUntil.After(time.Now()) {
 		return errors.New("proxy authorization expired")
 	}
+	if err := validateMihomoConfiguration(&c, nil, c.Mode == "managed_follow"); err != nil {
+		return err
+	}
+	if err := e.composePersonal(&c); err != nil {
+		return err
+	}
+	if err := e.bindMihomoVPN(ctx, &c); err != nil {
+		return err
+	}
+	var state mihomoAppState
+	source, selected := c.SubscriptionURL, c.SelectedProxy
 	if c.Mode == "app_subscription" {
-		state, err := loadMihomoAppState(e.appStatePath)
-		if err != nil || state.Cleared {
+		var err error
+		state, err = loadMihomoAppState(e.appStatePath)
+		if err != nil || state.Cleared || e.appClearPending || state.ProfileID != c.ProfileID || state.ProfileRevision != c.ProfileRevision {
 			return errors.New("app subscription unavailable")
 		}
-		_, err = e.applyMihomoAppState(ctx, c, state)
+		source, selected = state.SubscriptionURL, state.SelectedProxy
+	}
+	if controller, ok := e.mihomo.(*MihomoController); ok {
+		if err := controller.preflightProxy(ctx, &c, source, selected); err != nil {
+			return err
+		}
+	}
+	if !c.EnforcementUntil.After(time.Now()) || ctx.Err() != nil {
+		return errors.New("proxy authorization expired or reload cancelled")
+	}
+	if n := e.native; n != nil && n.session != nil {
+		peer := NativePeer{owner: n.journal.Owner, pid: n.uiPeerPID, session: n.session}
+		intent := n.journal.Request
+		intent.RequestID, intent.ExpectedGeneration = randomID(), n.journal.Generation
+		if err := e.restoreNativeWithSessionLocked(ctx, false, true); err != nil {
+			return err
+		}
+		if err := e.reloadProxyEngine(ctx, c, state); err != nil {
+			_ = peer.session.Close()
+			return err
+		}
+		_, err := e.setInterceptionLocked(ctx, peer, intent)
+		return err
+	}
+	return e.reloadProxyEngine(ctx, c, state)
+}
+
+func (controller *MihomoController) preflightProxy(ctx context.Context, c *MihomoConfiguration, source, selected string) error {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	if c.ControllerPort != controller.port {
+		return errors.New("proxy controller mismatch")
+	}
+	if c.Egress == nil {
+		c.Egress = controller.nativeEgress
+	}
+	if err := prepareMihomoBootstrap(ctx, c, source); err != nil {
+		return err
+	}
+	if selected != "" && c.Projection == nil && !slices.ContainsFunc(c.BootstrapNodes, func(node map[string]any) bool { return node["name"] == selected }) {
+		return errors.New("selected proxy is unavailable in candidate subscription")
+	}
+	return nil
+}
+
+func (e *CoordinatedExecutor) reloadProxyEngine(ctx context.Context, c MihomoConfiguration, state mihomoAppState) error {
+	if c.Mode == "app_subscription" {
+		_, err := e.applyMihomoAppState(ctx, c, state)
 		return err
 	}
 	if err := e.quiesceMihomo(ctx); err != nil {
@@ -157,6 +216,7 @@ func (e *CoordinatedExecutor) reapplyProxy(ctx context.Context, c MihomoConfigur
 		e.recoverMihomo(ctx, "proxy_readback_failed")
 		return errors.New("proxy readback failed")
 	}
+	c.clearBootstrap()
 	e.rememberManagedMihomo(c)
 	e.proxyDesired = &c
 	return nil
@@ -249,19 +309,14 @@ func (e *CoordinatedExecutor) Proxy(ctx context.Context, action *ProxyAction, in
 					}
 				}
 				if action.GroupID == c.SelectorGroup {
-					c.SelectedProxy = action.NodeID
-					if e.previousMihomo != nil {
-						e.previousMihomo.Configuration.SelectedProxy = action.NodeID
-					}
-					if e.previousMihomo != nil && e.previousMihomo.AppState != nil {
-						state := *e.previousMihomo.AppState
-						state.SelectedProxy = action.NodeID
-						operationErr = saveMihomoAppState(e.appStatePath, state)
-						if operationErr == nil {
-							e.previousMihomo.AppState = &state
-							e.appStatus.SelectedProxy = action.NodeID
+					if c.Mode == "app_subscription" {
+						operationErr = e.rememberLocalSelection(action.NodeID)
+						if operationErr != nil {
+							e.recoverMihomo(ctx, "mihomo_state_save_failed")
 						}
+						break
 					}
+					c.SelectedProxy = action.NodeID
 				}
 				e.proxyDesired = &c
 				if e.previousMihomo != nil {
@@ -287,6 +342,21 @@ func (e *CoordinatedExecutor) Proxy(ctx context.Context, action *ProxyAction, in
 	}
 	return view, operationErr
 }
+func (e *CoordinatedExecutor) rememberLocalSelection(node string) error {
+	if e.previousMihomo == nil || e.previousMihomo.AppState == nil {
+		return errors.New("subscription state unavailable")
+	}
+	state := *e.previousMihomo.AppState
+	state.SelectedProxy = node
+	if err := saveMihomoAppState(e.appStatePath, state); err != nil {
+		return err
+	}
+	e.previousMihomo.AppState = &state
+	e.appStatus.SelectedProxy = node
+	e.previousMihomo.AppStatus = cloneMihomoAppStatus(e.appStatus)
+	return nil
+}
+
 func validProxyAction(a ProxyAction) bool {
 	if len(a.GroupID) > 128 || len(a.NodeID) > 128 || len(a.ConnectionID) > 128 || len(a.ProcessEpoch) > 128 || len(a.ProbeProfileID) > 128 {
 		return false

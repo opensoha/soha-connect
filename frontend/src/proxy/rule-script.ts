@@ -5,8 +5,15 @@ export const ruleScriptExample = `function main(config) {
   return config;
 }`
 
+type RuleTargets = Pick<ProxyWorkbench, 'nodes' | 'groups'> & Partial<Pick<ProxyWorkbench, 'mode'>>
+
+// Only projected nodes have a guarded rule target. Personal subscriptions use their selector.
+export function ruleNodes(data: RuleTargets) {
+  return data.mode === 'app_subscription' ? [] : data.nodes || []
+}
+
 // Parse literal rule edits only. Subscription code must never run in the privileged WebView.
-export function importRuleScript(script: string, current: ProxyRule[], data: Pick<ProxyWorkbench, 'nodes' | 'groups'>) {
+export function importRuleScript(script: string, current: ProxyRule[], data: RuleTargets) {
   if (script.length > 32_768) return null
   const body = /^function\s+main\s*\(\s*config\s*\)\s*\{([\s\S]*?)return\s+config\s*;?\s*\}$/.exec(script.trim())?.[1]
   if (!body) return null
@@ -27,7 +34,7 @@ export function importRuleScript(script: string, current: ProxyRule[], data: Pic
       action = { type: target === 'DIRECT' ? 'direct' : 'reject' }
     } else {
       const groups = (data.groups || []).filter((group) => group.groupId === target || group.label === target)
-      const nodes = (data.nodes || []).filter((node) => node.nodeId === target || node.label === target)
+      const nodes = ruleNodes(data).filter((node) => node.nodeId === target || node.label === target)
       if (groups.length + nodes.length !== 1) return null
       action = groups.length ? { type: 'group', targetId: groups[0].groupId } : { type: 'node', targetId: nodes[0].nodeId }
     }

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Alert, Button, Descriptions, Popconfirm, Space, Switch, Tag } from 'antd'
+import { Alert, Button, Descriptions, Modal, Popconfirm, Space, Switch, Tag } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { getLocalProxyInterception, setLocalProxyInterception } from '@/native/host'
 import { useNetworkText } from '@/i18n/network-i18n'
@@ -78,6 +78,9 @@ export function InterceptionPanel({scopeKey = "local", hideTitle = false}:{scope
  {!recovery && (d.desiredSystemProxy !== d.systemProxy || d.desiredTUN !== d.tun) && <Popconfirm placement="bottomLeft" styles={{root:{maxWidth:'calc(100vw - 32px)'}}} title={net.interceptionRetryConfirm} description={confirmation} onConfirm={()=>apply(d.desiredSystemProxy,d.desiredTUN)} disabled={disabled}><Button disabled={disabled}>{net.interceptionRetryTarget}</Button></Popconfirm>}
  </Space>
  </>}
- <Popconfirm placement="bottomLeft" styles={{root:{maxWidth:'calc(100vw - 32px)'}}} open={!!pending} title={net.interceptionChangeConfirm} description={<>{confirmation}<p>{pending && `HTTP(S): ${pending.systemProxy ? net.interceptionOn : net.interceptionOff} · TUN: ${pending.tun ? net.interceptionOn : net.interceptionOff}`}</p></>} onCancel={()=>setPending(null)} onConfirm={()=>pending && apply(pending.systemProxy,pending.tun)} okText={net.interceptionConfirmChange} cancelText={net.interceptionCancel}><span style={{display:'block',width:'100%'}} /></Popconfirm>
+ <Modal centered open={!!pending} title={net.interceptionChangeConfirm} onCancel={()=>setPending(null)} onOk={()=>pending && apply(pending.systemProxy,pending.tun)} okButtonProps={{disabled}} okText={net.interceptionConfirmChange} cancelText={net.interceptionCancel}>
+  {confirmation}
+  <p>{pending && `HTTP(S): ${pending.systemProxy ? net.interceptionOn : net.interceptionOff} · TUN: ${pending.tun ? net.interceptionOn : net.interceptionOff}`}</p>
+ </Modal>
  </section>
 }

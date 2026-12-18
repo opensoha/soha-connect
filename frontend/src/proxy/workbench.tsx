@@ -4,7 +4,7 @@ import {
   PlayCircleOutlined, PoweroffOutlined, ReloadOutlined,
 } from '@ant-design/icons'
 import { Alert, Button, Descriptions, Empty, Popconfirm, Radio, Select, Skeleton, Space, Tabs, Tag } from 'antd'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNetworkText } from '@/i18n/network-i18n'
 import { proxyAction, proxyRules, proxyStatus } from '@/native/host'
 import { useAppStore } from '@/store'
@@ -24,6 +24,7 @@ function observationScope(data: ProxyWorkbench) {
 }
 
 export function ProxyWorkbenchPanel() {
+  const client = useQueryClient()
   const server = useAppStore((state) => state.host?.serverUrl)
   const user = useAppStore((state) => state.session?.user.userId)
   const scope = JSON.stringify([server, user])
@@ -42,7 +43,7 @@ export function ProxyWorkbenchPanel() {
       readFailed={query.isError}
       pendingRead={query.isPending}
       scope={scope}
-      refresh={async () => { await query.refetch() }}
+      refresh={async () => { await Promise.all([query.refetch(), client.invalidateQueries({queryKey: ['local-proxy-interception', scope]})]) }}
     />
   )
 }
@@ -324,10 +325,9 @@ function Workbench({ data, readFailed, pendingRead, scope, refresh }: {
                   setBusy({ kind: 'rules' })
                   setObservations(undefined)
                   try {
-                    const result = await proxyRules(input)
-                    await refresh()
-                    return result
+                    return await proxyRules(input)
                   } finally {
+                    await refresh()
                     processing.current = false
                     setBusy(undefined)
                   }
