@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+
+	"github.com/opensoha/soha-connect/internal/auth"
 )
 
 func (h *appHost) setServerResolution(
@@ -112,7 +114,7 @@ func (h *appHost) handleConnectionReset(writer http.ResponseWriter, request *htt
 		return
 	}
 	h.setHostedAllocation(resolved.HostedAllocation)
-	clearAuthCookies(writer, targetRequiresSecureCookies(oldTarget))
+	clearAuthCookies(writer, auth.RequiresSecureCookies(oldTarget))
 	writeData(writer, http.StatusOK, h.currentState())
 }
 
@@ -157,7 +159,7 @@ func (h *appHost) handleConnectionConfigure(writer http.ResponseWriter, request 
 		writeLoginTargetError(writer, err)
 		return
 	}
-	clearAuthCookies(writer, targetRequiresSecureCookies(oldTarget))
+	clearAuthCookies(writer, auth.RequiresSecureCookies(oldTarget))
 	writeData(writer, http.StatusOK, h.currentState())
 }
 
@@ -210,6 +212,6 @@ func (h *appHost) handleHostedAllocationRetry(writer http.ResponseWriter, reques
 		return
 	}
 	h.setHostedAllocation(&status)
-	clearAuthCookies(writer, targetRequiresSecureCookies(oldTarget))
+	clearAuthCookies(writer, auth.RequiresSecureCookies(oldTarget))
 	writeData(writer, http.StatusOK, h.currentState())
 }

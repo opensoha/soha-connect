@@ -16,11 +16,10 @@ import (
 	"sync"
 	"time"
 
-	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
-
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
+	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 

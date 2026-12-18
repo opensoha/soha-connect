@@ -3,6 +3,7 @@
 package main
 
 import (
+	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/zalando/go-keyring"
 )
@@ -12,7 +13,7 @@ func loadPlatformAppInstance() (appInstance, error) {
 }
 
 func platformSessionKeyring() keyring.Keyring {
-	return systemKeyring{}
+	return auth.SystemKeyring{}
 }
 
 func platformOpenBrowser(app *application.App) func(string) error {

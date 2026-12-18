@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/auth"
 )
 
 func TestAppHandlerRoutesOnlySohaAPI(t *testing.T) {
@@ -583,7 +585,7 @@ func TestAppHostSwitchDoesNotLeakOldCredentials(t *testing.T) {
 
 	prepare := newJSONRequest(http.MethodPost, hostPrefix+"/connections/switch", `{"serverUrl":"`+serverB.URL+`"}`)
 	prepare.Header.Set("Authorization", "Bearer old-access")
-	if err := ring.Set(sessionKeyringService, refreshCredentialAccount(host.target.Load()), "old-refresh"); err != nil {
+	if err := ring.Set(auth.KeyringService, auth.CredentialAccount(host.target.Load()), "old-refresh"); err != nil {
 		t.Fatal(err)
 	}
 	prepareResponse := httptest.NewRecorder()
@@ -594,7 +596,7 @@ func TestAppHostSwitchDoesNotLeakOldCredentials(t *testing.T) {
 	if logoutAuthorization != "Bearer old-access" || logoutCookie != "soha_refresh_token=old-refresh" {
 		t.Fatalf("old server logout credentials = %q / %q", logoutAuthorization, logoutCookie)
 	}
-	if _, err := ring.Get(sessionKeyringService, refreshCredentialAccount(host.target.Load())); !errors.Is(err, errTestKeyringNotFound) {
+	if _, err := ring.Get(auth.KeyringService, auth.CredentialAccount(host.target.Load())); !errors.Is(err, errTestKeyringNotFound) {
 		t.Fatal("server switch retained the old refresh credential")
 	}
 	if len(prepareResponse.Result().Cookies()) < 2 {
@@ -1256,7 +1258,7 @@ func TestAppHostSessionClearPersistsBlockAndExpiresAuthCookies(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.credentialsBlocked.Store(false)
-	if err := ring.Set(sessionKeyringService, refreshCredentialAccount(host.target.Load()), "stored-refresh"); err != nil {
+	if err := ring.Set(auth.KeyringService, auth.CredentialAccount(host.target.Load()), "stored-refresh"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1272,7 +1274,7 @@ func TestAppHostSessionClearPersistsBlockAndExpiresAuthCookies(t *testing.T) {
 	if config.ServerURL != defaultServerURL || !config.CredentialsBlocked {
 		t.Fatalf("persisted cleared session = %#v", config)
 	}
-	if _, err := ring.Get(sessionKeyringService, refreshCredentialAccount(host.target.Load())); !errors.Is(err, errTestKeyringNotFound) {
+	if _, err := ring.Get(auth.KeyringService, auth.CredentialAccount(host.target.Load())); !errors.Is(err, errTestKeyringNotFound) {
 		t.Fatal("session clear retained the refresh credential")
 	}
 

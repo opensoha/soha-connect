@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
@@ -41,7 +42,7 @@ func TestNativeUIScopeVerifiedResponses(t *testing.T) {
 	var status atomic.Int64
 	status.Store(http.StatusOK)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Set-Cookie", refreshCookieName+"=private-refresh; HttpOnly; Path=/api/v1/auth")
+		w.Header().Add("Set-Cookie", auth.RefreshCookieName+"=private-refresh; HttpOnly; Path=/api/v1/auth")
 		w.WriteHeader(int(status.Load()))
 		if _, err := fmt.Fprintf(w, `{"data":{"user":{"userId":%q},"tokens":{"accessToken":"private-access","refreshToken":"private-refresh"}}}`, user.Load().(string)); err != nil {
 			t.Errorf("fixture fmt.Fprintf: %v", err)
@@ -129,7 +130,7 @@ func TestNativeUIScopeLateSameTargetAuthCannotRestoreCredentials(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				close(started)
 				<-release
-				w.Header().Add("Set-Cookie", refreshCookieName+"=late-refresh; HttpOnly; Path=/api/v1/auth")
+				w.Header().Add("Set-Cookie", auth.RefreshCookieName+"=late-refresh; HttpOnly; Path=/api/v1/auth")
 				if _, err := io.WriteString(w, `{"data":{"user":{"userId":"old-account"},"tokens":{"accessToken":"late-access"}}}`); err != nil {
 					t.Errorf("fixture io.WriteString: %v", err)
 				}
@@ -144,7 +145,7 @@ func TestNativeUIScopeLateSameTargetAuthCannotRestoreCredentials(t *testing.T) {
 				t.Fatal(err)
 			}
 			target := host.target.Load()
-			if !host.markAuthenticated(target, "first-refresh", authResponseScope{userID: "old-account", generation: host.nativeUIScopeSnapshot().Generation}) {
+			if !host.markAuthenticated(target, "first-refresh", auth.ResponseScope{UserID: "old-account", Generation: host.nativeUIScopeSnapshot().Generation}) {
 				t.Fatal("initial auth")
 			}
 			done := make(chan *httptest.ResponseRecorder, 1)
@@ -155,7 +156,7 @@ func TestNativeUIScopeLateSameTargetAuthCannotRestoreCredentials(t *testing.T) {
 			}()
 			<-started
 			host.blockSession(target, "")
-			if !host.markAuthenticated(target, "new-refresh", authResponseScope{userID: "new-account", generation: host.nativeUIScopeSnapshot().Generation}) {
+			if !host.markAuthenticated(target, "new-refresh", auth.ResponseScope{UserID: "new-account", Generation: host.nativeUIScopeSnapshot().Generation}) {
 				t.Fatal("new auth")
 			}
 			releaseHandler()
@@ -165,7 +166,7 @@ func TestNativeUIScopeLateSameTargetAuthCannotRestoreCredentials(t *testing.T) {
 			if s := host.nativeUIScopeSnapshot(); !s.Authenticated || s.UserID != "new-account" {
 				t.Fatalf("late identity restored: %+v", s)
 			}
-			if token, _ := ring.Get(sessionKeyringService, refreshCredentialAccount(target)); token != "new-refresh" {
+			if token, _ := ring.Get(auth.KeyringService, auth.CredentialAccount(target)); token != "new-refresh" {
 				t.Fatal("late response overwrote credential")
 			}
 		})
@@ -197,7 +198,7 @@ func TestNativeUIScopeSwitchPrepareAndSaveFailure(t *testing.T) {
 			}
 			oldTarget := host.target.Load()
 			oldGeneration := host.nativeUIScopeSnapshot().Generation
-			if !host.markAuthenticated(oldTarget, "initial", authResponseScope{userID: "account-A", generation: oldGeneration}) {
+			if !host.markAuthenticated(oldTarget, "initial", auth.ResponseScope{UserID: "account-A", Generation: oldGeneration}) {
 				t.Fatal("auth")
 			}
 			oldGeneration = host.nativeUIScopeSnapshot().Generation
@@ -209,7 +210,7 @@ func TestNativeUIScopeSwitchPrepareAndSaveFailure(t *testing.T) {
 			if s := host.nativeUIScopeSnapshot(); s.Authenticated || s.Generation <= oldGeneration {
 				t.Fatalf("prepare did not invalidate: %+v", s)
 			}
-			if host.markAuthenticated(oldTarget, "late", authResponseScope{userID: "account-A", generation: oldGeneration}) {
+			if host.markAuthenticated(oldTarget, "late", auth.ResponseScope{UserID: "account-A", Generation: oldGeneration}) {
 				t.Fatal("late prepare response accepted")
 			}
 			var response struct {
@@ -229,7 +230,7 @@ func TestNativeUIScopeSwitchPrepareAndSaveFailure(t *testing.T) {
 
 func TestVerifiedAuthUserIDRejectsInvalidIdentity(t *testing.T) {
 	for _, body := range []string{`{}`, `{"data":{"user":null}}`, `{"data":{"user":{"userId":12}}}`, `{"data":{"user":{"userId":" "}}}`, `{"data":{"user":{"userId":"a\nb"}}}`} {
-		if verifiedAuthScope([]byte(body), 1).userID != "" {
+		if auth.VerifiedScope([]byte(body), 1).UserID != "" {
 			t.Fatal("accepted invalid user", body)
 		}
 	}
@@ -242,8 +243,8 @@ func TestNativeUIScopeLateProviderCannotRestoreAfterLogout(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, "/exchange") {
 			close(started)
 			<-release
-			w.Header().Add("Set-Cookie", refreshCookieName+"=late-provider; HttpOnly; Path=/api/v1/auth")
-			w.Header().Add("Set-Cookie", protocolAccessCookieName+"=late-access; HttpOnly; Path=/")
+			w.Header().Add("Set-Cookie", auth.RefreshCookieName+"=late-provider; HttpOnly; Path=/api/v1/auth")
+			w.Header().Add("Set-Cookie", auth.ProtocolAccessCookieName+"=late-access; HttpOnly; Path=/")
 			if _, err := io.WriteString(w, `{"data":{"user":{"userId":"old-account"},"tokens":{"accessToken":"late-access"}}}`); err != nil {
 				t.Errorf("fixture io.WriteString: %v", err)
 			}
@@ -289,7 +290,7 @@ func TestNativeUIScopeLateProviderCannotRestoreAfterLogout(t *testing.T) {
 	if host.nativeUIScopeSnapshot().Authenticated || !host.credentialsBlocked.Load() {
 		t.Fatal("provider restored logged-out identity")
 	}
-	if _, err := ring.Get(sessionKeyringService, refreshCredentialAccount(host.target.Load())); !errors.Is(err, errTestKeyringNotFound) {
+	if _, err := ring.Get(auth.KeyringService, auth.CredentialAccount(host.target.Load())); !errors.Is(err, errTestKeyringNotFound) {
 		t.Fatal("late provider wrote credential", err)
 	}
 }

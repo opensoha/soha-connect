@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/opensoha/soha-connect/internal/auth"
 )
 
 type testSoftwareCatalog struct {
@@ -33,8 +35,8 @@ func authenticatedSoftwareTestHost(t *testing.T, serverURL string, config *confi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !host.markAuthenticated(host.target.Load(), "refresh", authResponseScope{
-		generation: host.nativeUIScopeSnapshot().Generation, userID: "user", sessionID: "session",
+	if !host.markAuthenticated(host.target.Load(), "refresh", auth.ResponseScope{
+		Generation: host.nativeUIScopeSnapshot().Generation, UserID: "user", SessionID: "session",
 	}) {
 		t.Fatal("initial login rejected")
 	}
@@ -331,8 +333,8 @@ func TestSoftwareInstallFollowsAuthenticatedSession(t *testing.T) {
 		}},
 		{name: "same account signs in again", cancelled: true, change: func(t *testing.T, host *appHost) {
 			serveSoftwareTestRequest(t, host, http.MethodPost, "/app/v1/session/clear", "{}", http.StatusOK)
-			if !host.markAuthenticated(host.target.Load(), "second-refresh", authResponseScope{
-				generation: host.nativeUIScopeSnapshot().Generation, userID: "user", sessionID: "second-session",
+			if !host.markAuthenticated(host.target.Load(), "second-refresh", auth.ResponseScope{
+				Generation: host.nativeUIScopeSnapshot().Generation, UserID: "user", SessionID: "second-session",
 			}) {
 				t.Fatal("new login rejected")
 			}
@@ -352,15 +354,15 @@ func TestSoftwareInstallFollowsAuthenticatedSession(t *testing.T) {
 			}
 		}},
 		{name: "refresh changes account", cancelled: true, change: func(t *testing.T, host *appHost) {
-			if !host.markRefreshed(host.target.Load(), "refresh", "changed-refresh", authResponseScope{
-				generation: host.nativeUIScopeSnapshot().Generation, userID: "other-user", sessionID: "other-session",
+			if !host.markRefreshed(host.target.Load(), "refresh", "changed-refresh", auth.ResponseScope{
+				Generation: host.nativeUIScopeSnapshot().Generation, UserID: "other-user", SessionID: "other-session",
 			}) {
 				t.Fatal("identity-changing refresh rejected")
 			}
 		}},
 		{name: "refresh preserves account and session", change: func(t *testing.T, host *appHost) {
-			if !host.markRefreshed(host.target.Load(), "refresh", "rotated-refresh", authResponseScope{
-				generation: host.nativeUIScopeSnapshot().Generation, userID: "user", sessionID: "session",
+			if !host.markRefreshed(host.target.Load(), "refresh", "rotated-refresh", auth.ResponseScope{
+				Generation: host.nativeUIScopeSnapshot().Generation, UserID: "user", SessionID: "session",
 			}) {
 				t.Fatal("refresh rejected")
 			}

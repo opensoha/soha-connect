@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/zalando/go-keyring"
 )
@@ -26,54 +27,6 @@ type memoryKeyring struct {
 
 func newMemoryKeyring() *memoryKeyring {
 	return &memoryKeyring{values: map[string]string{}}
-}
-
-func TestRefreshTokenFromSetCookiesRequiresSecureHTTPSCookies(t *testing.T) {
-	tests := []struct {
-		name          string
-		values        []string
-		requireSecure bool
-		wantToken     string
-		wantError     bool
-	}{
-		{
-			name:      "loopback HTTP accepts non-Secure refresh cookie",
-			values:    []string{refreshCookieName + "=refresh; Path=/api/v1/auth; HttpOnly"},
-			wantToken: "refresh",
-		},
-		{
-			name:          "HTTPS rejects non-Secure refresh cookie",
-			values:        []string{refreshCookieName + "=refresh; Path=/api/v1/auth; HttpOnly"},
-			requireSecure: true,
-			wantError:     true,
-		},
-		{
-			name: "HTTPS rejects non-Secure protocol cookie",
-			values: []string{
-				refreshCookieName + "=refresh; Path=/api/v1/auth; HttpOnly; Secure",
-				protocolAccessCookieName + "=access; Path=/; HttpOnly",
-			},
-			requireSecure: true,
-			wantError:     true,
-		},
-		{
-			name: "HTTPS accepts Secure auth cookies",
-			values: []string{
-				refreshCookieName + "=refresh; Path=/api/v1/auth; HttpOnly; Secure",
-				protocolAccessCookieName + "=access; Path=/; HttpOnly; Secure",
-			},
-			requireSecure: true,
-			wantToken:     "refresh",
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			token, err := refreshTokenFromSetCookies(test.values, test.requireSecure)
-			if (err != nil) != test.wantError || token != test.wantToken {
-				t.Fatalf("refresh token = %q, error = %v", token, err)
-			}
-		})
-	}
 }
 
 func (m *memoryKeyring) Set(service, user, password string) error {
@@ -152,13 +105,13 @@ func TestAppHostPersistsRefreshCredentialAcrossRestart(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/v1/auth/login":
-			writer.Header().Set("Set-Cookie", refreshCookieName+"=test-refresh-1; Path=/api/v1/auth; HttpOnly")
+			writer.Header().Set("Set-Cookie", auth.RefreshCookieName+"=test-refresh-1; Path=/api/v1/auth; HttpOnly")
 			_, _ = io.WriteString(writer, `{"data":{"user":{"userId":"user-1","userName":"Ada","email":"ada@example.com"},"tokens":{"accessToken":"access-1","refreshToken":"test-refresh-1","tokenType":"Bearer"}}}`)
 		case "/api/v1/auth/refresh":
 			mu.Lock()
 			receivedRefreshCookies = append(receivedRefreshCookies, request.Header.Get("Cookie"))
 			mu.Unlock()
-			writer.Header().Set("Set-Cookie", refreshCookieName+"=test-refresh-2; Path=/api/v1/auth; HttpOnly")
+			writer.Header().Set("Set-Cookie", auth.RefreshCookieName+"=test-refresh-2; Path=/api/v1/auth; HttpOnly")
 			_, _ = io.WriteString(writer, `{"data":{"user":{"userId":"user-1","userName":"Ada","email":"ada@example.com"},"tokens":{"accessToken":"access-2","refreshToken":"test-refresh-2","tokenType":"Bearer"}}}`)
 		default:
 			http.NotFound(writer, request)
@@ -197,8 +150,8 @@ func TestAppHostPersistsRefreshCredentialAcrossRestart(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if len(receivedRefreshCookies) != 2 ||
-		receivedRefreshCookies[0] != refreshCookieName+"=test-refresh-1" ||
-		receivedRefreshCookies[1] != refreshCookieName+"=test-refresh-2" {
+		receivedRefreshCookies[0] != auth.RefreshCookieName+"=test-refresh-1" ||
+		receivedRefreshCookies[1] != auth.RefreshCookieName+"=test-refresh-2" {
 		t.Fatal("restart refresh did not inject and rotate the stored credential")
 	}
 }
@@ -219,7 +172,7 @@ func TestAppHostRefreshRejectionClearsStoredCredential(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := ring.Set(sessionKeyringService, refreshCredentialAccount(host.target.Load()), "expired-refresh"); err != nil {
+			if err := ring.Set(auth.KeyringService, auth.CredentialAccount(host.target.Load()), "expired-refresh"); err != nil {
 				t.Fatal(err)
 			}
 
@@ -227,11 +180,11 @@ func TestAppHostRefreshRejectionClearsStoredCredential(t *testing.T) {
 			request.Header.Set("Origin", "wails://localhost")
 			response := httptest.NewRecorder()
 			host.ServeHTTP(response, request)
-			if response.Code != status || receivedCookie != refreshCookieName+"=expired-refresh" ||
+			if response.Code != status || receivedCookie != auth.RefreshCookieName+"=expired-refresh" ||
 				!host.credentialsBlocked.Load() {
 				t.Fatal("rejected refresh did not block the persisted session")
 			}
-			if _, err := ring.Get(sessionKeyringService, refreshCredentialAccount(host.target.Load())); !errors.Is(err, keyring.ErrNotFound) {
+			if _, err := ring.Get(auth.KeyringService, auth.CredentialAccount(host.target.Load())); !errors.Is(err, keyring.ErrNotFound) {
 				t.Fatal("rejected refresh retained the stored credential")
 			}
 			config, err := store.Load()
@@ -280,18 +233,18 @@ func TestAppHostLogoutUsesAndClearsStoredRefreshCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ring.Set(sessionKeyringService, refreshCredentialAccount(host.target.Load()), "logout-refresh"); err != nil {
+	if err := ring.Set(auth.KeyringService, auth.CredentialAccount(host.target.Load()), "logout-refresh"); err != nil {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(`{}`))
 	request.Header.Set("Origin", "wails://localhost")
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || receivedCookie != refreshCookieName+"=logout-refresh" ||
+	if response.Code != http.StatusOK || receivedCookie != auth.RefreshCookieName+"=logout-refresh" ||
 		!host.credentialsBlocked.Load() {
 		t.Fatal("logout did not use and block the stored credential")
 	}
-	if _, err := ring.Get(sessionKeyringService, refreshCredentialAccount(host.target.Load())); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := ring.Get(auth.KeyringService, auth.CredentialAccount(host.target.Load())); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatal("logout retained the stored credential")
 	}
 	config, err := store.Load()
@@ -307,7 +260,7 @@ func TestAppHostCredentialDeleteFailureRemainsBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ring.Set(sessionKeyringService, refreshCredentialAccount(host.target.Load()), "retained-refresh"); err != nil {
+	if err := ring.Set(auth.KeyringService, auth.CredentialAccount(host.target.Load()), "retained-refresh"); err != nil {
 		t.Fatal(err)
 	}
 	ring.deleteErr = errors.New("delete unavailable")
@@ -335,7 +288,7 @@ func TestAppHostCredentialStoreUnavailableFailsClosed(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/v1/auth/login":
-			writer.Header().Set("Set-Cookie", refreshCookieName+"=unavailable-refresh; Path=/api/v1/auth; HttpOnly")
+			writer.Header().Set("Set-Cookie", auth.RefreshCookieName+"=unavailable-refresh; Path=/api/v1/auth; HttpOnly")
 			_, _ = io.WriteString(writer, `{"data":{"user":{"userId":"user-1","userName":"Ada","email":"ada@example.com"},"tokens":{"accessToken":"access-1","refreshToken":"unavailable-refresh"}}}`)
 		case "/api/v1/auth/refresh":
 			refreshCookie = request.Header.Get("Cookie")
@@ -376,14 +329,14 @@ func TestAppHostLateRefreshRejectionDoesNotClearNewCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := host.target.Load()
-	if err := ring.Set(sessionKeyringService, refreshCredentialAccount(target), "new-refresh"); err != nil {
+	if err := ring.Set(auth.KeyringService, auth.CredentialAccount(target), "new-refresh"); err != nil {
 		t.Fatal(err)
 	}
 	host.blockSession(target, "old-refresh")
 	if host.credentialsBlocked.Load() {
 		t.Fatal("late rejection blocked a newer session")
 	}
-	if stored, err := ring.Get(sessionKeyringService, refreshCredentialAccount(target)); err != nil || stored != "new-refresh" {
+	if stored, err := ring.Get(auth.KeyringService, auth.CredentialAccount(target)); err != nil || stored != "new-refresh" {
 		t.Fatal("late rejection deleted a newer refresh credential")
 	}
 }
@@ -395,13 +348,13 @@ func TestAppHostLateRefreshSuccessDoesNotOverwriteNewCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := host.target.Load()
-	if err := ring.Set(sessionKeyringService, refreshCredentialAccount(target), "new-refresh"); err != nil {
+	if err := ring.Set(auth.KeyringService, auth.CredentialAccount(target), "new-refresh"); err != nil {
 		t.Fatal(err)
 	}
 	if host.markRefreshed(target, "old-refresh", "rotated-old-refresh") {
 		t.Fatal("late refresh response was accepted after a newer login")
 	}
-	if stored, err := ring.Get(sessionKeyringService, refreshCredentialAccount(target)); err != nil || stored != "new-refresh" {
+	if stored, err := ring.Get(auth.KeyringService, auth.CredentialAccount(target)); err != nil || stored != "new-refresh" {
 		t.Fatal("late refresh response overwrote the newer credential")
 	}
 
@@ -422,10 +375,10 @@ func TestAppHostRejectsLateHTTPRefreshAfterNewLogin(t *testing.T) {
 			receivedRefreshCookie = request.Header.Get("Cookie")
 			close(refreshStarted)
 			<-releaseRefresh
-			writer.Header().Set("Set-Cookie", refreshCookieName+"=late-rotated-refresh; Path=/api/v1/auth; HttpOnly")
+			writer.Header().Set("Set-Cookie", auth.RefreshCookieName+"=late-rotated-refresh; Path=/api/v1/auth; HttpOnly")
 			_, _ = io.WriteString(writer, `{"data":{"user":{"userId":"user-1","userName":"Ada","email":"ada@example.com"},"tokens":{"accessToken":"late-access","refreshToken":"late-rotated-refresh"}}}`)
 		case "/api/v1/auth/login":
-			writer.Header().Set("Set-Cookie", refreshCookieName+"=new-login-refresh; Path=/api/v1/auth; HttpOnly")
+			writer.Header().Set("Set-Cookie", auth.RefreshCookieName+"=new-login-refresh; Path=/api/v1/auth; HttpOnly")
 			_, _ = io.WriteString(writer, `{"data":{"user":{"userId":"user-1","userName":"Ada","email":"ada@example.com"},"tokens":{"accessToken":"new-access","refreshToken":"new-login-refresh"}}}`)
 		default:
 			http.NotFound(writer, request)
@@ -436,7 +389,7 @@ func TestAppHostRejectsLateHTTPRefreshAfterNewLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ring.Set(sessionKeyringService, refreshCredentialAccount(host.target.Load()), "old-refresh"); err != nil {
+	if err := ring.Set(auth.KeyringService, auth.CredentialAccount(host.target.Load()), "old-refresh"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -460,11 +413,11 @@ func TestAppHostRejectsLateHTTPRefreshAfterNewLogin(t *testing.T) {
 	close(releaseRefresh)
 	<-refreshDone
 
-	if receivedRefreshCookie != refreshCookieName+"=old-refresh" || refreshResponse.Code != http.StatusBadGateway ||
+	if receivedRefreshCookie != auth.RefreshCookieName+"=old-refresh" || refreshResponse.Code != http.StatusBadGateway ||
 		strings.Contains(refreshResponse.Body.String(), "late-rotated-refresh") {
 		t.Fatal("late HTTP refresh response was not rejected")
 	}
-	if stored, err := ring.Get(sessionKeyringService, refreshCredentialAccount(host.target.Load())); err != nil || stored != "new-login-refresh" {
+	if stored, err := ring.Get(auth.KeyringService, auth.CredentialAccount(host.target.Load())); err != nil || stored != "new-login-refresh" {
 		t.Fatal("late HTTP refresh response overwrote the new login credential")
 	}
 }

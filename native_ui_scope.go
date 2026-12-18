@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
+	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/opensoha/soha-connect/internal/logging"
 )
@@ -21,51 +18,19 @@ type nativeUIScopeSink interface {
 	setNativeUIScope(context.Context, nativeUIScope) error
 }
 type authGenerationContextKey struct{}
-type authResponseScope struct {
-	generation uint64
-	userID     string
-	sessionID  string
-}
 
 var nativeEpochOnce sync.Once
 var nativeEpoch string
 var nativeEpochError error
 
 func nativeUIProcessEpoch() (string, error) {
-	nativeEpochOnce.Do(func() { nativeEpoch, nativeEpochError = randomToken(24) })
+	nativeEpochOnce.Do(func() { nativeEpoch, nativeEpochError = auth.RandomToken(24) })
 	return nativeEpoch, nativeEpochError
 }
 
 func authRequestGeneration(request *http.Request) uint64 {
 	generation, _ := request.Context().Value(authGenerationContextKey{}).(uint64)
 	return generation
-}
-
-func verifiedAuthScope(body []byte, generation uint64) authResponseScope {
-	result := authResponseScope{generation: generation}
-	var envelope struct {
-		Data struct {
-			User struct {
-				UserID string `json:"userId"`
-			} `json:"user"`
-			Tokens struct {
-				SessionID string `json:"sessionId"`
-			} `json:"tokens"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(body, &envelope) != nil {
-		return result
-	}
-	id := envelope.Data.User.UserID
-	if id == "" || len(id) > 128 || !utf8.ValidString(id) || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
-		return result
-	}
-	result.userID = id
-	sid := envelope.Data.Tokens.SessionID
-	if len(sid) <= 128 && strings.TrimSpace(sid) == sid && strings.IndexFunc(sid, unicode.IsControl) < 0 {
-		result.sessionID = sid
-	}
-	return result
 }
 
 // sessionMu owns scope and the credential generation as one authentication state.
@@ -85,11 +50,11 @@ func (h *appHost) invalidateNativeUIScopeLocked() {
 	h.nativeScope.Authenticated = false
 }
 
-func (h *appHost) setAuthenticatedNativeUIScopeLocked(target *url.URL, scope authResponseScope) {
+func (h *appHost) setAuthenticatedNativeUIScopeLocked(target *url.URL, scope auth.ResponseScope) {
 	h.nativeScope.ServerURL = target.String()
-	h.nativeScope.UserID = scope.userID
-	h.nativeScope.SessionID = scope.sessionID
-	h.nativeScope.Authenticated = scope.userID != ""
+	h.nativeScope.UserID = scope.UserID
+	h.nativeScope.SessionID = scope.SessionID
+	h.nativeScope.Authenticated = scope.UserID != ""
 }
 
 func (h *appHost) nativeUIScopeSnapshot() nativeUIScope {

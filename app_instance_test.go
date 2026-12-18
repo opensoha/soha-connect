@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/zalando/go-keyring"
@@ -104,27 +105,27 @@ func TestAppProfileCredentialsStayIsolatedAtSameOrigin(t *testing.T) {
 	second := (appInstance{profile: "task115-b"}).keyring(store)
 	const account = "https://same-server.example.test"
 	for index, ring := range []keyring.Keyring{defaultRing, first, second} {
-		if err := ring.Set(sessionKeyringService, account, []string{"default", "first", "second"}[index]); err != nil {
+		if err := ring.Set(auth.KeyringService, account, []string{"default", "first", "second"}[index]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := first.Delete(sessionKeyringService, account); err != nil {
+	if err := first.Delete(auth.KeyringService, account); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.Get(sessionKeyringService, account); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := first.Get(auth.KeyringService, account); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatal("deleted profile still returned a credential or fell back to another profile")
 	}
-	if err := first.Set(sessionKeyringService, account, "replacement"); err != nil {
+	if err := first.Set(auth.KeyringService, account, "replacement"); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.DeleteAll(sessionKeyringService); err != nil {
+	if err := first.DeleteAll(auth.KeyringService); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.Get(sessionKeyringService, account); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := first.Get(auth.KeyringService, account); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatal("DeleteAll did not clear the selected profile")
 	}
 	for index, ring := range []keyring.Keyring{defaultRing, second} {
-		value, err := ring.Get(sessionKeyringService, account)
+		value, err := ring.Get(auth.KeyringService, account)
 		if err != nil || value != []string{"default", "second"}[index] {
 			t.Fatalf("another profile credential changed: value=%q error=%v", value, err)
 		}

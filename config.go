@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/opensoha/soha-connect/internal/privatefile"
 )
@@ -46,7 +47,7 @@ func loadOrCreateDeviceID(path string) (string, error) {
 		return "", err
 	}
 
-	token, err := randomToken(18)
+	token, err := auth.RandomToken(18)
 	if err != nil {
 		return "", fmt.Errorf("generate device id: %w", err)
 	}

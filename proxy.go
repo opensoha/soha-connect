@@ -3,11 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
@@ -37,8 +35,6 @@ const (
 	connectionProbeMaxResponseSize = 1 << 20
 	proxyJSONMaxRequestSize        = 1 << 20
 )
-
-var errContractMismatch = errors.New("server response contract mismatch")
 
 type connectionStatus string
 
@@ -144,7 +140,7 @@ func newAppHost(
 		appInfo:            info,
 		source:             source,
 		credentialKeyring:  credentialKeyring,
-		desktopAuthTimeout: defaultDesktopAuthTimeout,
+		desktopAuthTimeout: auth.DefaultTimeout,
 	}
 	epoch, err := nativeUIProcessEpoch()
 	if err != nil {
@@ -173,7 +169,7 @@ func (h *appHost) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	isAppRequest := request.URL.Path == apiPrefix || strings.HasPrefix(request.URL.Path, apiPrefix+"/") ||
 		request.URL.Path == hostPrefix || strings.HasPrefix(request.URL.Path, hostPrefix+"/")
 	if isAppRequest {
-		requestID := newRequestID()
+		requestID := auth.NewRequestID()
 		request.Header.Set("X-Request-ID", requestID)
 		writer.Header().Set("X-Request-ID", requestID)
 		if err := restoreWailsRequestBody(request); err != nil {
@@ -417,7 +413,7 @@ func (h *appHost) handleConnectionSwitch(writer http.ResponseWriter, request *ht
 		writeError(writer, http.StatusBadRequest, "invalid_server_url", "Server URL is invalid")
 		return
 	}
-	activationToken, err := randomToken(24)
+	activationToken, err := auth.RandomToken(24)
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, "host_unavailable", "Unable to prepare server switch")
 		return
@@ -438,7 +434,7 @@ func (h *appHost) handleConnectionSwitch(writer http.ResponseWriter, request *ht
 	h.publishNativeUIScope()
 	h.logoutOldServer(request, oldTarget)
 	h.deleteRefreshCredential(oldTarget)
-	clearAuthCookies(writer, targetRequiresSecureCookies(oldTarget))
+	clearAuthCookies(writer, auth.RequiresSecureCookies(oldTarget))
 	writeData(writer, http.StatusOK, pendingSwitch{
 		ActivationToken: activationToken,
 		Connection:      check,
@@ -462,7 +458,7 @@ func (h *appHost) handleConnectionActivate(writer http.ResponseWriter, request *
 
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
-	if h.pending == nil || !constantTimeEqual(input.ActivationToken, h.pendingCode) {
+	if h.pending == nil || !auth.ConstantTimeEqual(input.ActivationToken, h.pendingCode) {
 		writeError(writer, http.StatusConflict, "switch_not_pending", "No matching server switch is pending")
 		return
 	}
@@ -473,7 +469,7 @@ func (h *appHost) handleConnectionActivate(writer http.ResponseWriter, request *
 		h.credentialsBlocked.Store(true)
 		h.pending = nil
 		h.pendingCode = ""
-		clearAuthCookies(writer, targetRequiresSecureCookies(oldTarget))
+		clearAuthCookies(writer, auth.RequiresSecureCookies(oldTarget))
 		writeError(writer, http.StatusInternalServerError, "configuration_write_failed", "Unable to save server configuration")
 		return
 	}
@@ -486,7 +482,7 @@ func (h *appHost) handleConnectionActivate(writer http.ResponseWriter, request *
 	h.stateMu.Lock()
 	h.source = "saved"
 	h.stateMu.Unlock()
-	clearAuthCookies(writer, targetRequiresSecureCookies(oldTarget))
+	clearAuthCookies(writer, auth.RequiresSecureCookies(oldTarget))
 	writeData(writer, http.StatusOK, h.currentState())
 }
 
@@ -495,7 +491,7 @@ func (h *appHost) handleSessionClear(writer http.ResponseWriter, request *http.R
 		return
 	}
 	h.blockSession(h.target.Load(), "")
-	clearAuthCookies(writer, targetRequiresSecureCookies(h.target.Load()))
+	clearAuthCookies(writer, auth.RequiresSecureCookies(h.target.Load()))
 	writeData(writer, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -686,13 +682,13 @@ func (h *appHost) getJSON(ctx context.Context, target *url.URL, path string, out
 	limited := &io.LimitedReader{R: response.Body, N: connectionProbeMaxResponseSize + 1}
 	decoder := json.NewDecoder(limited)
 	if err := decoder.Decode(output); err != nil {
-		return response.StatusCode, errContractMismatch
+		return response.StatusCode, auth.ErrContractMismatch
 	}
 	if err := ensureJSONEOF(decoder); err != nil {
-		return response.StatusCode, errContractMismatch
+		return response.StatusCode, auth.ErrContractMismatch
 	}
 	if limited.N == 0 {
-		return response.StatusCode, errContractMismatch
+		return response.StatusCode, auth.ErrContractMismatch
 	}
 	return response.StatusCode, nil
 }
@@ -785,11 +781,11 @@ func (h *appHost) newReverseProxy() *httputil.ReverseProxy {
 func (h *appHost) modifyProxyResponse(response *http.Response) error {
 	request := response.Request
 	if request == nil {
-		return errContractMismatch
+		return auth.ErrContractMismatch
 	}
 	requestTarget, _ := request.Context().Value(proxyTargetContextKey{}).(*url.URL)
 	if requestTarget == nil || requestTarget != h.target.Load() {
-		return errContractMismatch
+		return auth.ErrContractMismatch
 	}
 	if err := rejectUpstreamRedirect(response); err != nil {
 		return err
@@ -804,35 +800,35 @@ func (h *appHost) modifyProxyResponse(response *http.Response) error {
 		strings.HasPrefix(request.URL.Path, "/api/v1/auth/desktop/attempts/") &&
 		strings.HasSuffix(request.URL.Path, "/exchange")
 	if isRefresh && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
-		h.blockSession(requestTarget, requestRefreshToken(request), authRequestGeneration(request))
-		clearAuthCookieHeaders(response.Header, targetRequiresSecureCookies(requestTarget))
+		h.blockSession(requestTarget, auth.RequestRefreshToken(request), authRequestGeneration(request))
+		clearAuthCookieHeaders(response.Header, auth.RequiresSecureCookies(requestTarget))
 		return nil
 	}
 	if isLogout {
-		clearAuthCookieHeaders(response.Header, targetRequiresSecureCookies(requestTarget))
+		clearAuthCookieHeaders(response.Header, auth.RequiresSecureCookies(requestTarget))
 		return nil
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return nil
 	}
 	if isPasswordLogin || isRefresh || isDesktopExchange {
-		refreshToken, err := refreshTokenFromSetCookies(
+		refreshToken, err := auth.RefreshTokenFromSetCookies(
 			response.Header.Values("Set-Cookie"),
-			targetRequiresSecureCookies(requestTarget),
+			auth.RequiresSecureCookies(requestTarget),
 		)
 		if err != nil {
 			return err
 		}
-		scope, err := redactAuthRefreshTokenAndScope(response, authRequestGeneration(request))
+		scope, err := auth.RedactRefreshTokenAndScope(response, authRequestGeneration(request))
 		if err != nil {
 			return err
 		}
 		if isRefresh {
-			if !h.markRefreshed(requestTarget, requestRefreshToken(request), refreshToken, scope) {
-				return errContractMismatch
+			if !h.markRefreshed(requestTarget, auth.RequestRefreshToken(request), refreshToken, scope) {
+				return auth.ErrContractMismatch
 			}
 		} else if !h.markAuthenticated(requestTarget, refreshToken, scope) {
-			return errContractMismatch
+			return auth.ErrContractMismatch
 		}
 	}
 	return nil
@@ -858,9 +854,9 @@ func proxyRejectionEvent(request *http.Request, statusCode int) string {
 	return "api_authorization_rejected"
 }
 
-func (h *appHost) markAuthenticated(requestTarget *url.URL, refreshToken string, scope authResponseScope) bool {
+func (h *appHost) markAuthenticated(requestTarget *url.URL, refreshToken string, scope auth.ResponseScope) bool {
 	h.sessionMu.Lock()
-	if requestTarget == nil || requestTarget != h.target.Load() || scope.generation != h.nativeScope.Generation {
+	if requestTarget == nil || requestTarget != h.target.Load() || scope.Generation != h.nativeScope.Generation {
 		h.sessionMu.Unlock()
 		return false
 	}
@@ -900,7 +896,7 @@ func rejectUpstreamRedirect(response *http.Response) error {
 }
 
 func classifyConnectionError(err error) (connectionStatus, string) {
-	if errors.Is(err, errContractMismatch) {
+	if errors.Is(err, auth.ErrContractMismatch) {
 		return connectionIncompatible, "response_contract_mismatch"
 	}
 	var certificateInvalid x509.CertificateInvalidError
@@ -993,7 +989,7 @@ func clearAuthCookieHeaders(header http.Header, secure bool) {
 			Expires:  expires,
 		},
 		{
-			Name:     protocolAccessCookieName,
+			Name:     auth.ProtocolAccessCookieName,
 			Path:     "/",
 			Secure:   secure,
 			HttpOnly: true,
@@ -1057,27 +1053,4 @@ func writeJSON(writer http.ResponseWriter, status int, payload any) {
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.WriteHeader(status)
 	_ = json.NewEncoder(writer).Encode(payload)
-}
-
-func newRequestID() string {
-	token, err := randomToken(12)
-	if err != nil {
-		return "unavailable"
-	}
-	return token
-}
-
-func randomToken(size int) (string, error) {
-	buffer := make([]byte, size)
-	if _, err := rand.Read(buffer); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(buffer), nil
-}
-
-func constantTimeEqual(left string, right string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(left), []byte(right)) == 1
 }
