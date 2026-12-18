@@ -317,7 +317,7 @@ func (s *WindowsSystem) dialVPNDNS(ctx context.Context, network string, remote n
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.device == nil || s.expected == nil || name != endpointInterfaceName {
-		return nil, errors.New("Windows VPN DNS interface is unavailable")
+		return nil, errors.New("no VPN DNS interface available on Windows")
 	}
 	interfaces, _, err := winNativeAdapters()
 	if err != nil {
@@ -330,7 +330,7 @@ func (s *WindowsSystem) dialVPNDNS(ctx context.Context, network string, remote n
 		}
 	}
 	if len(snapshot.Interfaces) != 1 {
-		return nil, errors.New("Windows VPN DNS interface identity changed")
+		return nil, errors.New("unexpected VPN DNS interface identity on Windows")
 	}
 	route, _, err := winNativeBestRoute(snapshot.Interfaces[0], remote.Addr())
 	if err != nil {
@@ -342,7 +342,7 @@ func (s *WindowsSystem) dialVPNDNS(ctx context.Context, network string, remote n
 	wg.Routes = s.expected.Routes
 	exit, err := p.SelectExit(ctx, remote.Addr(), snapshot, wg)
 	if err != nil || !exit.ViaWG {
-		return nil, errors.Join(err, errors.New("Windows VPN DNS route is unavailable"))
+		return nil, errors.Join(err, errors.New("no VPN DNS route available on Windows"))
 	}
 	return dialBoundVPNDNS(ctx, network, remote, p.Control(exit))
 }

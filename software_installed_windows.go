@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 
+	"github.com/opensoha/soha-connect/internal/cleanup"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -28,7 +29,7 @@ func collectWindowsInstalledSoftware(ctx context.Context, inventory installedSof
 	if err != nil {
 		return
 	}
-	defer records.Close()
+	defer cleanup.Close(records)
 	names, err := records.ReadSubKeyNames(-1)
 	if err != nil {
 		return
@@ -44,7 +45,7 @@ func collectWindowsInstalledSoftware(ctx context.Context, inventory installedSof
 		displayName, _, nameErr := entry.GetStringValue("DisplayName")
 		publisher, _, publisherErr := entry.GetStringValue("Publisher")
 		version, _, versionErr := entry.GetStringValue("DisplayVersion")
-		_ = entry.Close()
+		cleanup.Close(entry)
 		if nameErr == nil && publisherErr == nil && versionErr == nil {
 			inventory.record(windowsInstalledSoftwareKey(displayName, publisher), version)
 		}

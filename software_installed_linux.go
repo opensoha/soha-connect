@@ -9,6 +9,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/opensoha/soha-connect/internal/cleanup"
 )
 
 func discoverInstalledSoftware(ctx context.Context) installedSoftwareVersions {
@@ -16,7 +18,7 @@ func discoverInstalledSoftware(ctx context.Context) installedSoftwareVersions {
 	if err != nil {
 		return nil
 	}
-	defer file.Close()
+	defer cleanup.Close(file)
 	return readDebianInstalledSoftware(ctx, file, runtime.GOARCH)
 }
 

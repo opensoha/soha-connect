@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/cleanup"
@@ -621,17 +620,4 @@ func (p *nativeDNSProxy) exchangeVPN(ctx context.Context, message dnsmessage.Mes
 		return answer.Pack()
 	}
 	return nil, errors.New("VPN DNS resolvers unavailable")
-}
-
-func dialBoundVPNDNS(ctx context.Context, network string, remote netip.AddrPort, control func(string, string, syscall.RawConn) error) (net.Conn, error) {
-	if network != "udp" && network != "tcp" {
-		return nil, errors.New("VPN DNS requires TCP or UDP")
-	}
-	if remote.Addr().Is4() {
-		network += "4"
-	} else {
-		network += "6"
-	}
-	dialer := net.Dialer{Timeout: 5 * time.Second, Control: control}
-	return dialer.DialContext(ctx, network, remote.String())
 }
