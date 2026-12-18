@@ -25,6 +25,11 @@ const fallbackAppVersion = "0.2.0"
 var appBuildVersion string
 var hostedAllocatorURL string
 
+var (
+	appUpdateMode      = "disabled"
+	appUpdatePublicKey = ""
+)
+
 //go:embed all:frontend/dist
 var assets embed.FS
 
@@ -164,7 +169,7 @@ func main() {
 	host.setOpenBrowserURL(platformOpenBrowser(app))
 	if !mobile {
 		runtimeAPI.software.openFile = app.Browser.OpenFile
-		if err := configureAppUpdater(app.Context(), runtimeAPI, app.Updater); err != nil {
+		if err := configureAppUpdater(app.Context(), runtimeAPI, app.Updater, appUpdateMode, appUpdatePublicKey); err != nil {
 			logging.Log.Warn("application updates are unavailable", "component", "updater", "event", "app.updater.unavailable", "error", err, "error_type", logging.ErrorType(err))
 		}
 		host.appInfo.UpdateSupported = runtimeAPI.updater != nil

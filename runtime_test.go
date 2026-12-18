@@ -13,6 +13,7 @@ import (
 
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/opensoha/soha-connect/internal/inventory"
+	appupdate "github.com/opensoha/soha-connect/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
@@ -218,9 +219,9 @@ func TestAppRuntimeSeparatesCheckFromUserInstall(t *testing.T) {
 		release: &updater.Release{
 			Version: "0.2.1",
 			Metadata: map[string]any{
-				updateMetadataInstallMode:  "self",
-				updateMetadataDownloadMode: "delta",
-				updateMetadataReleaseURL:   "https://github.com/opensoha/soha-connect/releases/tag/v0.2.1",
+				appupdate.MetadataInstallMode:  "self",
+				appupdate.MetadataDownloadMode: "delta",
+				appupdate.MetadataReleaseURL:   "https://github.com/opensoha/soha-connect/releases/tag/v0.2.1",
 			},
 		},
 	}
@@ -256,8 +257,8 @@ func TestAppRuntimeRejectsExternalInstall(t *testing.T) {
 	engine := &fakeUpdateEngine{
 		state: updater.StateAvailable,
 		release: &updater.Release{Version: "0.2.1", Metadata: map[string]any{
-			updateMetadataInstallMode:  "external",
-			updateMetadataDownloadMode: "full",
+			appupdate.MetadataInstallMode:  "external",
+			appupdate.MetadataDownloadMode: "full",
 		}},
 	}
 	runtimeAPI := &appRuntime{version: "0.2.0", updater: engine}

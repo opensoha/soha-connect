@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"bytes"
@@ -102,7 +102,7 @@ func TestSignedManifestProviderUsesDeltaAndVerifiesTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if release == nil || release.Metadata[updateMetadataDownloadMode] != "delta" {
+	if release == nil || release.Metadata[MetadataDownloadMode] != "delta" {
 		t.Fatalf("expected a delta release, got %#v", release)
 	}
 	var downloaded bytes.Buffer
@@ -205,7 +205,7 @@ func TestSignedManifestProviderForcesLinuxToExternal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if release.Metadata[updateMetadataInstallMode] != "external" {
+	if release.Metadata[MetadataInstallMode] != "external" {
 		t.Fatalf("Linux must remain external even when the manifest says self: %#v", release.Metadata)
 	}
 }

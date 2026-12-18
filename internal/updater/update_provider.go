@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opensoha/soha-connect/internal/appidentity"
 	"github.com/opensoha/soha-connect/internal/cleanup"
 	"github.com/totallygamerjet/bsdiff"
 	"github.com/wailsapp/wails/v3/pkg/updater"
@@ -25,15 +26,15 @@ import (
 )
 
 const (
-	maxUpdateManifestSize         = 1 << 20
-	maxUpdateSignatureSize        = 4 << 10
-	maxUpdateAssetSize            = 128 << 20
-	updateMetadataInstallMode     = "installMode"
-	updateMetadataDownloadMode    = "downloadMode"
-	updateMetadataReleaseURL      = "releaseURL"
-	updateMetadataInstallerFormat = "installerFormat"
-	updateMetadataCandidate       = "sohaUpdateCandidate"
-	productionUpdateManifestURL   = "https://github.com/opensoha/soha-connect/releases/latest/download/update-manifest-v1.json"
+	maxUpdateManifestSize       = 1 << 20
+	maxUpdateSignatureSize      = 4 << 10
+	maxUpdateAssetSize          = 128 << 20
+	MetadataInstallMode         = "installMode"
+	MetadataDownloadMode        = "downloadMode"
+	MetadataReleaseURL          = "releaseURL"
+	MetadataInstallerFormat     = "installerFormat"
+	updateMetadataCandidate     = "sohaUpdateCandidate"
+	productionUpdateManifestURL = "https://github.com/opensoha/soha-connect/releases/latest/download/update-manifest-v1.json"
 )
 
 type updateBuildMode string
@@ -208,7 +209,7 @@ func (provider *signedManifestProvider) Check(ctx context.Context, request updat
 	return &updater.Release{
 		Version:     manifest.Version,
 		Channel:     manifest.Channel,
-		Name:        appDisplayName + " " + manifest.Version,
+		Name:        appidentity.DisplayName + " " + manifest.Version,
 		Notes:       manifest.Notes,
 		PublishedAt: manifest.PublishedAt,
 		Artifact: updater.Artifact{
@@ -220,10 +221,10 @@ func (provider *signedManifestProvider) Check(ctx context.Context, request updat
 		},
 		Verification: &updater.Verification{DigestAlgo: "sha256", Digest: append([]byte(nil), full.digest...)},
 		Metadata: map[string]any{
-			updateMetadataInstallMode:  installMode,
-			updateMetadataDownloadMode: downloadMode,
-			updateMetadataReleaseURL:   releaseURL,
-			updateMetadataCandidate:    candidate,
+			MetadataInstallMode:     installMode,
+			MetadataDownloadMode:    downloadMode,
+			MetadataReleaseURL:      releaseURL,
+			updateMetadataCandidate: candidate,
 		},
 	}, nil
 }

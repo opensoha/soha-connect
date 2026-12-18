@@ -2,14 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -19,13 +14,9 @@ import (
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
+	appupdate "github.com/opensoha/soha-connect/internal/updater"
 	api "github.com/opensoha/soha/contracts/gen/go/sohaapi"
 	"github.com/wailsapp/wails/v3/pkg/updater"
-)
-
-var (
-	appUpdateMode      = "disabled"
-	appUpdatePublicKey = ""
 )
 
 type appInfo struct {
@@ -319,10 +310,10 @@ func (runtimeAPI *appRuntime) check(ctx context.Context) (updateStatus, error) {
 		status.InstallMode = defaultInstallMode(runtime.GOOS)
 	} else {
 		status.AvailableVersion = release.Version
-		status.InstallMode = releaseMetadataString(release, updateMetadataInstallMode, defaultInstallMode(runtime.GOOS))
-		status.DownloadMode = releaseMetadataString(release, updateMetadataDownloadMode, "full")
-		status.ReleaseURL = releaseMetadataString(release, updateMetadataReleaseURL, "")
-		status.InstallerFormat = releaseMetadataString(release, updateMetadataInstallerFormat, "")
+		status.InstallMode = releaseMetadataString(release, appupdate.MetadataInstallMode, defaultInstallMode(runtime.GOOS))
+		status.DownloadMode = releaseMetadataString(release, appupdate.MetadataDownloadMode, "full")
+		status.ReleaseURL = releaseMetadataString(release, appupdate.MetadataReleaseURL, "")
+		status.InstallerFormat = releaseMetadataString(release, appupdate.MetadataInstallerFormat, "")
 	}
 	runtimeAPI.status = status
 	runtimeAPI.statusMu.Unlock()
@@ -409,50 +400,10 @@ func (runtimeAPI *appRuntime) checkSilently(ctx context.Context) {
 	_, _ = runtimeAPI.check(ctx)
 }
 
-func configureAppUpdater(ctx context.Context, runtimeAPI *appRuntime, target *updater.Updater) error {
-	mode := updateBuildMode(strings.TrimSpace(appUpdateMode))
-	if mode == "" || mode == updateModeDisabled {
-		return nil
-	}
-	if mode != updateModeTest && mode != updateModeProduction {
-		return fmt.Errorf("configure updater: unsupported build mode %q", mode)
-	}
-	publicKey, err := base64.StdEncoding.DecodeString(strings.TrimSpace(appUpdatePublicKey))
-	if err != nil || len(publicKey) != ed25519.PublicKeySize {
-		return errors.New("configure updater: Ed25519 public key is missing or invalid")
-	}
-	manifestURL := productionUpdateManifestURL
-	if mode == updateModeTest {
-		manifestURL = strings.TrimSpace(os.Getenv("SOHA_APP_UPDATE_MANIFEST_URL"))
-		if err := validateTestUpdateURL(manifestURL); err != nil {
-			return fmt.Errorf("configure updater: %w", err)
-		}
-	}
-	executablePath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("configure updater: resolve executable: %w", err)
-	}
-	provider, err := newSignedManifestProvider(signedManifestProviderConfig{
-		Mode:                   mode,
-		ManifestURL:            manifestURL,
-		PublicKey:              ed25519.PublicKey(publicKey),
-		ExecutablePath:         executablePath,
-		WindowsInstallerFormat: installedWindowsUpdateFormat(executablePath),
-	})
-	if err != nil {
-		return fmt.Errorf("configure updater: %w", err)
-	}
-	if err := target.Init(updater.Config{
-		CurrentVersion: runtimeAPI.version,
-		Providers:      []updater.Provider{provider},
-		Platform:       runtime.GOOS,
-		Arch:           runtime.GOARCH,
-		Channel:        map[updateBuildMode]string{updateModeTest: "test", updateModeProduction: "stable"}[mode],
-		Window: &updater.BuiltinWindow{Options: updater.WindowOptions{
-			Title: appDisplayName + " 更新",
-		}},
-	}); err != nil {
-		return fmt.Errorf("configure updater: %w", err)
+func configureAppUpdater(ctx context.Context, runtimeAPI *appRuntime, target *updater.Updater, mode, key string) error {
+	enabled, err := appupdate.Configure(target, runtimeAPI.version, mode, key)
+	if err != nil || !enabled {
+		return err
 	}
 	runtimeAPI.updater = target
 	runtimeAPI.statusMu.Lock()
@@ -464,28 +415,6 @@ func configureAppUpdater(ctx context.Context, runtimeAPI *appRuntime, target *up
 	}
 	runtimeAPI.statusMu.Unlock()
 	runtimeAPI.startAutomaticChecks(ctx)
-	return nil
-}
-
-func validateTestUpdateURL(raw string) error {
-	parsed, err := url.Parse(raw)
-	if err != nil || !parsed.IsAbs() || parsed.User != nil || parsed.Fragment != "" {
-		return errors.New("test update manifest URL is invalid")
-	}
-	if parsed.Scheme == "https" {
-		return nil
-	}
-	if parsed.Scheme != "http" {
-		return errors.New("test update manifest URL must use HTTPS or loopback HTTP")
-	}
-	host := strings.ToLower(parsed.Hostname())
-	if host == "localhost" {
-		return nil
-	}
-	address := net.ParseIP(host)
-	if address == nil || !address.IsLoopback() {
-		return errors.New("test update manifest URL must use HTTPS or loopback HTTP")
-	}
 	return nil
 }
 

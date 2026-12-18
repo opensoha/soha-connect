@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"crypto/ed25519"
@@ -51,11 +51,11 @@ func TestWindowsInstallerCatalogMatchesChannelAndArchitecture(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got == nil || got.Artifact.Filename != test.want || got.Metadata[updateMetadataInstallMode] != "external" {
+			if err != nil || got == nil || got.Artifact.Filename != test.want || got.Metadata[MetadataInstallMode] != "external" {
 				t.Fatalf("got %+v, %v, want external %s", got, err, test.want)
 			}
-			if test.alter == "" && (got.Metadata[updateMetadataInstallerFormat] != test.format ||
-				got.Metadata[updateMetadataReleaseURL] != server.URL+"/"+test.want) {
+			if test.alter == "" && (got.Metadata[MetadataInstallerFormat] != test.format ||
+				got.Metadata[MetadataReleaseURL] != server.URL+"/"+test.want) {
 				t.Fatalf("wrong installer link or format: %+v", got.Metadata)
 			}
 		})

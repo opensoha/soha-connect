@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/opensoha/soha-connect/internal/appidentity"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
@@ -84,7 +85,7 @@ func (provider *signedManifestProvider) checkWindowsInstaller(ctx context.Contex
 		return nil, err
 	}
 	return &updater.Release{
-		Version: release.Version, Channel: release.Channel, Name: appDisplayName + " " + release.Version,
+		Version: release.Version, Channel: release.Channel, Name: appidentity.DisplayName + " " + release.Version,
 		Notes: release.Notes, PublishedAt: release.PublishedAt,
 		Artifact: updater.Artifact{
 			Filename: asset.name, Filetype: "." + format, Size: asset.size,
@@ -92,8 +93,8 @@ func (provider *signedManifestProvider) checkWindowsInstaller(ctx context.Contex
 		},
 		Verification: &updater.Verification{DigestAlgo: "sha256", Digest: append([]byte(nil), asset.digest...)},
 		Metadata: map[string]any{
-			updateMetadataInstallMode: "external", updateMetadataDownloadMode: "full",
-			updateMetadataReleaseURL: asset.url.String(), updateMetadataInstallerFormat: format,
+			MetadataInstallMode: "external", MetadataDownloadMode: "full",
+			MetadataReleaseURL: asset.url.String(), MetadataInstallerFormat: format,
 			updateMetadataCandidate: &updateDownloadCandidate{full: asset},
 		},
 	}, nil
