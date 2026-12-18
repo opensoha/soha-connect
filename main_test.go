@@ -3,22 +3,10 @@ package main
 import (
 	"bytes"
 	"image/png"
-	"reflect"
 	"testing"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/opensoha/soha-connect/internal/desktop"
 )
-
-type recordingWindow struct {
-	calls []string
-}
-
-func (window *recordingWindow) Restore() { window.calls = append(window.calls, "restore") }
-func (window *recordingWindow) Show() application.Window {
-	window.calls = append(window.calls, "show")
-	return nil
-}
-func (window *recordingWindow) Focus() { window.calls = append(window.calls, "focus") }
 
 func TestResolvedAppVersionUsesBuildInjection(t *testing.T) {
 	previous := appBuildVersion
@@ -27,15 +15,6 @@ func TestResolvedAppVersionUsesBuildInjection(t *testing.T) {
 
 	if got := resolvedAppVersion(); got != "1.2.3" {
 		t.Fatalf("resolvedAppVersion() = %q, want build-injected version", got)
-	}
-}
-
-func TestActivateMainWindowRestoresShowsAndFocuses(t *testing.T) {
-	window := &recordingWindow{}
-	activateMainWindow(window)
-
-	if want := []string{"restore", "show", "focus"}; !reflect.DeepEqual(window.calls, want) {
-		t.Fatalf("activation calls = %v, want %v", window.calls, want)
 	}
 }
 
@@ -51,7 +30,7 @@ func TestTrayIconHasTransparentBackground(t *testing.T) {
 }
 
 func TestMacTrayIconAddsCenteredPadding(t *testing.T) {
-	data, err := macTrayIcon(trayIcon)
+	data, err := desktop.MacTrayIcon(trayIcon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +62,7 @@ func TestMacTrayIconAddsCenteredPadding(t *testing.T) {
 			}
 		}
 	}
-	if _, err := macTrayIcon([]byte("invalid PNG")); err == nil {
+	if _, err := desktop.MacTrayIcon([]byte("invalid PNG")); err == nil {
 		t.Fatal("invalid PNG accepted")
 	}
 }

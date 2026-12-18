@@ -12,12 +12,12 @@ import (
 
 	"github.com/opensoha/soha-connect/internal/cleanup"
 	appconfig "github.com/opensoha/soha-connect/internal/config"
+	"github.com/opensoha/soha-connect/internal/desktop"
 	"github.com/opensoha/soha-connect/internal/endpointservice"
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/opensoha/soha-connect/internal/software"
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 const fallbackAppVersion = "0.2.0"
@@ -161,7 +161,7 @@ func main() {
 				if window == nil {
 					return
 				}
-				activateMainWindow(window)
+				desktop.ActivateMainWindow(window)
 			},
 		}
 	}
@@ -184,51 +184,10 @@ func main() {
 			return app.Browser.OpenFile(logDirectory)
 		})
 	}
-	macTitleBar := application.MacTitleBarHiddenInset
-	macTitleBar.ToolbarStyle = application.MacToolbarStyleUnifiedCompact
-	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:                      instance.title,
-		Width:                      960,
-		Height:                     640,
-		MinWidth:                   800,
-		MinHeight:                  560,
-		Frameless:                  customWindowControlsForPlatform(runtime.GOOS),
-		DefaultContextMenuDisabled: true,
-		DevToolsEnabled:            false,
-		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 40,
-			Backdrop:                application.MacBackdropTranslucent,
-			TitleBar:                macTitleBar,
-		},
-		BackgroundColour: application.NewRGB(247, 248, 250),
-		URL:              "/",
-	})
+	window = desktop.NewWindow(app, instance.title, mobile)
 	if !mobile {
-		host.windowControls = newMainWindowControls(window)
-		lastMaximized := false
-		notifyWindowState := func(_ *application.WindowEvent) {
-			application.InvokeAsync(func() {
-				maximized := window.IsMaximised()
-				if maximized != lastMaximized {
-					lastMaximized = maximized
-					window.ExecJS(windowStateEventScript(maximized))
-				}
-			})
-		}
-		window.OnWindowEvent(events.Common.WindowMaximise, notifyWindowState)
-		window.OnWindowEvent(events.Common.WindowUnMaximise, notifyWindowState)
-		window.OnWindowEvent(events.Common.WindowRestore, notifyWindowState)
-		window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-			window.Hide()
-			event.Cancel()
-		})
-		if runtime.GOOS == "darwin" {
-			app.Event.RegisterApplicationEventHook(events.Mac.ApplicationShouldHandleReopen, func(event *application.ApplicationEvent) {
-				activateMainWindow(window)
-				event.Cancel()
-			})
-		}
-		tray := configureSystemTray(app, window, trayIcon)
+		host.windowControls = desktop.NewWindowControls(window)
+		tray := desktop.ConfigureTray(app, window, trayIcon)
 		host.setTrayStateUpdate(tray.Update)
 	}
 	if !instance.networkDisabled {
@@ -244,16 +203,6 @@ func main() {
 		logging.Log.Error("application runtime stopped with an error", "component", "runtime", "event", "app.runtime.failed", "error", err, "error_type", logging.ErrorType(err))
 		os.Exit(1)
 	}
-}
-
-func activateMainWindow(window interface {
-	Restore()
-	Show() application.Window
-	Focus()
-}) {
-	window.Restore()
-	window.Show()
-	window.Focus()
 }
 
 func resolvedAppVersion() string {

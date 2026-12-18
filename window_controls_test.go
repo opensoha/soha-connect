@@ -8,17 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-)
 
-func TestWindowControlCustomPlatform(t *testing.T) {
-	for platform, want := range map[string]bool{"darwin": false, "windows": true, "linux": true, "other": false} {
-		t.Run(platform, func(t *testing.T) {
-			if got := customWindowControlsForPlatform(platform); got != want {
-				t.Errorf("customWindowControlsForPlatform(%q) = %t, want %t", platform, got, want)
-			}
-		})
-	}
-}
+	"github.com/opensoha/soha-connect/internal/desktop"
+)
 
 func TestWindowControlState(t *testing.T) {
 	const path = "/app/v1/host/window/state"
@@ -30,7 +22,7 @@ func TestWindowControlState(t *testing.T) {
 	}
 	checkWindowControlResponse(t, host, httptest.NewRequest(http.MethodGet, path, nil), http.StatusOK, want, "")
 
-	host.windowControls.isMaximized = func() bool { return true }
+	host.windowControls.IsMaximized = func() bool { return true }
 	want["maximized"] = true
 	checkWindowControlResponse(t, host, newJSONRequest(http.MethodGet, path, ""), http.StatusOK, want, "")
 
@@ -57,10 +49,10 @@ func TestWindowControlActions(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var calls []string
-			host := &appHost{windowControls: mainWindowControls{
-				minimize: func() { calls = append(calls, "minimize") },
-				close:    func() { calls = append(calls, "close") },
-				toggleMaximize: func() bool {
+			host := &appHost{windowControls: desktop.WindowControls{
+				Minimize: func() { calls = append(calls, "minimize") },
+				Close:    func() { calls = append(calls, "close") },
+				ToggleMaximize: func() bool {
 					calls = append(calls, "toggle-maximize")
 					return !test.maximized
 				},
@@ -86,10 +78,10 @@ func TestWindowControlActionErrors(t *testing.T) {
 
 			calls := 0
 			unexpectedAction := func() { calls++ }
-			host.windowControls = mainWindowControls{
-				minimize: unexpectedAction,
-				close:    unexpectedAction,
-				toggleMaximize: func() bool {
+			host.windowControls = desktop.WindowControls{
+				Minimize: unexpectedAction,
+				Close:    unexpectedAction,
+				ToggleMaximize: func() bool {
 					unexpectedAction()
 					return false
 				},
@@ -113,20 +105,6 @@ func TestWindowControlActionErrors(t *testing.T) {
 			}
 			if calls != 0 {
 				t.Errorf("invalid requests called window actions %d times", calls)
-			}
-		})
-	}
-}
-
-func TestWindowControlEventScript(t *testing.T) {
-	for _, test := range []struct {
-		literal   string
-		maximized bool
-	}{{"false", false}, {"true", true}} {
-		t.Run(test.literal, func(t *testing.T) {
-			want := `window.dispatchEvent(new CustomEvent('soha-window-state', {detail: {maximized: ` + test.literal + `}}))`
-			if got := windowStateEventScript(test.maximized); got != want {
-				t.Errorf("event script = %q, want %q", got, want)
 			}
 		})
 	}

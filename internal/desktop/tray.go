@@ -1,4 +1,4 @@
-package main
+package desktop
 
 import (
 	"bytes"
@@ -9,16 +9,17 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/opensoha/soha-connect/internal/appidentity"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-type trayStateInput struct {
+type TrayState struct {
 	Locale           string `json:"locale"`
 	ConnectionStatus string `json:"connectionStatus"`
 	ServerLabel      string `json:"serverLabel"`
 }
 
-func normalizeTrayState(in trayStateInput) trayStateInput {
+func normalizeTrayState(in TrayState) TrayState {
 	if in.Locale != "en_US" {
 		in.Locale = "zh_CN"
 	}
@@ -44,7 +45,7 @@ type trayLabels struct {
 	Quit     string
 }
 
-func formatTrayLabels(state trayStateInput) trayLabels {
+func formatTrayLabels(state TrayState) trayLabels {
 	var zh, en string
 	switch state.ConnectionStatus {
 	case "online":
@@ -67,12 +68,12 @@ func formatTrayLabels(state trayStateInput) trayLabels {
 		zh, en = "正在连接...", "Connecting..."
 	}
 	if state.Locale == "en_US" {
-		return trayLabels{en, "Show " + appDisplayName, "Quit"}
+		return trayLabels{en, "Show " + appidentity.DisplayName, "Quit"}
 	}
-	return trayLabels{zh, "打开 " + appDisplayName, "退出"}
+	return trayLabels{zh, "打开 " + appidentity.DisplayName, "退出"}
 }
 
-type trayController struct {
+type Tray struct {
 	mu        sync.Mutex
 	labels    trayLabels
 	applied   trayLabels
@@ -82,7 +83,7 @@ type trayController struct {
 	refresh  func(previous, next trayLabels)
 }
 
-func (c *trayController) Update(in trayStateInput) {
+func (c *Tray) Update(in TrayState) {
 	labels := formatTrayLabels(normalizeTrayState(in))
 	c.mu.Lock()
 	if labels == c.labels {
@@ -113,12 +114,12 @@ func (c *trayController) Update(in trayStateInput) {
 	})
 }
 
-func configureSystemTray(app *application.App, mainWindow *application.WebviewWindow, icon []byte) *trayController {
-	initial := formatTrayLabels(normalizeTrayState(trayStateInput{}))
+func ConfigureTray(app *application.App, mainWindow *application.WebviewWindow, icon []byte) *Tray {
+	initial := formatTrayLabels(normalizeTrayState(TrayState{}))
 	tray := app.SystemTray.New()
-	tray.SetTooltip(appDisplayName)
+	tray.SetTooltip(appidentity.DisplayName)
 	if runtime.GOOS == "darwin" {
-		if padded, err := macTrayIcon(icon); err == nil {
+		if padded, err := MacTrayIcon(icon); err == nil {
 			icon = padded
 		} else {
 			app.Logger.Error("pad menu bar icon", "error", err)
@@ -130,7 +131,7 @@ func configureSystemTray(app *application.App, mainWindow *application.WebviewWi
 	menu := app.NewMenu()
 	status := menu.Add(initial.Status).SetEnabled(false)
 	showMain := menu.Add(initial.ShowMain).OnClick(func(_ *application.Context) {
-		activateMainWindow(mainWindow)
+		ActivateMainWindow(mainWindow)
 	})
 	menu.AddSeparator()
 	quit := menu.Add(initial.Quit).OnClick(func(_ *application.Context) {
@@ -138,9 +139,9 @@ func configureSystemTray(app *application.App, mainWindow *application.WebviewWi
 	})
 	tray.SetMenu(menu)
 	tray.OnClick(func() {
-		activateMainWindow(mainWindow)
+		ActivateMainWindow(mainWindow)
 	})
-	return &trayController{
+	return &Tray{
 		labels:   initial,
 		applied:  initial,
 		dispatch: application.InvokeAsync,
@@ -158,7 +159,7 @@ func configureSystemTray(app *application.App, mainWindow *application.WebviewWi
 	}
 }
 
-func macTrayIcon(data []byte) ([]byte, error) {
+func MacTrayIcon(data []byte) ([]byte, error) {
 	icon, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err

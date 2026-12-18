@@ -23,6 +23,7 @@ import (
 	"github.com/opensoha/soha-connect/internal/auth"
 	"github.com/opensoha/soha-connect/internal/cleanup"
 	appconfig "github.com/opensoha/soha-connect/internal/config"
+	"github.com/opensoha/soha-connect/internal/desktop"
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/zalando/go-keyring"
@@ -98,8 +99,8 @@ type appHost struct {
 	desktopAuthTimeout   time.Duration
 	rendererReady        sync.Once
 	nativeMu             sync.RWMutex
-	trayStateUpdate      func(trayStateInput)
-	windowControls       mainWindowControls
+	trayStateUpdate      func(desktop.TrayState)
+	windowControls       desktop.WindowControls
 	openLogDirectory     func() error
 	openBrowserURL       func(string) error
 	runtimeAPI           http.Handler
@@ -265,7 +266,7 @@ func (h *appHost) setOpenBrowserURL(open func(string) error) {
 	h.nativeMu.Unlock()
 }
 
-func (h *appHost) setTrayStateUpdate(update func(trayStateInput)) {
+func (h *appHost) setTrayStateUpdate(update func(desktop.TrayState)) {
 	h.nativeMu.Lock()
 	h.trayStateUpdate = update
 	h.nativeMu.Unlock()
@@ -500,7 +501,7 @@ func (h *appHost) handleTrayState(writer http.ResponseWriter, request *http.Requ
 	if !validateHostMutation(writer, request) {
 		return
 	}
-	var input *trayStateInput
+	var input *desktop.TrayState
 	if err := decodeRequestJSON(request, &input); err != nil || input == nil {
 		writeError(writer, http.StatusBadRequest, "invalid_request", "Request body must be a tray state JSON object")
 		return
