@@ -11,13 +11,29 @@ import (
 
 func collectPlatformFacts() (string, DeviceFacts) {
 	model := systemValue("/usr/sbin/sysctl", "-n", "hw.model")
+	ioPlatform := systemValue("/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice")
+
+	profile := &HardwareProfile{
+		HardwareUUID: parseIOPlatformUUID(ioPlatform),
+		CPUModel:     systemValue("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"),
+		CPUCores:     parsePositiveInt(systemValue("/usr/sbin/sysctl", "-n", "hw.ncpu")),
+		MemoryBytes:  parsePositiveInt64(systemValue("/usr/sbin/sysctl", "-n", "hw.memsize")),
+		Disks:        parseDarwinNVMeJSON(systemOutput("/usr/sbin/system_profiler", 3*time.Second, "SPNVMeDataType", "-json")),
+		Displays:     parseDarwinDisplaysJSON(systemOutput("/usr/sbin/system_profiler", 3*time.Second, "SPDisplaysDataType", "-json")),
+	}
+	var hwProfile *HardwareProfile
+	if !profile.isEmpty() {
+		hwProfile = profile
+	}
+
 	return inferDeviceType("darwin", model, hasInternalBattery()), DeviceFacts{
-		OSName:       firstNonEmpty(systemValue("/usr/bin/sw_vers", "-productName"), "macOS"),
-		OSVersion:    systemValue("/usr/bin/sw_vers", "-productVersion"),
-		OSBuild:      systemValue("/usr/bin/sw_vers", "-buildVersion"),
-		Manufacturer: "Apple",
-		Model:        model,
-		SerialNumber: parseIOPlatformSerial(systemValue("/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice")),
+		OSName:          firstNonEmpty(systemValue("/usr/bin/sw_vers", "-productName"), "macOS"),
+		OSVersion:       systemValue("/usr/bin/sw_vers", "-productVersion"),
+		OSBuild:         systemValue("/usr/bin/sw_vers", "-buildVersion"),
+		Manufacturer:    "Apple",
+		Model:           model,
+		SerialNumber:    parseIOPlatformSerial(ioPlatform),
+		HardwareProfile: hwProfile,
 	}
 }
 
@@ -53,33 +69,15 @@ func hasInternalBattery() bool {
 }
 
 func systemValue(path string, arguments ...string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	return strings.TrimSpace(string(systemOutput(path, 2*time.Second, arguments...)))
+}
+
+func systemOutput(path string, timeout time.Duration, arguments ...string) []byte {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, path, arguments...).Output()
 	if err != nil {
-		return ""
+		return nil
 	}
-	return strings.TrimSpace(string(output))
-}
-
-func parseIOPlatformSerial(output string) string {
-	for _, line := range strings.Split(output, "\n") {
-		if !strings.Contains(line, "IOPlatformSerialNumber") {
-			continue
-		}
-		_, value, found := strings.Cut(line, "=")
-		if found {
-			return strings.Trim(strings.TrimSpace(value), `"`)
-		}
-	}
-	return ""
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
+	return output
 }

@@ -149,6 +149,20 @@ func Run(build Build) {
 		go endpointservice.RunNativeUIPresenceWithScope(app.Context(), host.NativeUIScopeSnapshot)
 	}
 
+	reporter := newInventoryReporter(inventoryReporterOptions{
+		Collect: func(now time.Time) (string, inventory.DeviceFacts) {
+			return inventory.Collect(appVersion, now)
+		},
+		Report: func(_ context.Context, report inventoryReport) error {
+			host.UpdateReportedFacts(report.DeviceType, report.Facts)
+			return nil
+		},
+		ReportInterval: defaultInventoryReportInterval,
+		CheckInterval:  defaultInventoryCheckInterval,
+	})
+	reporter.seed(reportedFacts, reportedFacts.CollectedAt)
+	go reporter.run(app.Context())
+
 	if err := app.Run(); err != nil {
 		logging.Log.Error("application runtime stopped with an error", "component", "runtime", "event", "app.runtime.failed", "error", err, "error_type", logging.ErrorType(err))
 		os.Exit(1)

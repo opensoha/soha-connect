@@ -279,14 +279,24 @@ func (h *Host) setRuntimeAPI(runtimeAPI http.Handler) {
 	h.nativeMu.Unlock()
 }
 
+func (h *Host) UpdateReportedFacts(deviceType string, facts inventory.DeviceFacts) {
+	snapshot := facts
+	h.stateMu.Lock()
+	if deviceType != "" {
+		h.appInfo.DeviceType = deviceType
+	}
+	h.appInfo.ReportedFacts = &snapshot
+	h.stateMu.Unlock()
+}
+
 func (h *Host) currentState() hostState {
 	h.stateMu.RLock()
 	source := h.source
+	info := h.appInfo
 	h.stateMu.RUnlock()
 	h.nativeMu.RLock()
 	runtimeAPI := h.runtimeAPI
 	h.nativeMu.RUnlock()
-	info := h.appInfo
 	if runtimeHandler, ok := runtimeAPI.(*appRuntime); ok && runtimeHandler.updater != nil {
 		info.UpdateState = string(runtimeHandler.updater.State())
 	}
