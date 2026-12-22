@@ -937,7 +937,10 @@ describe("desktop app", () => {
   it("redirects direct authenticated routes to login without a session", async () => {
     const queryClient = await renderApp(["/settings"]);
     await waitForLoginQueries(queryClient);
-    await waitForUI(() => expect(container.textContent).toContain("登录 Soha Connect"));
+    await waitForUI(() => {
+      expect(container.textContent).toContain("Soha Connect");
+      expect(container.textContent).toContain("使用 Soha 登录");
+    });
 
     expect(container.textContent).not.toContain("管理这个桌面客户端的外观");
   });
@@ -945,7 +948,10 @@ describe("desktop app", () => {
   it("protects direct portal routes with the existing App session guard", async () => {
     const queryClient = await renderApp(["/portal"]);
     await waitForLoginQueries(queryClient);
-    await waitForUI(() => expect(container.textContent).toContain("登录 Soha Connect"));
+    await waitForUI(() => {
+      expect(container.textContent).toContain("Soha Connect");
+      expect(container.textContent).toContain("使用 Soha 登录");
+    });
 
     expect(getPortalBootstrap).not.toHaveBeenCalled();
   });
@@ -964,7 +970,8 @@ describe("desktop app", () => {
     );
 
     expect(useAppStore.getState().session).toBeNull();
-    expect(container.textContent).toContain("登录 Soha Connect");
+    expect(container.textContent).toContain("Soha Connect");
+    expect(container.textContent).toContain("使用 Soha 登录");
   });
 
   it.each([{ permissionKeys: [] }, { permissionKeys: ["identity.portal.view"] }])("replaces the authority snapshot when a session is renewed (%j)", async ({ permissionKeys }) => {
@@ -1888,7 +1895,10 @@ describe("desktop app", () => {
         .querySelector<HTMLButtonElement>(".ant-modal .ant-btn-primary")
         ?.click(),
     );
-    await waitForUI(() => expect(container.textContent).toContain("登录 Soha Connect"));
+    await waitForUI(() => {
+      expect(container.textContent).toContain("Soha Connect");
+      expect(container.textContent).toContain("使用 Soha 登录");
+    });
 
     expect(getHostState).toHaveBeenCalledTimes(2);
     expect(useAppStore.getState().host?.serverUrl).toBe(hostState.serverUrl);

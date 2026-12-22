@@ -70,7 +70,7 @@ const zh = {
   unconfiguredHelp: "请输入组织提供的 Soha Server 地址并完成连接检查。",
   tlsHelp: "证书不受信任、已过期或域名不匹配。请联系管理员修复证书。",
   incompatibleHelp: "该地址不是兼容的 Soha Server，或缺少桌面端必需接口。",
-  loginTitle: "登录 Soha Connect",
+  loginTitle: "Soha Connect",
   loginDescription: "通过 Soha 网页安全登录，支持飞书、企业微信、钉钉及组织账号。",
   loginWithSoha: "使用 Soha 登录",
   useDeviceCodeLogin: "无法自动回跳？使用 6 位授权码登录",
@@ -601,7 +601,7 @@ const en: Record<keyof typeof zh, string> = {
     "The certificate is untrusted, expired, or does not match the host. Contact your administrator.",
   incompatibleHelp:
     "This address is not a compatible Soha Server or lacks required desktop endpoints.",
-  loginTitle: "Sign in to Soha Connect",
+  loginTitle: "Soha Connect",
   loginDescription: "Sign in securely via Soha Web (Feishu, WeCom, DingTalk, or password).",
   loginWithSoha: "Sign in with Soha",
   useDeviceCodeLogin: "Can't redirect automatically? Use a 6-digit code",
