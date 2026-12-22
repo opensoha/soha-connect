@@ -62,6 +62,24 @@
   flex-direction: column;
 }
 
+.space-canvas-3d-host {
+  min-height: 0;
+  height: 100%;
+}
+
+.space-canvas-3d-host > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.space-scene-loading {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+}
+
 .space-canvas-viewport {
   position: relative;
   flex: 1 1 auto;
