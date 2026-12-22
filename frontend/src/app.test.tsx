@@ -2123,11 +2123,17 @@ describe("desktop app", () => {
     expect(container.textContent).not.toContain("外观与语言");
     await clickNavigation("Home");
     await waitForUI(() =>
-      expect(container.querySelector(".connect-overview")?.textContent).toContain("Connection overview"),
+      expect(container.querySelector(".connect-overview")?.textContent).toContain("Network"),
     );
-    expect(container.textContent).toContain("Online");
-    expect(container.textContent).not.toContain("Review the current server status");
+    const overviewText = container.querySelector(".connect-overview")?.textContent || "";
+    expect(overviewText).toContain("VPN");
+    expect(overviewText).toContain("Proxy");
+    expect(overviewText).toContain("Security");
+    expect(overviewText).not.toContain("网络");
+    expect(overviewText).not.toContain("代理");
+    expect(container.querySelector(".connect-overview-hero")).toBeNull();
     expect(container.textContent).not.toContain("连接总览");
+    expect(container.textContent).not.toContain("Review the current server status");
     expect(container.textContent).not.toContain("查看当前服务状态");
     await clickNavigation("Profile");
     await waitForUI(() =>

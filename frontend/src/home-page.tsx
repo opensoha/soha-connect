@@ -24,23 +24,10 @@ import { Page } from '@/pages'
 import { applicationImageURL, usePortalActions } from '@/portal-pages'
 import { useAppStore } from '@/store'
 
-function platformLabel(platform?: string, arch?: string): string {
-  const os =
-    platform === 'darwin'
-      ? 'macOS'
-      : platform === 'windows'
-        ? 'Windows'
-        : platform === 'linux'
-          ? 'Linux'
-          : platform || ''
-  return [os, arch].filter(Boolean).join(' · ')
-}
-
 export function HomePage() {
   const text = useText()
   const { message } = App.useApp()
   const host = useAppStore((state) => state.host)
-  const connection = useAppStore((state) => state.connection)
   const permissionKeys = useAppStore(
     (state) => state.bootstrap?.permissionSnapshot.permissionKeys,
   )
@@ -91,7 +78,6 @@ export function HomePage() {
     }
   }
 
-  const serverOnline = connection?.status === 'online'
   const link = linkQuery.data
   const net = networkQuery.data
   const proxy = proxyQuery.data
@@ -122,37 +108,10 @@ export function HomePage() {
   const favorites = portalQuery.data?.favorites ?? []
   const applications = portalQuery.data?.applications ?? []
   const shortcutApps = favorites.length > 0 ? favorites.slice(0, 6) : applications.slice(0, 4)
-  const deviceSubtitle = [host?.app.hostname, platformLabel(host?.app.platform, host?.app.arch)]
-    .filter(Boolean)
-    .join(' · ')
 
   return (
     <Page hideHeader title={text.home}>
       <section aria-label={text.overviewTitle} className="connect-overview">
-        <div className="connect-overview-hero">
-          <div className="connect-overview-hero__main">
-            <div className="connect-overview-hero__title">
-              <h1>{text.overviewTitle}</h1>
-              <Tag color={serverOnline ? 'success' : 'default'}>
-                {serverOnline ? text.overviewOnline : text.checking}
-              </Tag>
-            </div>
-            <div className="connect-overview-hero__meta">
-              <span>{host?.serverUrl || text.noValue}</span>
-              {deviceSubtitle ? <span>{deviceSubtitle}</span> : null}
-            </div>
-          </div>
-          {canAccessPortal ? (
-            <Button
-              icon={<ExportOutlined />}
-              onClick={openPortalInBrowser}
-              type="primary"
-            >
-              {text.overviewOpenPortal}
-            </Button>
-          ) : null}
-        </div>
-
         {!mobile ? (
           <div className="connect-overview-grid">
             <Link className="connect-overview-card" to="/network">
@@ -219,38 +178,45 @@ export function HomePage() {
           </div>
         ) : null}
 
-        {canAccessPortal && shortcutApps.length > 0 ? (
+        {canAccessPortal ? (
           <section className="connect-overview-shortcuts">
             <div className="connect-overview-shortcuts__head">
               <h2>{favorites.length > 0 ? text.portalPinnedFavorites : text.overviewQuickLaunch}</h2>
-              <Button onClick={openPortalInBrowser} size="small" type="link">
-                {text.overviewOpenInBrowser}
+              <Button
+                icon={<ExportOutlined />}
+                onClick={openPortalInBrowser}
+                size="small"
+                type="link"
+              >
+                {text.overviewOpenPortal}
               </Button>
             </div>
-            <div className="connect-shortcut-row">
-              {shortcutApps.map((app) => {
-                const launching =
-                  portalActions.launch.isPending && portalActions.launch.variables?.id === app.id
-                return (
-                  <button
-                    className="connect-shortcut-chip"
-                    disabled={launching}
-                    key={app.id}
-                    onClick={() => portalActions.launch.mutate(app)}
-                    type="button"
-                  >
-                    <Avatar
-                      alt={app.name}
-                      icon={launching ? <LoadingOutlined spin /> : <AppstoreOutlined />}
-                      shape="square"
-                      size={22}
-                      src={launching ? undefined : applicationImageURL(app.iconUrl, host?.serverUrl)}
-                    />
-                    <span title={app.name}>{app.name}</span>
-                  </button>
-                )
-              })}
-            </div>
+            {shortcutApps.length > 0 ? (
+              <div className="connect-shortcut-row">
+                {shortcutApps.map((app) => {
+                  const launching =
+                    portalActions.launch.isPending && portalActions.launch.variables?.id === app.id
+                  return (
+                    <button
+                      className="connect-shortcut-chip"
+                      disabled={launching}
+                      key={app.id}
+                      onClick={() => portalActions.launch.mutate(app)}
+                      type="button"
+                    >
+                      <Avatar
+                        alt={app.name}
+                        icon={launching ? <LoadingOutlined spin /> : <AppstoreOutlined />}
+                        shape="square"
+                        size={22}
+                        src={launching ? undefined : applicationImageURL(app.iconUrl, host?.serverUrl)}
+                      />
+                      <span title={app.name}>{app.name}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
           </section>
         ) : null}
       </section>
