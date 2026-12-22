@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { AnnouncementBell } from '@/components/announcement-bell'
 import { ConnectIcon } from '@/components/connect-icon'
 import { Alert, App, Avatar, Badge, Button, Popover, Result, Spin, Tooltip } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -731,6 +732,7 @@ function DesktopShellInner() {
           </div>
 
           <div className="rail-footer">
+            <AnnouncementBell placement="rightBottom" />
             <div className="connection-controls rail-connection-controls">
               <Popover
                 content={connectionPopoverContent}

@@ -10,7 +10,16 @@ import {
   useSpaceActivityBeacon,
 } from "./use-space-activity-beacon";
 const apiMocks = vi.hoisted(() => ({
-  apiRequest: vi.fn(),
+  ApiError: class ApiError extends Error {
+    constructor(
+      readonly status: number,
+      readonly code: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  },
+  rawApiRequest: vi.fn(),
   requestResponse: vi.fn(),
   invalidateServerRequests: vi.fn(),
   setAccessToken: vi.fn(),
@@ -20,7 +29,23 @@ vi.mock("@/api", () => apiMocks);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  apiMocks.apiRequest.mockResolvedValue({});
+  apiMocks.rawApiRequest.mockImplementation(async (path: string) => {
+    if (path === "/space-map/floors") {
+      return { floors: [], canManage: false, canViewMachineRoom: false };
+    }
+    return {
+      item: {
+        id: "1f",
+        name: "1F",
+        kind: "office",
+        version: 1,
+        width: 36,
+        depth: 24,
+        placements: [],
+        people: [],
+      },
+    };
+  });
   apiMocks.requestResponse.mockResolvedValue(undefined);
 });
 
@@ -42,7 +67,7 @@ describe("spaceApi", () => {
     await spaceApi.getFloor("12f / west");
     await spaceApi.recordActivity();
 
-    expect(apiMocks.apiRequest.mock.calls).toEqual([
+    expect(apiMocks.rawApiRequest.mock.calls).toEqual([
       ["/space-map/floors"],
       ["/space-map/floors/12f%20%2F%20west"],
     ]);
@@ -52,13 +77,58 @@ describe("spaceApi", () => {
     );
   });
 
+  it("handles unwrapped Soha Core JSON payloads and normalizes missing arrays", async () => {
+    apiMocks.rawApiRequest
+      .mockResolvedValueOnce({
+        floors: [{ id: "office-1f", name: "1F", kind: "office", version: 2 }],
+      })
+      .mockResolvedValueOnce({
+        item: {
+          id: "office-1f",
+          name: "1F",
+          kind: "office",
+          version: 2,
+          width: 36,
+          depth: 24,
+          placements: null,
+        },
+      });
+
+    await expect(spaceApi.listFloors()).resolves.toEqual({
+      floors: [{ id: "office-1f", name: "1F", kind: "office", version: 2 }],
+      canManage: false,
+      canViewMachineRoom: false,
+    });
+    await expect(spaceApi.getFloor("office-1f")).resolves.toEqual({
+      item: {
+        id: "office-1f",
+        name: "1F",
+        kind: "office",
+        version: 2,
+        width: 36,
+        depth: 24,
+        placements: [],
+        people: [],
+      },
+    });
+  });
+
+  it("rejects invalid floor list and floor payloads", async () => {
+    apiMocks.rawApiRequest
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ item: { id: "1f" } });
+
+    await expect(spaceApi.listFloors()).rejects.toThrow("Invalid Soha server response");
+    await expect(spaceApi.getFloor("1f")).rejects.toThrow("Invalid Soha server response");
+  });
+
   it("never requests people or resource directories", async () => {
     await spaceApi.listFloors();
     await spaceApi.getFloor("1f");
     await spaceApi.recordActivity();
 
     const requestedPaths = [
-      ...apiMocks.apiRequest.mock.calls.map(([path]) => path as string),
+      ...apiMocks.rawApiRequest.mock.calls.map(([path]) => path as string),
       ...apiMocks.requestResponse.mock.calls.map(([path]) => path as string),
     ];
     expect(requestedPaths).toEqual([

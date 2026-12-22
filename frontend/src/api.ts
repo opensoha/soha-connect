@@ -567,6 +567,13 @@ export async function apiRequest<T>(
   return envelopeData(await request(path, init)) as T;
 }
 
+export async function rawApiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return (await request(path, init)) as T;
+}
+
 function isWailsAssetTransport(): boolean {
   return (
     globalThis.location.protocol === "wails:" ||

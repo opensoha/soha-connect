@@ -219,8 +219,9 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
     expect(container.querySelectorAll('.rail-divider').length).toBeGreaterThanOrEqual(2)
     expect(container.querySelector('.rail-brand img')?.getAttribute('src')).toBe('/logo.svg')
 
-    // Footer contains ONLY connection pill and profile avatar
+    // Footer contains announcement bell, connection pill, and profile avatar
     const footer = container.querySelector('.rail-footer')
+    expect(footer?.querySelector('.rail-bell-btn')).toBeTruthy()
     expect(footer?.querySelector('.rail-status-btn .rail-status-label')).toBeTruthy()
     expect(footer?.querySelector('a[href="/profile"]')).toBeTruthy()
     expect(footer?.querySelector('a[href="/settings"]')).toBeNull()
@@ -245,8 +246,8 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
     expect(container.textContent).toContain('Soha Console')
     expect(container.textContent).not.toContain('新建对话')
     expect(container.querySelector('.home-quick-pills')).toBeNull()
-    const announcements = container.querySelector('.home-announcements-bar')
-    expect(announcements?.nextElementSibling?.classList.contains('portal-workbench')).toBe(true)
+    expect(container.querySelector('.home-announcements-bar')).toBeNull()
+    expect(container.querySelector('.portal-workbench')).toBeTruthy()
     expect(container.textContent).not.toContain('新员工引导')
 
     expect(navLabels).not.toContain('Heya')

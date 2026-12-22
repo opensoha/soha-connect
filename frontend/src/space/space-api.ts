@@ -1,4 +1,4 @@
-import { apiRequest, requestResponse } from "@/api";
+import { ApiError, rawApiRequest, requestResponse } from "@/api";
 
 export type SpaceMapFloorKind = "office" | "machine_room";
 export type SpaceMapPlacementKind =
@@ -61,13 +61,58 @@ export interface SpaceMapFloorEnvelope {
   item: SpaceMapFloor;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function contractError(): ApiError {
+  return new ApiError(
+    0,
+    "response_contract_mismatch",
+    "Invalid Soha server response",
+  );
+}
+
+function unwrapEnvelope(payload: unknown): Record<string, unknown> {
+  if (!isRecord(payload)) throw contractError();
+  if (isRecord(payload.data)) return payload.data;
+  return payload;
+}
+
+function parseFloor(raw: unknown): SpaceMapFloor {
+  if (
+    !isRecord(raw) ||
+    typeof raw.id !== "string" ||
+    typeof raw.name !== "string" ||
+    typeof raw.kind !== "string"
+  ) {
+    throw contractError();
+  }
+  return {
+    ...(raw as unknown as SpaceMapFloor),
+    placements: Array.isArray(raw.placements) ? (raw.placements as SpaceMapPlacement[]) : [],
+    people: Array.isArray(raw.people) ? (raw.people as SpaceMapPerson[]) : [],
+  };
+}
+
 export const spaceApi = {
-  listFloors: (): Promise<SpaceMapFloorListEnvelope> =>
-    apiRequest<SpaceMapFloorListEnvelope>("/space-map/floors"),
-  getFloor: (floorId: string): Promise<SpaceMapFloorEnvelope> =>
-    apiRequest<SpaceMapFloorEnvelope>(
-      `/space-map/floors/${encodeURIComponent(floorId)}`,
-    ),
+  listFloors: async (): Promise<SpaceMapFloorListEnvelope> => {
+    const obj = unwrapEnvelope(await rawApiRequest<unknown>("/space-map/floors"));
+    if (!Array.isArray(obj.floors)) throw contractError();
+    return {
+      floors: obj.floors as SpaceMapFloorSummary[],
+      canManage: Boolean(obj.canManage),
+      canViewMachineRoom: Boolean(obj.canViewMachineRoom),
+    };
+  },
+  getFloor: async (floorId: string): Promise<SpaceMapFloorEnvelope> => {
+    const obj = unwrapEnvelope(
+      await rawApiRequest<unknown>(
+        `/space-map/floors/${encodeURIComponent(floorId)}`,
+      ),
+    );
+    return { item: parseFloor(obj.item) };
+  },
   recordActivity: async (): Promise<void> => {
     await requestResponse("/space-map/activity", { method: "POST" });
   },

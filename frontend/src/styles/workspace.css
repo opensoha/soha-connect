@@ -83,7 +83,7 @@
   margin: 4px auto;
 }
 
-.rail-nav-item, .rail-search-btn, .rail-avatar-btn, .rail-status-btn {
+.rail-nav-item, .rail-search-btn, .rail-avatar-btn, .rail-status-btn, .rail-bell-btn {
   position: relative;
   width: 38px;
   height: 38px;
@@ -125,7 +125,7 @@
   background: var(--status-info);
 }
 
-.rail-nav-icon, .rail-nav-icon .ant-badge, .rail-status-btn {
+.rail-nav-icon, .rail-nav-icon .ant-badge, .rail-status-btn, .rail-bell-btn, .rail-bell-btn .ant-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;

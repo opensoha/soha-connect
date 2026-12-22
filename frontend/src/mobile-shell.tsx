@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ArrowLeftOutlined } from '@ant-design/icons'
 import { App, Button, Select } from 'antd'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { AnnouncementBell } from '@/components/announcement-bell'
 import { ConnectIcon } from '@/components/connect-icon'
 import { useText } from '@/i18n'
 import { checkServer } from '@/native/host'
@@ -33,6 +34,7 @@ export function MobileShell() {
           <img src="/logo.svg" alt="" width="24" height="24" />
         )}
         <strong>{text.appName}</strong>
+        <AnnouncementBell className="mobile-bell-btn" placement="bottomRight" />
       </header>
       <main aria-label={text.mainContent} className="mobile-workspace">
         <Outlet />

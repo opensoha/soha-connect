@@ -556,7 +556,13 @@ describe("desktop app", () => {
     expect(container.textContent).not.toContain("查看当前服务状态和与你相关的组织公告。");
     expect(container.querySelector('a[aria-label="个人资料"]')).not.toBeNull();
     expect(container.textContent).toContain("设置");
-    expect(container.textContent).toContain("当前账号没有查看公告的权限");
+    expect(container.querySelector(".home-announcements-bar")).toBeNull();
+    const bell = container.querySelector<HTMLButtonElement>(".rail-bell-btn");
+    expect(bell).not.toBeNull();
+    await act(async () => bell?.click());
+    await waitForUI(() =>
+      expect(document.body.textContent).toContain("当前账号没有查看公告的权限"),
+    );
     expect(container.querySelector(".status-band")).toBeNull();
     await waitForUI(() =>
       expect(container.querySelector(".portal-workbench")).not.toBeNull(),
@@ -1580,7 +1586,7 @@ describe("desktop app", () => {
     const queryClient = await renderAppToHome();
     await act(async () => {
       await vi.waitFor(
-        () => expect(getAnnouncementInbox).toHaveBeenCalledWith(5),
+        () => expect(getAnnouncementInbox).toHaveBeenCalledWith(10),
         { timeout: 3_000 },
       );
       await vi.waitFor(
@@ -1591,12 +1597,16 @@ describe("desktop app", () => {
         { timeout: 3_000 },
       );
     });
+    expect(container.querySelector(".home-announcements-bar")).toBeNull();
+    const bell = container.querySelector<HTMLButtonElement>(".rail-bell-btn");
+    expect(bell).not.toBeNull();
+    await act(async () => bell?.click());
     await waitForUI(() =>
-      expect(container.textContent).toContain("Maintenance notice"),
+      expect(document.body.textContent).toContain("Maintenance notice"),
     );
 
-    expect(getAnnouncementInbox).toHaveBeenCalledWith(5);
-    const markRead = container.querySelector<HTMLButtonElement>(
+    expect(getAnnouncementInbox).toHaveBeenCalledWith(10);
+    const markRead = document.body.querySelector<HTMLButtonElement>(
       'button[aria-label="标记为已读: Maintenance notice"]',
     );
     expect(markRead).not.toBeNull();
@@ -1636,12 +1646,15 @@ describe("desktop app", () => {
         { timeout: 3_000 },
       );
     });
+    const bell = container.querySelector<HTMLButtonElement>(".rail-bell-btn");
+    expect(bell).not.toBeNull();
+    await act(async () => bell?.click());
     await waitForUI(() =>
-      expect(container.textContent).toContain("公告服务暂时不可用"),
+      expect(document.body.textContent).toContain("公告服务暂时不可用"),
     );
-    expect(container.textContent).toContain("请求 ID: announcement-request");
+    expect(document.body.textContent).toContain("请求 ID: announcement-request");
 
-    await act(async () => findButton(container, "重试")?.click());
+    await act(async () => findButton(document.body, "重试")?.click());
     await act(async () => {
       await vi.waitFor(() =>
         expect(getAnnouncementInbox).toHaveBeenCalledTimes(2),
@@ -1652,7 +1665,7 @@ describe("desktop app", () => {
         ).toBe("success"),
       );
     });
-    await waitForUI(() => expect(container.textContent).toContain("暂无公告"));
+    await waitForUI(() => expect(document.body.textContent).toContain("暂无公告"));
   });
 
   it("retries a failed profile and keeps external identities out of the password form", async () => {
