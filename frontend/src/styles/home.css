@@ -271,6 +271,167 @@
   padding-inline: 4px;
 }
 
+.connect-markdown {
+  color: var(--text-primary);
+  font-size: var(--text-size-control);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.connect-markdown > :first-child {
+  margin-top: 0;
+}
+
+.connect-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.connect-markdown-h1,
+.connect-markdown-h2,
+.connect-markdown-h3,
+.connect-markdown-h4 {
+  margin: 12px 0 6px;
+  color: var(--text-primary);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.connect-markdown-h1 {
+  font-size: 16px;
+}
+
+.connect-markdown-h2 {
+  font-size: 15px;
+}
+
+.connect-markdown-h3 {
+  font-size: 14px;
+}
+
+.connect-markdown-h4 {
+  font-size: 13px;
+}
+
+.connect-markdown-p {
+  margin: 0 0 8px;
+}
+
+.connect-markdown-list {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
+.connect-markdown-list li {
+  margin: 3px 0;
+}
+
+.connect-markdown-task {
+  list-style: none;
+  margin-left: -16px;
+}
+
+.connect-markdown-task-check {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.connect-markdown-quote {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--status-info);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+}
+
+.connect-markdown-quote p {
+  margin: 3px 0;
+}
+
+.connect-markdown-hr {
+  margin: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.connect-markdown-code {
+  padding: 1px 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--surface-elevated);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-size: 0.88em;
+}
+
+.connect-markdown-pre-wrap {
+  margin: 8px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  overflow: hidden;
+}
+
+.connect-markdown-code-lang {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+}
+
+.connect-markdown-pre {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.connect-markdown-table-wrap {
+  margin: 8px 0;
+  overflow-x: auto;
+}
+
+.connect-markdown-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.connect-markdown-table th,
+.connect-markdown-table td {
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.connect-markdown-table th {
+  background: var(--surface-elevated);
+  font-weight: 600;
+}
+
+.connect-markdown-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--status-info);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.connect-markdown-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+}
+
 .connect-overview {
   display: grid;
   gap: 12px;

@@ -3,7 +3,9 @@ import { Alert, Badge, Button, Modal, Popover, Skeleton, Space, Tabs, Tag, Toolt
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getAnnouncementInbox, markAnnouncementRead } from '@/api'
 import { ConnectIcon } from '@/components/connect-icon'
+import { MarkdownContent, markdownToPlainText } from '@/components/markdown-content'
 import { useText } from '@/i18n'
+import { openBrowserURL } from '@/native/host'
 import { readableError } from '@/pages'
 import { useAppStore } from '@/store'
 import type { Announcement } from '@/types'
@@ -89,7 +91,7 @@ export function AnnouncementBell({
               </div>
               {item.summary ? (
                 <Paragraph className="announcement-popover-summary" ellipsis={{ rows: 2 }}>
-                  {item.summary}
+                  {markdownToPlainText(item.summary)}
                 </Paragraph>
               ) : null}
               {item.publishedAt ? (
@@ -243,12 +245,14 @@ export function AnnouncementBell({
             </Space>
           ) : null
         }
+        width={560}
       >
         {selectedItem ? (
           <Space direction="vertical" size={10} style={{ width: '100%' }}>
-            <Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
-              {selectedItem.summary}
-            </Paragraph>
+            <MarkdownContent
+              content={selectedItem.summary}
+              onOpenUrl={(url) => void openBrowserURL(url)}
+            />
             {selectedItem.publishedAt ? (
               <Text type="secondary">{formatAnnouncementTime(selectedItem.publishedAt)}</Text>
             ) : null}
