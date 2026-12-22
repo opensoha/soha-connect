@@ -9,5 +9,6 @@ Type=Application
 Icon=soha-app
 Categories=Utility;
 StartupWMClass=soha-app
+MimeType=x-scheme-handler/soha-connect;
 
  

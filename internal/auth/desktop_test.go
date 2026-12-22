@@ -173,3 +173,51 @@ func TestReadDesktopExchangeCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestDesktopCallbackRendersBrandedHTMLAndDeepLink(t *testing.T) {
+	t.Run("success includes sha256 CSP and auto-open script", func(t *testing.T) {
+		callbacks := make(chan Callback, 1)
+		handler := NewCallbackHandler("/callback/random-path-token", "attempt-1", callbacks)
+		request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/callback/random-path-token?attempt=attempt-1&code=code-1", nil)
+		request.RemoteAddr = "127.0.0.1:45123"
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", response.Code)
+		}
+		if ct := response.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+			t.Fatalf("Content-Type = %q", ct)
+		}
+		csp := response.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "script-src 'sha256-") {
+			t.Fatalf("CSP missing sha256 script hash: %q", csp)
+		}
+		body := response.Body.String()
+		for _, want := range []string{"soha-connect://auth/return", ">Soha<", "viewBox=\"0 0 400 400\"", "<script>"} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("success HTML missing %q", want)
+			}
+		}
+	})
+
+	t.Run("cancelled omits auto-open script", func(t *testing.T) {
+		callbacks := make(chan Callback, 1)
+		handler := NewCallbackHandler("/callback/random-path-token", "attempt-1", callbacks)
+		request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/callback/random-path-token?attempt=attempt-1&error=access_denied", nil)
+		request.RemoteAddr = "127.0.0.1:45123"
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", response.Code)
+		}
+		if csp := response.Header().Get("Content-Security-Policy"); strings.Contains(csp, "script-src") {
+			t.Fatalf("cancelled CSP should not allow scripts: %q", csp)
+		}
+		body := response.Body.String()
+		if !strings.Contains(body, "soha-connect://auth/return") || strings.Contains(body, "<script>") {
+			t.Fatalf("unexpected cancelled HTML: script=%v", strings.Contains(body, "<script>"))
+		}
+	})
+}

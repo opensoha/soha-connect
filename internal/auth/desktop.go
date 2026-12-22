@@ -212,25 +212,20 @@ func ReadDesktopExchange(response *http.Response, secure bool, generation uint64
 func NewCallbackHandler(path, attemptID string, callbacks chan<- Callback) http.Handler {
 	var received atomic.Bool
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set("Cache-Control", "no-store")
-		writer.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-		writer.Header().Set("Referrer-Policy", "no-referrer")
-		writer.Header().Set("X-Content-Type-Options", "nosniff")
-		writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		remoteHost, _, err := net.SplitHostPort(request.RemoteAddr)
 		if request.Method != http.MethodGet || request.URL.Path != path || err != nil || remoteHost != "127.0.0.1" {
-			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
+			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		query, err := url.ParseQuery(request.URL.RawQuery)
 		if err != nil || len(query) != 2 || len(query["attempt"]) != 1 {
-			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
+			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		hasCode := len(query["code"]) == 1
 		hasError := len(query["error"]) == 1
 		if hasCode == hasError {
-			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
+			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		callback := Callback{
@@ -239,31 +234,30 @@ func NewCallbackHandler(path, attemptID string, callbacks chan<- Callback) http.
 			Error:     query.Get("error"),
 		}
 		if !ConstantTimeEqual(callback.AttemptID, attemptID) {
-			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
+			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		if hasCode && (callback.Code == "" || len(callback.Code) > 512) {
-			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
+			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		if hasError && (callback.Error == "" || len(callback.Error) > 128) {
-			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
+			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		if !received.CompareAndSwap(false, true) {
-			http.Error(writer, "Desktop login callback was already received", http.StatusConflict)
+			writeCallbackPage(writer, http.StatusConflict, callbackVariantAlready)
 			return
 		}
 		select {
 		case callbacks <- callback:
-			writer.WriteHeader(http.StatusOK)
 			if hasError {
-				_, _ = io.WriteString(writer, "Authentication cancelled. You may return to Soha Connect.")
+				writeCallbackPage(writer, http.StatusOK, callbackVariantCancelled)
 			} else {
-				_, _ = io.WriteString(writer, "Authentication complete. You may return to Soha Connect.")
+				writeCallbackPage(writer, http.StatusOK, callbackVariantSuccess)
 			}
 		default:
-			http.Error(writer, "Desktop login callback was already received", http.StatusConflict)
+			writeCallbackPage(writer, http.StatusConflict, callbackVariantAlready)
 		}
 	})
 }

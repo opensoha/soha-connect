@@ -17,6 +17,7 @@ import (
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 type Build struct {
@@ -125,6 +126,17 @@ func Run(build Build) {
 		}
 	}
 	app := application.New(options)
+	if !mobile {
+		app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(_ *application.ApplicationEvent) {
+			logging.Log.Info("application opened with url", "component", "runtime", "event", "app.url.received")
+			if window == nil {
+				return
+			}
+			application.InvokeAsync(func() {
+				desktop.ActivateMainWindow(window)
+			})
+		})
+	}
 	host.SetOpenBrowserURL(platformOpenBrowser(app))
 	if !mobile {
 		host.BindDesktop(app.Context(), app.Browser.OpenFile, app.Updater, build.UpdateMode, build.UpdatePublicKey)
