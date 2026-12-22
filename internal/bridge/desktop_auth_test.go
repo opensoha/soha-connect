@@ -348,3 +348,85 @@ func TestProxiedDesktopExchangeUsesNativeRefresh(t *testing.T) {
 		t.Fatal("refresh credential did not rotate")
 	}
 }
+
+func TestAppHostDeviceCodeFallbackFlow(t *testing.T) {
+	polls := 0
+	var createdClientID string
+	var createdChallenge string
+	var cancelled bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/cli/device-authorizations":
+			var body struct {
+				ClientID      string `json:"clientId"`
+				CodeChallenge string `json:"codeChallenge"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			createdClientID = body.ClientID
+			createdChallenge = body.CodeChallenge
+			_, _ = io.WriteString(w, `{"data":{"grantId":"grant-1","deviceCode":"dev-1","userCode":"123456","verificationUri":"https://soha.example/auth/device#handle=abc&client=soha-connect","expiresIn":600,"interval":1}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/cli/device-token":
+			polls++
+			if polls == 1 {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"error":{"code":"authorization_pending","message":"authorization_pending"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"data":{"user":{"userId":"user-dev","userName":"Dev","email":"dev@example.com"},"tokens":{"accessToken":"access-dev","refreshToken":"refresh-dev","sessionId":"sess-dev","tokenType":"Bearer"}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/cli/device-authorizations/cancel":
+			cancelled = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	ring := authtest.NewKeyring()
+	host, err := newAppHost(http.NotFoundHandler(), upstream.URL, nil, false, "test", AppInfo{Hostname: "mac-test", Version: "0.2.0"}, ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var openedURI string
+	host.SetOpenBrowserURL(func(rawURL string) error {
+		openedURI = rawURL
+		return nil
+	})
+
+	startRec := httptest.NewRecorder()
+	host.ServeHTTP(startRec, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/start", `{}`))
+	if startRec.Code != http.StatusOK || createdClientID != "soha-connect" || createdChallenge == "" {
+		t.Fatalf("device start code=%d client=%q body=%s", startRec.Code, createdClientID, startRec.Body.String())
+	}
+	if !strings.Contains(openedURI, "client=soha-connect") || strings.Contains(startRec.Body.String(), "dev-1") {
+		t.Fatalf("unexpected device start response: uri=%q body=%s", openedURI, startRec.Body.String())
+	}
+
+	poll1 := httptest.NewRecorder()
+	host.ServeHTTP(poll1, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/poll", `{"grantId":"grant-1"}`))
+	if poll1.Code != http.StatusOK || !strings.Contains(poll1.Body.String(), `"status":"pending"`) {
+		t.Fatalf("poll1 code=%d body=%s", poll1.Code, poll1.Body.String())
+	}
+
+	poll2 := httptest.NewRecorder()
+	host.ServeHTTP(poll2, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/poll", `{"grantId":"grant-1"}`))
+	if poll2.Code != http.StatusOK || !strings.Contains(poll2.Body.String(), `"status":"authenticated"`) || strings.Contains(poll2.Body.String(), "refresh-dev") {
+		t.Fatalf("poll2 code=%d body=%s", poll2.Code, poll2.Body.String())
+	}
+	if !host.NativeUIScopeSnapshot().Authenticated || host.NativeUIScopeSnapshot().UserID != "user-dev" {
+		t.Fatalf("host not authenticated after device poll: %+v", host.NativeUIScopeSnapshot())
+	}
+
+	// Cancel path
+	start2 := httptest.NewRecorder()
+	host.ServeHTTP(start2, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/start", `{}`))
+	if start2.Code != http.StatusOK {
+		t.Fatalf("start2 code=%d", start2.Code)
+	}
+	cancelRec := httptest.NewRecorder()
+	host.ServeHTTP(cancelRec, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/cancel", `{"grantId":"grant-1"}`))
+	if cancelRec.Code != http.StatusOK || !cancelled {
+		t.Fatalf("cancel code=%d cancelled=%v", cancelRec.Code, cancelled)
+	}
+}

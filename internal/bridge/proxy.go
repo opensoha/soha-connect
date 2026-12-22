@@ -94,6 +94,8 @@ type Host struct {
 	credentialsBlocked   atomic.Bool
 	credentialKeyring    keyring.Keyring
 	desktopAuthMu        sync.Mutex
+	deviceAuthMu         sync.Mutex
+	pendingDeviceGrants  map[string]pendingDeviceGrant
 	endpointOnboardingMu sync.Mutex
 	networkDisabled      bool
 	desktopAuthTimeout   time.Duration
@@ -211,6 +213,12 @@ func (h *Host) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		h.handleOpenBrowser(writer, request)
 	case request.URL.Path == hostPrefix+"/auth/desktop/start":
 		h.handleDesktopAuth(writer, request)
+	case request.URL.Path == hostPrefix+"/auth/device/start":
+		h.handleDeviceAuthStart(writer, request)
+	case request.URL.Path == hostPrefix+"/auth/device/poll":
+		h.handleDeviceAuthPoll(writer, request)
+	case request.URL.Path == hostPrefix+"/auth/device/cancel":
+		h.handleDeviceAuthCancel(writer, request)
 	case request.URL.Path == hostPrefix+"/network/onboarding":
 		h.handleEndpointOnboarding(writer, request)
 	case request.URL.Path == hostPrefix || strings.HasPrefix(request.URL.Path, hostPrefix+"/"):

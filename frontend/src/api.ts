@@ -28,8 +28,12 @@ import type {
   UserProfile,
 } from "@/types";
 import {
+  cancelDeviceAuth,
+  pollDeviceAuth,
   startDesktopAuth,
+  startDeviceAuth,
   wailsRequestBodyHeader,
+  type DeviceAuthStartResponse,
 } from "@/native/host";
 
 export class ApiError extends Error {
@@ -111,6 +115,37 @@ export async function loginWithProvider(
   assertCurrentSession(generation);
   setAccessToken(session.accessToken);
   return session;
+}
+
+export function loginWithSohaWeb(signal: AbortSignal): Promise<Session> {
+  return loginWithProvider("soha", signal);
+}
+
+export type DeviceLoginStart = DeviceAuthStartResponse;
+
+export type DeviceLoginPoll =
+  | { status: "pending"; retryAfter: number }
+  | { status: "authenticated"; session: Session }
+  | { status: "error"; code: string; message: string };
+
+export function startDeviceLogin(): Promise<DeviceLoginStart> {
+  return startDeviceAuth();
+}
+
+export async function pollDeviceLogin(grantId: string): Promise<DeviceLoginPoll> {
+  const generation = sessionGeneration;
+  const result = await pollDeviceAuth(grantId);
+  if (result.status !== "authenticated") {
+    return result;
+  }
+  const session = parseAuthSessionData(result.session);
+  assertCurrentSession(generation);
+  setAccessToken(session.accessToken);
+  return { status: "authenticated", session };
+}
+
+export function cancelDeviceLogin(grantId: string): Promise<{ ok: boolean }> {
+  return cancelDeviceAuth(grantId);
 }
 
 export async function restoreSession(): Promise<Session | null> {

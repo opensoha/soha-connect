@@ -17,7 +17,6 @@ import {
   invalidateServerRequests,
   changePassword,
   getAnnouncementInbox,
-  getAuthProviders,
   getBootstrap,
   getLoginOptions,
   getNetworkAdmissionChoices,
@@ -26,8 +25,10 @@ import {
   createVPNIntent,
   getPortalBootstrap,
   getProfile,
-  loginWithProvider,
-  loginWithPassword,
+  loginWithSohaWeb,
+  startDeviceLogin,
+  pollDeviceLogin,
+  cancelDeviceLogin,
   logoutServer,
   markAnnouncementRead,
   registerEndpointDevice,
@@ -227,6 +228,10 @@ vi.mock("@/api", async (importOriginal) => {
     getAuthProviders: vi.fn(),
     loginWithProvider: vi.fn(),
     loginWithPassword: vi.fn(),
+    loginWithSohaWeb: vi.fn(),
+    startDeviceLogin: vi.fn(),
+    pollDeviceLogin: vi.fn(),
+    cancelDeviceLogin: vi.fn(),
     logoutServer: vi.fn(),
     markAnnouncementRead: vi.fn(),
     registerEndpointDevice: vi.fn(),
@@ -484,7 +489,6 @@ describe("desktop app", () => {
       localPasswordLoginEnabled: true,
       verification: { sliderEnabled: false },
     });
-    vi.mocked(getAuthProviders).mockResolvedValue([]);
     vi.mocked(getNetworkAdmissionChoices).mockResolvedValue({ items: [
       {
         siteId: "site-1",
@@ -504,10 +508,6 @@ describe("desktop app", () => {
         policyVersion: 7,
       },
     ], bootstrapNetworks: [] });
-    vi.mocked(loginWithPassword).mockResolvedValue({
-      accessToken: "password-token",
-      user: principal,
-    });
     vi.mocked(logoutServer).mockResolvedValue(undefined);
     vi.mocked(markAnnouncementRead).mockResolvedValue(undefined);
     vi.mocked(registerEndpointDevice).mockResolvedValue(undefined);
@@ -580,107 +580,96 @@ describe("desktop app", () => {
     });
   });
 
-  async function expandPasswordLogin(root: HTMLElement) {
-    expect(root.querySelector('input[autocomplete="username"]')).toBeNull();
-    const toggle = findButton(root, "使用账号密码登录");
-    expect(toggle).not.toBeNull();
-    await act(async () => toggle?.click());
-    await waitForUI(() =>
-      expect(
-        root.querySelector('input[autocomplete="username"]'),
-      ).not.toBeNull(),
-    );
-  }
-
-  it("prioritizes IM providers, keeps password login collapsed by default, and switches views cleanly", async () => {
+  it("shows single Soha Web login button with 6-digit code fallback and completes PKCE login", async () => {
     vi.mocked(restoreSession).mockResolvedValueOnce(null);
-    vi.mocked(getAuthProviders).mockResolvedValueOnce([
-      { id: "demo-feishu", type: "feishu", name: "飞书", enabled: true },
-      { id: "demo-wecom", type: "wecom", name: "企业微信", enabled: true },
-      { id: "demo-dingtalk", type: "dingtalk", name: "钉钉", enabled: true },
-    ]);
-    vi.mocked(loginWithProvider).mockResolvedValueOnce({
-      accessToken: "feishu-token",
+    vi.mocked(loginWithSohaWeb).mockResolvedValueOnce({
+      accessToken: "soha-web-token",
       user: principal,
     });
     const queryClient = await renderApp();
     await waitForLoginQueries(queryClient);
 
     await waitForUI(() => {
-      expect(findButton(container, "飞书")).not.toBeNull();
-      expect(findButton(container, "企业微信")).not.toBeNull();
-      expect(findButton(container, "钉钉")).not.toBeNull();
+      expect(findButton(container, "使用 Soha 登录")).not.toBeNull();
+      expect(findButton(container, "使用 6 位授权码登录")).not.toBeNull();
     });
-    expect(
-      findButton(container, "飞书")?.querySelector(".provider-icon.is-feishu svg"),
-    ).not.toBeNull();
     expect(container.querySelector('input[autocomplete="username"]')).toBeNull();
     expect(container.querySelector('input[autocomplete="current-password"]')).toBeNull();
-
-    await expandPasswordLogin(container);
     expect(findButton(container, "飞书")).toBeNull();
     expect(findButton(container, "企业微信")).toBeNull();
     expect(findButton(container, "钉钉")).toBeNull();
-    const backBtn = findButton(container, "返回第三方登录");
-    expect(backBtn).not.toBeNull();
-    await act(async () => backBtn?.click());
-    await waitForUI(() => expect(findButton(container, "飞书")).not.toBeNull());
-    expect(container.querySelector('input[autocomplete="username"]')).toBeNull();
 
-    await act(async () => findButton(container, "飞书")?.click());
+    await act(async () => findButton(container, "使用 Soha 登录")?.click());
     await waitForUI(() => expect(container.textContent).toContain("首页"));
-    expect(loginWithProvider).toHaveBeenCalledWith(
-      "demo-feishu",
-      expect.any(AbortSignal),
-    );
+    expect(loginWithSohaWeb).toHaveBeenCalledWith(expect.any(AbortSignal));
+    expect(getBootstrap).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().session?.accessToken).toBe("soha-web-token");
   });
 
-  it("logs in with a password and commits bootstrap before showing home", async () => {
+  it("switches from PKCE waiting to 6-digit device code fallback and polls to authenticated", async () => {
     vi.mocked(restoreSession).mockResolvedValueOnce(null);
+    let pkceSignal: AbortSignal | undefined;
+    vi.mocked(loginWithSohaWeb).mockImplementationOnce(
+      (signal) =>
+        new Promise((_resolve, reject) => {
+          pkceSignal = signal;
+          signal.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
+    vi.mocked(startDeviceLogin).mockResolvedValueOnce({
+      grantId: "grant-1",
+      userCode: "654321",
+      verificationUri: "https://soha.example.com/auth/device#handle=h&client=soha-connect",
+      expiresIn: 600,
+      interval: 1,
+    });
+    vi.mocked(pollDeviceLogin).mockResolvedValueOnce({
+      status: "authenticated",
+      session: { accessToken: "device-token", user: principal },
+    });
     const queryClient = await renderApp();
-    await act(async () => {
-      await vi.waitFor(() => expect(getLoginOptions).toHaveBeenCalledOnce());
-      await vi.waitFor(() => expect(getAuthProviders).toHaveBeenCalledOnce());
-      await vi.waitFor(() =>
-        expect(
-          queryClient.getQueryState([
-            "auth",
-            "login-options",
-            useAppStore.getState().host?.serverUrl,
-          ])?.status,
-        ).toBe("success"),
-      );
-      await vi.waitFor(() =>
-        expect(
-          queryClient.getQueryState([
-            "auth",
-            "providers",
-            useAppStore.getState().host?.serverUrl,
-          ])?.status,
-        ).toBe("success"),
-      );
-    });
-    await expandPasswordLogin(container);
+    await waitForLoginQueries(queryClient);
 
-    await setInput(
-      container.querySelector('input[autocomplete="username"]'),
-      "admin",
-    );
-    await setInput(
-      container.querySelector('input[autocomplete="current-password"]'),
-      "secret-password",
-    );
-    const signIn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
-    expect(signIn).not.toBeNull();
-    await act(async () => signIn?.click());
-    await act(async () => {
-      await vi.waitFor(() => expect(container.textContent).toContain("首页"));
-    });
+    await act(async () => findButton(container, "使用 Soha 登录")?.click());
+    await waitForUI(() => expect(container.textContent).toContain("正在等待浏览器完成登录"));
+    expect(pkceSignal?.aborted).toBe(false);
 
-    expect(loginWithPassword).toHaveBeenCalledWith("admin", "secret-password");
-    expect(getBootstrap).toHaveBeenCalledTimes(1);
-    expect(useAppStore.getState().session?.accessToken).toBe("password-token");
-    expect(useAppStore.getState().bootstrap?.currentUser.userId).toBe("user-1");
+    await act(async () => findButton(container, "改用 6 位授权码")?.click());
+    await waitForUI(() => expect(container.textContent).toContain("654321"));
+    expect(pkceSignal?.aborted).toBe(true);
+    expect(startDeviceLogin).toHaveBeenCalledOnce();
+    expect(findButton(container, "复制验证链接")).not.toBeNull();
+    expect(findButton(container, "重新打开浏览器")).not.toBeNull();
+
+    await waitForUI(() => expect(container.textContent).toContain("首页"));
+    expect(pollDeviceLogin).toHaveBeenCalledWith("grant-1");
+    expect(useAppStore.getState().session?.accessToken).toBe("device-token");
+  });
+
+  it("cancels a pending device code login and notifies host", async () => {
+    vi.mocked(restoreSession).mockResolvedValueOnce(null);
+    vi.mocked(startDeviceLogin).mockResolvedValueOnce({
+      grantId: "grant-cancel",
+      userCode: "112233",
+      verificationUri: "https://soha.example.com/auth/device#handle=h&client=soha-connect",
+      expiresIn: 600,
+      interval: 10,
+    });
+    vi.mocked(cancelDeviceLogin).mockResolvedValueOnce({ ok: true });
+    const queryClient = await renderApp();
+    await waitForLoginQueries(queryClient);
+
+    await act(async () => findButton(container, "使用 6 位授权码登录")?.click());
+    await waitForUI(() => expect(container.textContent).toContain("112233"));
+
+    await act(async () => findButton(container, "取消")?.click());
+    await waitForUI(() => expect(findButton(container, "使用 Soha 登录")).not.toBeNull());
+    expect(cancelDeviceLogin).toHaveBeenCalledWith("grant-cancel");
+    expect(useAppStore.getState().session).toBeNull();
   });
 
   it("treats an unreachable default Server as unconfigured", async () => {
@@ -707,7 +696,8 @@ describe("desktop app", () => {
     expect(
       container.querySelector('input[autocomplete="username"]'),
     ).toBeNull();
-    expect(findButton(container, "使用账号密码登录")).not.toBeNull();
+    expect(findButton(container, "使用 Soha 登录")).not.toBeNull();
+    expect(findButton(container, "使用 6 位授权码登录")).not.toBeNull();
     expect(container.textContent).toContain("连接设置");
   });
 
@@ -723,7 +713,6 @@ describe("desktop app", () => {
       code: "server_unreachable",
     });
     vi.mocked(getLoginOptions).mockRejectedValueOnce(new Error("offline"));
-    vi.mocked(getAuthProviders).mockRejectedValueOnce(new Error("offline"));
 
     await renderApp();
     await waitForUI(() =>
@@ -733,7 +722,7 @@ describe("desktop app", () => {
     expect(
       container.querySelector('input[autocomplete="username"]'),
     ).toBeNull();
-    expect(findButton(container, "使用账号密码登录")).not.toBeNull();
+    expect(findButton(container, "使用 Soha 登录")).not.toBeNull();
     expect(container.textContent).toContain("连接设置");
     expect(container.textContent).toContain("https://offline.example.com");
   });
@@ -756,7 +745,6 @@ describe("desktop app", () => {
         code: "server_unreachable",
       });
     vi.mocked(getLoginOptions).mockRejectedValueOnce(new Error("offline"));
-    vi.mocked(getAuthProviders).mockRejectedValueOnce(new Error("offline"));
     vi.mocked(configureServer).mockResolvedValueOnce({
       ...hostState,
       serverUrl: "https://enterprise.example.com",
@@ -805,7 +793,6 @@ describe("desktop app", () => {
       },
     });
     vi.mocked(getLoginOptions).mockRejectedValueOnce(new Error("offline"));
-    vi.mocked(getAuthProviders).mockRejectedValueOnce(new Error("offline"));
     vi.mocked(retryHostedAllocation).mockResolvedValueOnce({
       ...hostState,
       serverUrl: "https://k7m2x9b4.app.opensoha.com",
@@ -1003,78 +990,6 @@ describe("desktop app", () => {
     expect(queryClient.getQueryData(["refresh-fixture"])).toBeUndefined();
   });
 
-  it("shows a credential error without committing a failed password login", async () => {
-    vi.mocked(restoreSession).mockResolvedValueOnce(null);
-    vi.mocked(loginWithPassword).mockRejectedValueOnce(
-      new ApiError(401, "invalid_credentials", "Unauthorized"),
-    );
-    const queryClient = await renderApp();
-    await waitForLoginQueries(queryClient);
-    await expandPasswordLogin(container);
-
-    await setInput(
-      container.querySelector('input[autocomplete="username"]'),
-      "admin",
-    );
-    await setInput(
-      container.querySelector('input[autocomplete="current-password"]'),
-      "wrong-password",
-    );
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>('button[type="submit"]')?.click(),
-    );
-    await act(async () => {
-      await vi.waitFor(() =>
-        expect(document.body.textContent).toContain(
-          "登录失败，请检查账号和密码",
-        ),
-      );
-    });
-
-    expect(loginWithPassword).toHaveBeenCalledWith("admin", "wrong-password");
-    expect(getBootstrap).not.toHaveBeenCalled();
-    expect(useAppStore.getState().session).toBeNull();
-  });
-
-  it("ignores the Server slider option and submits the password form directly", async () => {
-    vi.mocked(restoreSession).mockResolvedValueOnce(null);
-    vi.mocked(getLoginOptions).mockResolvedValueOnce({
-      localPasswordLoginEnabled: true,
-      verification: { sliderEnabled: true },
-    });
-    vi.mocked(loginWithPassword).mockRejectedValueOnce(
-      new ApiError(401, "invalid_credentials", "Unauthorized"),
-    );
-    const queryClient = await renderApp();
-    await waitForLoginQueries(queryClient);
-    await expandPasswordLogin(container);
-
-    const signIn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
-    expect(container.querySelector('[role="slider"]')).toBeNull();
-    expect(container.textContent).not.toContain("登录验证");
-    expect(signIn?.disabled).toBe(false);
-    expect(
-      container.querySelector('input[autocomplete="current-password"]'),
-    ).not.toBeNull();
-
-    await setInput(
-      container.querySelector('input[autocomplete="username"]'),
-      "admin",
-    );
-    await setInput(
-      container.querySelector('input[autocomplete="current-password"]'),
-      "wrong-password",
-    );
-    await act(async () => signIn?.click());
-    await waitForUI(() =>
-      expect(document.body.textContent).toContain("登录失败，请检查账号和密码"),
-    );
-
-    expect(loginWithPassword).toHaveBeenCalledWith("admin", "wrong-password");
-    expect(getBootstrap).not.toHaveBeenCalled();
-    expect(useAppStore.getState().session).toBeNull();
-  });
-
   it("keeps theme controls in Settings and marks macOS layouts for the titlebar safe area", async () => {
     vi.mocked(restoreSession).mockResolvedValueOnce(null);
     const queryClient = await renderApp();
@@ -1090,94 +1005,13 @@ describe("desktop app", () => {
     expect(container.querySelector('button[aria-label="浅色"]')).toBeNull();
   });
 
-  it("does not start provider login while password login is pending", async () => {
+  it("cancels a pending Soha Web PKCE login without creating a session", async () => {
     vi.mocked(restoreSession).mockResolvedValueOnce(null);
-    vi.mocked(getAuthProviders).mockResolvedValueOnce([
-      { id: "oidc-main", type: "oidc", name: "Corporate OIDC", enabled: true },
-    ]);
-    let resolvePassword!: (session: {
-      accessToken: string;
-      user: typeof principal;
-    }) => void;
-    vi.mocked(loginWithPassword).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolvePassword = resolve;
-        }),
-    );
-    const queryClient = await renderApp();
-    await waitForLoginQueries(queryClient);
-    await waitForUI(() =>
-      expect(findButton(container, "Corporate OIDC")).not.toBeNull(),
-    );
-    await expandPasswordLogin(container);
-
-    await setInput(
-      container.querySelector('input[autocomplete="username"]'),
-      "admin",
-    );
-    await setInput(
-      container.querySelector('input[autocomplete="current-password"]'),
-      "secret-password",
-    );
-    const signIn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const backBtn = findButton(container, "返回第三方登录");
-    expect(findButton(container, "Corporate OIDC")).toBeNull();
-    expect(backBtn).not.toBeNull();
-    await act(async () => {
-      signIn?.click();
-      backBtn?.click();
-    });
-
-    expect(loginWithPassword).toHaveBeenCalledOnce();
-    expect(loginWithProvider).not.toHaveBeenCalled();
-    expect(backBtn?.disabled).toBe(true);
-    expect(findButton(container, "Corporate OIDC")).toBeNull();
-
-    await act(async () =>
-      resolvePassword({ accessToken: "password-token", user: principal }),
-    );
-    await waitForUI(() => expect(container.textContent).toContain("首页"));
-  });
-
-  it("hides password fields when local login is disabled and keeps enabled providers", async () => {
-    vi.mocked(restoreSession).mockResolvedValueOnce(null);
-    vi.mocked(getLoginOptions).mockResolvedValueOnce({
-      localPasswordLoginEnabled: false,
-      verification: { sliderEnabled: false },
-    });
-    vi.mocked(getAuthProviders).mockResolvedValueOnce([
-      { id: "oidc-main", type: "oidc", name: "Corporate OIDC", enabled: true },
-      {
-        id: "disabled",
-        type: "oidc",
-        name: "Disabled Provider",
-        enabled: false,
-      },
-    ]);
-    const queryClient = await renderApp();
-    await waitForLoginQueries(queryClient);
-    await waitForUI(() =>
-      expect(container.textContent).toContain("此组织未启用本地密码登录"),
-    );
-
-    expect(
-      container.querySelector('input[autocomplete="current-password"]'),
-    ).toBeNull();
-    expect(container.textContent).toContain("Corporate OIDC");
-    expect(container.textContent).not.toContain("Disabled Provider");
-  });
-
-  it("cancels a pending provider login without creating a session", async () => {
-    vi.mocked(restoreSession).mockResolvedValueOnce(null);
-    vi.mocked(getAuthProviders).mockResolvedValueOnce([
-      { id: "oidc-main", type: "oidc", name: "Corporate OIDC", enabled: true },
-    ]);
-    let providerSignal: AbortSignal | undefined;
-    vi.mocked(loginWithProvider).mockImplementationOnce(
-      (_providerId, signal) =>
+    let pkceSignal: AbortSignal | undefined;
+    vi.mocked(loginWithSohaWeb).mockImplementationOnce(
+      (signal) =>
         new Promise((_resolve, reject) => {
-          providerSignal = signal;
+          pkceSignal = signal;
           signal.addEventListener(
             "abort",
             () => reject(new DOMException("Aborted", "AbortError")),
@@ -1189,26 +1023,20 @@ describe("desktop app", () => {
     await waitForLoginQueries(queryClient);
 
     await waitForUI(() =>
-      expect(findButton(container, "Corporate OIDC")).not.toBeNull(),
+      expect(findButton(container, "使用 Soha 登录")).not.toBeNull(),
     );
-    const providerButton = findButton(container, "Corporate OIDC");
-    expect(providerButton).not.toBeNull();
-    await act(async () =>
-      providerButton?.dispatchEvent(
-        new MouseEvent("click", { bubbles: true, cancelable: true }),
-      ),
-    );
-    expect(loginWithProvider).toHaveBeenCalledOnce();
+    await act(async () => findButton(container, "使用 Soha 登录")?.click());
+    expect(loginWithSohaWeb).toHaveBeenCalledOnce();
     await waitForUI(() =>
-      expect(container.textContent).toContain("正在完成组织登录"),
+      expect(container.textContent).toContain("正在等待浏览器完成登录"),
     );
-    expect(providerSignal?.aborted).toBe(false);
+    expect(pkceSignal?.aborted).toBe(false);
 
     await act(async () => findButton(container, "取消")?.click());
     await act(async () => {
-      await vi.waitFor(() => expect(providerSignal?.aborted).toBe(true));
+      await vi.waitFor(() => expect(pkceSignal?.aborted).toBe(true));
       await vi.waitFor(() =>
-        expect(findButton(container, "Corporate OIDC")).not.toBeNull(),
+        expect(findButton(container, "使用 Soha 登录")).not.toBeNull(),
       );
     });
     expect(getBootstrap).not.toHaveBeenCalled();
@@ -1235,21 +1063,11 @@ describe("desktop app", () => {
     await act(async () => logout?.click());
     await act(async () => {
       await vi.waitFor(() => expect(getLoginOptions).toHaveBeenCalledOnce());
-      await vi.waitFor(() => expect(getAuthProviders).toHaveBeenCalledOnce());
       await vi.waitFor(() =>
         expect(
           queryClient.getQueryState([
             "auth",
             "login-options",
-            useAppStore.getState().host?.serverUrl,
-          ])?.status,
-        ).toBe("success"),
-      );
-      await vi.waitFor(() =>
-        expect(
-          queryClient.getQueryState([
-            "auth",
-            "providers",
             useAppStore.getState().host?.serverUrl,
           ])?.status,
         ).toBe("success"),
@@ -2011,21 +1829,11 @@ describe("desktop app", () => {
         expect(activateServerSwitch).toHaveBeenCalledOnce(),
       );
       await vi.waitFor(() => expect(getLoginOptions).toHaveBeenCalledOnce());
-      await vi.waitFor(() => expect(getAuthProviders).toHaveBeenCalledOnce());
       await vi.waitFor(() =>
         expect(
           queryClient.getQueryState([
             "auth",
             "login-options",
-            useAppStore.getState().host?.serverUrl,
-          ])?.status,
-        ).toBe("success"),
-      );
-      await vi.waitFor(() =>
-        expect(
-          queryClient.getQueryState([
-            "auth",
-            "providers",
             useAppStore.getState().host?.serverUrl,
           ])?.status,
         ).toBe("success"),
@@ -2842,21 +2650,11 @@ async function renderApp(initialEntries?: string[]) {
 async function waitForLoginQueries(queryClient: QueryClient) {
   await act(async () => {
     await vi.waitFor(() => expect(getLoginOptions).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(getAuthProviders).toHaveBeenCalledOnce());
     await vi.waitFor(() =>
       expect(
         queryClient.getQueryState([
           "auth",
           "login-options",
-          useAppStore.getState().host?.serverUrl,
-        ])?.status,
-      ).toBe("success"),
-    );
-    await vi.waitFor(() =>
-      expect(
-        queryClient.getQueryState([
-          "auth",
-          "providers",
           useAppStore.getState().host?.serverUrl,
         ])?.status,
       ).toBe("success"),

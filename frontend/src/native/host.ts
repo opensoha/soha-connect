@@ -282,6 +282,41 @@ export function startDesktopAuth(
   });
 }
 
+export interface DeviceAuthStartResponse {
+  grantId: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  expiresAt?: string;
+  interval: number;
+}
+
+export type DeviceAuthPollResponse =
+  | { status: "pending"; retryAfter: number }
+  | { status: "authenticated"; session: unknown }
+  | { status: "error"; code: string; message: string };
+
+export function startDeviceAuth(): Promise<DeviceAuthStartResponse> {
+  return hostRequest<DeviceAuthStartResponse>(
+    "/app/v1/auth/device/start",
+    jsonRequest({}),
+  );
+}
+
+export function pollDeviceAuth(grantId: string): Promise<DeviceAuthPollResponse> {
+  return hostRequest<DeviceAuthPollResponse>(
+    "/app/v1/auth/device/poll",
+    jsonRequest({ grantId }),
+  );
+}
+
+export function cancelDeviceAuth(grantId: string): Promise<{ ok: boolean }> {
+  return hostRequest<{ ok: boolean }>(
+    "/app/v1/auth/device/cancel",
+    jsonRequest({ grantId }),
+  );
+}
+
 function jsonRequest(body: object): RequestInit {
   const payload = JSON.stringify(body);
   return {

@@ -350,12 +350,43 @@ input {
 
 .provider-waiting {
   display: grid;
-  min-height: 180px;
+  min-height: 150px;
   place-items: center;
   align-content: center;
   gap: 16px;
   color: var(--text-secondary);
   text-align: center;
+}
+
+.soha-login-primary-btn.ant-btn {
+  min-height: 44px;
+  font-weight: 500;
+}
+
+.device-code-card {
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  text-align: center;
+}
+
+.device-code-value {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.waiting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 
 .skip-link {

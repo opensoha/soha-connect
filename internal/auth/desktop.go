@@ -32,6 +32,13 @@ type Attempt struct {
 type Callback struct {
 	AttemptID string
 	Code      string
+	Error     string
+}
+
+type DesktopClientMeta struct {
+	ClientID      string
+	DeviceName    string
+	ClientVersion string
 }
 
 type Exchange struct {
@@ -58,12 +65,34 @@ func CreateAttempt(
 	redirectURI string,
 	codeVerifier string,
 ) (Attempt, *DesktopError) {
-	payload, err := json.Marshal(map[string]string{
+	return CreateAttemptWithMeta(ctx, client, target, providerID, redirectURI, codeVerifier, DesktopClientMeta{})
+}
+
+func CreateAttemptWithMeta(
+	ctx context.Context,
+	client *http.Client,
+	target *url.URL,
+	providerID string,
+	redirectURI string,
+	codeVerifier string,
+	meta DesktopClientMeta,
+) (Attempt, *DesktopError) {
+	bodyMap := map[string]string{
 		"providerId":          providerID,
 		"redirectUri":         redirectURI,
 		"codeChallenge":       CodeChallenge(codeVerifier),
 		"codeChallengeMethod": "S256",
-	})
+	}
+	if strings.TrimSpace(meta.ClientID) != "" {
+		bodyMap["clientId"] = strings.TrimSpace(meta.ClientID)
+	}
+	if strings.TrimSpace(meta.DeviceName) != "" {
+		bodyMap["deviceName"] = strings.TrimSpace(meta.DeviceName)
+	}
+	if strings.TrimSpace(meta.ClientVersion) != "" {
+		bodyMap["clientVersion"] = strings.TrimSpace(meta.ClientVersion)
+	}
+	payload, err := json.Marshal(bodyMap)
 	if err != nil {
 		return Attempt{}, newDesktopAuthError(http.StatusInternalServerError, "desktop_auth_unavailable", "Unable to prepare desktop login")
 	}
@@ -194,12 +223,30 @@ func NewCallbackHandler(path, attemptID string, callbacks chan<- Callback) http.
 			return
 		}
 		query, err := url.ParseQuery(request.URL.RawQuery)
-		if err != nil || len(query) != 2 || len(query["attempt"]) != 1 || len(query["code"]) != 1 {
+		if err != nil || len(query) != 2 || len(query["attempt"]) != 1 {
 			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
 			return
 		}
-		callback := Callback{AttemptID: query.Get("attempt"), Code: query.Get("code")}
-		if !ConstantTimeEqual(callback.AttemptID, attemptID) || callback.Code == "" || len(callback.Code) > 512 {
+		hasCode := len(query["code"]) == 1
+		hasError := len(query["error"]) == 1
+		if hasCode == hasError {
+			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
+			return
+		}
+		callback := Callback{
+			AttemptID: query.Get("attempt"),
+			Code:      query.Get("code"),
+			Error:     query.Get("error"),
+		}
+		if !ConstantTimeEqual(callback.AttemptID, attemptID) {
+			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
+			return
+		}
+		if hasCode && (callback.Code == "" || len(callback.Code) > 512) {
+			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
+			return
+		}
+		if hasError && (callback.Error == "" || len(callback.Error) > 128) {
 			http.Error(writer, "Invalid desktop login callback", http.StatusBadRequest)
 			return
 		}
@@ -210,7 +257,11 @@ func NewCallbackHandler(path, attemptID string, callbacks chan<- Callback) http.
 		select {
 		case callbacks <- callback:
 			writer.WriteHeader(http.StatusOK)
-			_, _ = io.WriteString(writer, "Authentication complete. You may return to Soha Connect.")
+			if hasError {
+				_, _ = io.WriteString(writer, "Authentication cancelled. You may return to Soha Connect.")
+			} else {
+				_, _ = io.WriteString(writer, "Authentication complete. You may return to Soha Connect.")
+			}
 		default:
 			http.Error(writer, "Desktop login callback was already received", http.StatusConflict)
 		}
