@@ -930,14 +930,14 @@ describe("desktop app", () => {
   it.each([{ permissionKeys: [] }, { permissionKeys: ["identity.portal.view"] }])("replaces the authority snapshot when a session is renewed (%j)", async ({ permissionKeys }) => {
     vi.mocked(getBootstrap).mockResolvedValueOnce({ ...bootstrap, permissionSnapshot: { permissionKeys: ["identity.portal.view"] } });
     const queryClient = await renderAppToHome();
-    expect(container.textContent).toContain("办公区");
+    expect(container.textContent).not.toContain("办公区");
     queryClient.setQueryData(["refresh-fixture"], "same-owner-data");
     const listener = vi.mocked(setSessionListener).mock.calls.find(([candidate]) => typeof candidate === "function")?.[0];
     const fresh = { ...bootstrap, permissionSnapshot: { permissionKeys } };
     await act(async () => listener?.({ accessToken: "renewed-fixture", user: principal }, fresh));
     expect(useAppStore.getState().bootstrap).toEqual(fresh);
     expect(queryClient.getQueryData(["refresh-fixture"])).toBe("same-owner-data");
-    expect(container.textContent?.includes("办公区")).toBe(permissionKeys.includes("identity.portal.view"));
+    expect(container.textContent).not.toContain("办公区");
   });
 
   it("drops the previous user's query cache when refresh changes identity", async () => {
@@ -2747,25 +2747,9 @@ describe("desktop app", () => {
     });
     await renderAppToHome();
 
-    expect(container.querySelectorAll("nav .nav-item")).toHaveLength(8);
+    expect(container.querySelectorAll("nav .nav-item")).toHaveLength(7);
     expect(container.querySelector("nav")?.textContent).not.toContain("收件箱");
-
-    const spaceLink = Array.from(
-      container.querySelectorAll<HTMLAnchorElement>("nav a.nav-item"),
-    ).find(
-      (candidate) =>
-        candidate.querySelector(".nav-item-label")?.textContent?.trim() ===
-        "办公区",
-    );
-    expect(spaceLink).toBeDefined();
-    await act(async () => spaceLink?.click());
-    await waitForUI(() =>
-      expect(findButton(container, "在浏览器打开 3D / 编辑楼层")).not.toBeNull(),
-    );
-    await act(async () => findButton(container, "在浏览器打开 3D / 编辑楼层")?.click());
-    expect(openBrowserURL).toHaveBeenCalledWith(
-      "https://soha.example.com/space/office",
-    );
+    expect(container.querySelector("nav")?.textContent).not.toContain("办公区");
   });
 });
 

@@ -5,7 +5,6 @@ import { ConnectIcon } from '@/components/connect-icon'
 export type CommandScope =
   | 'all'
   | 'apps'
-  | 'people'
   | 'software'
   | 'commands'
 

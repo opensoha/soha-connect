@@ -203,7 +203,6 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
     // Exact grouped order without standalone Portal item and zero "A与B" labels
     expect(navLabels).toEqual([
       '首页',
-      '办公区',
       '网络',
       'VPN',
       '代理',

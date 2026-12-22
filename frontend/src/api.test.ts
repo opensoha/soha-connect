@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
   buildWebPortalPathURL,
-  buildWebSpaceURL,
   changePassword,
   createNetworkAccessGrant,
   createVPNIntent,
@@ -903,16 +902,13 @@ describe('API transport', () => {
     })
   })
 
-  it('validates Web space and portal URLs against scheme and credential injection', () => {
-    expect(() => buildWebSpaceURL('https://admin:pass@soha.example.com')).toThrow()
-    expect(buildWebSpaceURL('https://soha.example.com')).toBe('https://soha.example.com/space/office')
-    expect(buildWebSpaceURL('http://127.0.0.1:8080')).toBe('http://127.0.0.1:8080/space/office')
-    expect(() => buildWebSpaceURL('javascript:alert(1)')).toThrow()
-    expect(() => buildWebSpaceURL('http://soha.example.com')).toThrow()
-
+  it('validates Web portal URLs against scheme and injection', () => {
     expect(buildWebPortalPathURL('https://soha.example.com', '/portal/security')).toBe(
       'https://soha.example.com/portal/security',
     )
+    expect(() => buildWebPortalPathURL('https://admin:pass@soha.example.com', '/portal/security')).toThrow()
+    expect(() => buildWebPortalPathURL('javascript:alert(1)', '/portal/security')).toThrow()
+    expect(() => buildWebPortalPathURL('http://soha.example.com', '/portal/security')).toThrow()
     expect(() => buildWebPortalPathURL('https://soha.example.com', '//evil.example.com/x')).toThrow()
     expect(() => buildWebPortalPathURL('https://soha.example.com', 'https://evil.example.com')).toThrow()
   })

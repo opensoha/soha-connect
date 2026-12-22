@@ -25,7 +25,6 @@ import {
 } from 'react-router-dom'
 import {
   ApiError,
-  buildWebSpaceURL,
   getBootstrap,
   invalidateServerRequests,
   logoutServer,
@@ -67,9 +66,6 @@ import {
   connectionMessage,
 } from '@/pages'
 import { PortalApplicationPage } from '@/portal-pages'
-import { SpacePage } from '@/space/space-page'
-import { useSpaceActivityBeacon } from '@/space/use-space-activity-beacon'
-import { useSpacePeopleIndex } from '@/space/use-space-people-index'
 import { useAppStore } from '@/store'
 import { avatarURL, displayName } from '@/types'
 
@@ -92,7 +88,6 @@ export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {
           <Route element={<AuthGuard />}>
             <Route element={mobile ? <MobileShell /> : <DesktopShell />}>
               <Route path="/home" element={<HomePage />} />
-              <Route path="/space" element={mobile ? <Navigate to="/home" replace /> : <SpacePage />} />
               <Route path="/portal" element={<PortalRedirect />} />
               <Route
                 path="/portal/applications/:applicationId"
@@ -457,7 +452,6 @@ function DesktopShellInner() {
   const routeDefaultScope = useCallback((pathname: string): CommandScope => {
     if (pathname.startsWith('/home') || pathname.startsWith('/portal')) return 'apps'
     if (pathname.startsWith('/software')) return 'software'
-    if (pathname.startsWith('/space')) return 'people'
     return 'all'
   }, [])
 
@@ -526,22 +520,6 @@ function DesktopShellInner() {
 
   const permissionKeys = bootstrap?.permissionSnapshot.permissionKeys ?? []
   const canAccessPortal = permissionKeys.includes('identity.portal.view')
-  useSpaceActivityBeacon(Boolean(session && canAccessPortal))
-  const spacePeople = useSpacePeopleIndex(Boolean(session && canAccessPortal && commandOpen))
-
-  const openSpaceMapInBrowser = useCallback(() => {
-    const serverURL = host?.serverUrl || ''
-    if (!serverURL) {
-      message.error(text.spaceMapOpenFailed)
-      return
-    }
-    try {
-      const spaceURL = buildWebSpaceURL(serverURL)
-      void openBrowserURL(spaceURL).catch(() => message.error(text.spaceMapOpenFailed))
-    } catch {
-      message.error(text.spaceMapOpenFailed)
-    }
-  }, [host?.serverUrl, message, text.spaceMapOpenFailed])
 
   const triggerUpdateAction = () => {
     if (!availableUpdate) return
@@ -564,9 +542,6 @@ function DesktopShellInner() {
 
   const workNavigation: PrimaryNavEntry[] = [
     { path: '/home', label: text.home, icon: <ConnectIcon name="home" /> },
-    ...(canAccessPortal
-      ? [{ path: '/space', label: text.navSpace, icon: <ConnectIcon name="map" /> }]
-      : []),
   ]
 
   const endpointNavigation: PrimaryNavEntry[] = [
@@ -595,9 +570,7 @@ function DesktopShellInner() {
     activeScope: commandScope,
     query: commandQuery,
     canAccessPortal,
-    spacePeople,
     navigate,
-    openSpaceMapInBrowser,
   })
 
   const connectionCopy = connection

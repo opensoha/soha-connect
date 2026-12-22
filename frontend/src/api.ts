@@ -408,10 +408,6 @@ export function buildWebPortalPathURL(serverURL: string, path: string): string {
   return resolved.toString();
 }
 
-export function buildWebSpaceURL(serverURL: string): string {
-  return buildWebPortalPathURL(serverURL, "/space/office");
-}
-
 async function request(
   path: string,
   init: RequestInit = {},
@@ -565,13 +561,6 @@ export async function apiRequest<T>(
   init: RequestInit = {},
 ): Promise<T> {
   return envelopeData(await request(path, init)) as T;
-}
-
-export async function rawApiRequest<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
-  return (await request(path, init)) as T;
 }
 
 function isWailsAssetTransport(): boolean {

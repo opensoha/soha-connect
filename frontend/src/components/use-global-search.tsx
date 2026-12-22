@@ -8,9 +8,7 @@ import {
   type CommandScopeTab,
 } from '@/components/command-palette'
 import { useText } from '@/i18n'
-import { useSpaceText } from '@/i18n/space-i18n'
 import { listSoftware } from '@/native/host'
-import type { useSpacePeopleIndex } from '@/space/use-space-people-index'
 import { useAppStore } from '@/store'
 
 function useDebouncedSearchValue(raw: string, delayMs: number): string {
@@ -39,24 +37,19 @@ export function useGlobalSearch({
   activeScope,
   query,
   canAccessPortal,
-  spacePeople,
   navigate,
-  openSpaceMapInBrowser,
 }: {
   open: boolean
   activeScope: CommandScope
   query: string
   canAccessPortal: boolean
-  spacePeople: ReturnType<typeof useSpacePeopleIndex>
   navigate: (to: string) => void
-  openSpaceMapInBrowser: () => void
 }): {
   items: CommandPaletteItem[]
   scopes: CommandScopeTab[]
   loading: boolean
 } {
   const text = useText()
-  const spaceText = useSpaceText()
   const session = useAppStore((state) => state.session)
   const themeMode = useAppStore((state) => state.themeMode)
   const locale = useAppStore((state) => state.locale)
@@ -84,10 +77,7 @@ export function useGlobalSearch({
   })
 
   const loading = Boolean(
-    open &&
-      (portalQuery.isFetching ||
-        softwareQuery.isFetching ||
-        spacePeople.isLoading),
+    open && (portalQuery.isFetching || softwareQuery.isFetching),
   )
 
   const allItems = useMemo<CommandPaletteItem[]>(() => {
@@ -112,30 +102,7 @@ export function useGlobalSearch({
       })
     }
 
-    // 2. People & Seats (full cross-floor directory, no 24-person cap)
-    if (canAccessPortal) {
-      const matchedPeople = trimmed
-        ? spacePeople.search(trimmed, 24)
-        : spacePeople.entries.slice(0, isAllDefaultView ? 5 : 24)
-      for (const entry of matchedPeople) {
-        items.push({
-          id: `space-person-${entry.userId}`,
-          scope: 'people',
-          group: text.searchScopePeople,
-          label: entry.displayName,
-          subtitle: `${entry.floorName} · ${entry.seatLabel}`,
-          badge: entry.activity === 'active' ? spaceText.activityActive : undefined,
-          keywords: [entry.displayName, entry.seatLabel, entry.floorName, entry.userId],
-          icon: <ConnectIcon name="user" />,
-          onSelect: () =>
-            navigate(
-              `/space?floorId=${encodeURIComponent(entry.floorId)}&seatId=${encodeURIComponent(entry.seatId)}`,
-            ),
-        })
-      }
-    }
-
-    // 3. Software Store
+    // 2. Software Store
     const packages = softwareQuery.data?.items || []
     packages.slice(0, isAllDefaultView ? 4 : packages.length).forEach((pkg) => {
       items.push({
@@ -151,7 +118,7 @@ export function useGlobalSearch({
       })
     })
 
-    // 4. Commands & Quick Navigation
+    // 3. Commands & Quick Navigation
     items.push({
       id: 'nav-home',
       scope: 'commands',
@@ -162,29 +129,6 @@ export function useGlobalSearch({
       icon: <ConnectIcon name="home" />,
       onSelect: () => navigate('/home'),
     })
-    if (canAccessPortal) {
-      items.push(
-        {
-          id: 'nav-space',
-          scope: 'commands',
-          group: text.commandPaletteGroupNavigate,
-          label: text.navSpace,
-          subtitle: spaceText.subtitle,
-          keywords: ['space', 'office', 'map', '办公区', '办公空间', '空间', '找人', '工位'],
-          icon: <ConnectIcon name="map" />,
-          onSelect: () => navigate('/space'),
-        },
-        {
-          id: 'action-space-3d-browser',
-          scope: 'commands',
-          group: text.commandPaletteGroupActions,
-          label: spaceText.open3DInBrowser,
-          keywords: ['3d', 'space', 'floor', 'editor', '楼层'],
-          icon: <ConnectIcon name="map" />,
-          onSelect: openSpaceMapInBrowser,
-        },
-      )
-    }
 
     const toggleToDark = themeMode === 'light'
     items.push(
@@ -326,15 +270,10 @@ export function useGlobalSearch({
     canAccessPortal,
     locale,
     navigate,
-    openSpaceMapInBrowser,
     portalQuery.data?.applications,
     setLocale,
     setThemeMode,
     softwareQuery.data?.items,
-    spacePeople,
-    spaceText.activityActive,
-    spaceText.open3DInBrowser,
-    spaceText.subtitle,
     text,
     themeMode,
     trimmed,
@@ -356,7 +295,6 @@ export function useGlobalSearch({
     const tabs: CommandScopeTab[] = [{ id: 'all', label: text.searchScopeAll }]
     if (canAccessPortal) {
       tabs.push({ id: 'apps', label: text.searchScopeApps, count: counts.apps })
-      tabs.push({ id: 'people', label: text.searchScopePeople, count: counts.people })
     }
     tabs.push({ id: 'software', label: text.searchScopeSoftware, count: counts.software })
     tabs.push({ id: 'commands', label: text.searchScopeCommands, count: counts.commands })

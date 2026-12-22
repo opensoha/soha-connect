@@ -7,7 +7,6 @@ import * as api from '@/api'
 import { DesktopApp } from '@/app'
 import * as host from '@/native/host'
 import { mfaApi } from '@/portal/mfa-api'
-import { spaceApi } from '@/space/space-api'
 import { useAppStore } from '@/store'
 import type { Bootstrap, HostState, Session } from '@/types'
 
@@ -175,38 +174,6 @@ beforeEach(() => {
   vi.mocked(api.registerEndpointDevice).mockResolvedValue(undefined as never)
   vi.mocked(api.getNetworkAdmissionChoices).mockResolvedValue({ items: [] } as never)
   vi.spyOn(mfaApi, 'listCredentials').mockResolvedValue([])
-  vi.spyOn(spaceApi, 'listFloors').mockResolvedValue({
-    floors: [{ id: 'hq-2f', name: '总部 2F', kind: 'office', version: 1 }],
-    canManage: false,
-    canViewMachineRoom: false,
-  })
-  vi.spyOn(spaceApi, 'getFloor').mockResolvedValue({
-    item: {
-      id: 'hq-2f',
-      name: '总部 2F',
-      kind: 'office',
-      version: 1,
-      width: 30,
-      depth: 20,
-      placements: [
-        {
-          id: 'seat-201',
-          label: '2F-A08',
-          x: 10,
-          y: 10,
-          userId: 'u-alice',
-          kind: 'seat',
-        },
-      ],
-      people: [
-        {
-          userId: 'u-alice',
-          displayName: 'Alice Lin',
-          activity: 'active',
-        },
-      ],
-    },
-  })
 })
 
 afterEach(() => {
@@ -239,7 +206,7 @@ describe('Global search', () => {
     expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
   })
 
-  it('opens on Cmd+K, switches to colleagues via Tab, and locates their seat', async () => {
+  it('opens on Cmd+K with 4 scopes (no people/space) and cycles tabs across apps and software', async () => {
     renderDesktop(['/home'])
     await vi.waitFor(() => expect(container.querySelector('.rail-sidebar')).toBeTruthy())
 
@@ -251,35 +218,25 @@ describe('Global search', () => {
     expect(dialog).toBeTruthy()
 
     const tabs = Array.from(dialog.querySelectorAll('[role="tab"]'))
-    expect(tabs.length).toBeGreaterThanOrEqual(5)
+    expect(tabs).toHaveLength(4)
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     expect(tabs[0].textContent).toContain('综合')
 
-    await vi.waitFor(() => expect(dialog.textContent).toContain('Alice Lin'))
-    expect(dialog.textContent).toContain('Soha Console')
+    await vi.waitFor(() => expect(dialog.textContent).toContain('Soha Console'))
     expect(tabs.some((tab) => tab.textContent?.includes('对话'))).toBe(false)
     expect(tabs.some((tab) => tab.textContent?.includes('待办审批'))).toBe(false)
+    expect(tabs.some((tab) => tab.textContent?.includes('同事与工位'))).toBe(false)
     expect(dialog.textContent).not.toContain('收件箱')
 
-    // 2. Press Tab twice to move to "同事与工位" (All -> Apps -> People)
+    // 2. Press Tab twice to move to Software (All -> Apps -> Software)
     await act(async () => {
       dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
     })
     await act(async () => {
       dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
     })
-    const peopleTab = tabs.find((tab) => tab.textContent?.includes('同事与工位'))
-    expect(peopleTab?.getAttribute('aria-selected')).toBe('true')
-    expect(dialog.textContent).toContain('Alice Lin')
-    expect(dialog.textContent).not.toContain('问 TA 的助手')
-
-    const colleagueResult = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="option"]'))
-      .find((option) => option.textContent?.includes('Alice Lin'))
-    await act(async () => {
-      colleagueResult!.click()
-    })
-    expect(container.querySelector('.command-palette')).toBeNull()
-    await vi.waitFor(() => expect(container.querySelector('[data-seat-id="seat-201"].is-selected')).toBeTruthy())
+    const softwareTab = tabs.find((tab) => tab.textContent?.includes('软件'))
+    expect(softwareTab?.getAttribute('aria-selected')).toBe('true')
   })
 
   it('opens contextual Cmd+F pre-scoped to Software on /software and navigates to open the Store Detail Drawer', async () => {

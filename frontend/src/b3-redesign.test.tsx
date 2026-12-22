@@ -294,8 +294,8 @@ describe('B3 redesign verification', () => {
       const loc = useLocation()
       return <div data-testid="loc">{`${loc.pathname}${loc.search}`}</div>
     }
-    renderWithProviders(<LocationSpy />, ['/space?floorId=f1&seatId=s1'])
-    expect(container.querySelector('[data-testid="loc"]')?.textContent).toBe('/space?floorId=f1&seatId=s1')
+    renderWithProviders(<LocationSpy />, ['/software?highlight=pkg-1'])
+    expect(container.querySelector('[data-testid="loc"]')?.textContent).toBe('/software?highlight=pkg-1')
   })
 
   it('renders the Software Store showcase skeleton when the device catalog is empty', async () => {

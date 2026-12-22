@@ -28,13 +28,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (
-            id.includes('/node_modules/three/') ||
-            id.includes('/node_modules/@react-three/') ||
-            id.includes('/node_modules/yuka/')
-          ) {
-            return 'space-3d'
-          }
           if (id.includes('/node_modules/antd/') || id.includes('/node_modules/@ant-design/')) {
             return 'antd'
           }

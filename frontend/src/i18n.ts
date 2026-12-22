@@ -8,9 +8,6 @@ const zh = {
   vpn: "VPN",
   proxy: "代理",
   portal: "应用门户",
-  spaceMap: "空间工作台",
-  spaceMapTooltip: "在浏览器打开 3D 空间工作台",
-  spaceMapOpenFailed: "无法打开空间工作台",
   portalDescription: "打开组织分配给你的应用。",
   portalSearch: "搜索应用",
   portalAll: "全部",
@@ -384,7 +381,6 @@ const zh = {
   requestId: "请求 ID",
   renderFailed: "Soha Connect 无法显示当前页面",
   renderFailedHelp: "请重新加载 App。",
-  navSpace: "办公区",
   navPortal: "门户",
   navNetwork: "网络",
   navVPN: "VPN",
@@ -462,7 +458,6 @@ const zh = {
   homeAnnouncementsCollapse: "收起",
   searchScopeAll: "综合",
   searchScopeApps: "应用",
-  searchScopePeople: "同事与工位",
   searchScopeSoftware: "软件",
   searchScopeCommands: "指令",
   searchHintFooter: "↑↓ 导航 · Tab 切换来源 · ↵ 打开 · Esc 关闭",
@@ -496,7 +491,6 @@ const zh = {
   profileManageGroup: "资料与密码",
   profileEditAction: "编辑资料",
   profilePasswordAction: "修改密码",
-  spaceFindPeopleBtn: "找人",
 } as const;
 
 const en: Record<keyof typeof zh, string> = {
@@ -507,9 +501,6 @@ const en: Record<keyof typeof zh, string> = {
   vpn: "VPN",
   proxy: "Proxy",
   portal: "App portal",
-  spaceMap: "Space Map",
-  spaceMapTooltip: "Open 3D Space Map in browser",
-  spaceMapOpenFailed: "Unable to open Space Map",
   portalDescription: "Open applications assigned to your organization account.",
   portalSearch: "Search apps",
   portalAll: "All",
@@ -898,7 +889,6 @@ const en: Record<keyof typeof zh, string> = {
   requestId: "Request ID",
   renderFailed: "Soha Connect could not render this view",
   renderFailedHelp: "Reload the app.",
-  navSpace: "Space",
   navPortal: "Portal",
   navNetwork: "Network",
   navVPN: "VPN",
@@ -976,7 +966,6 @@ const en: Record<keyof typeof zh, string> = {
   homeAnnouncementsCollapse: "Collapse",
   searchScopeAll: "All",
   searchScopeApps: "Apps",
-  searchScopePeople: "People & Seats",
   searchScopeSoftware: "Software",
   searchScopeCommands: "Commands",
   searchHintFooter: "↑↓ Navigate · Tab Switch source · ↵ Open · Esc Close",
@@ -1010,7 +999,6 @@ const en: Record<keyof typeof zh, string> = {
   profileManageGroup: "Profile & password",
   profileEditAction: "Edit profile",
   profilePasswordAction: "Change password",
-  spaceFindPeopleBtn: "Find people",
 };
 
 export type Text = typeof zh;
