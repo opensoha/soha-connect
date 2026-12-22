@@ -1285,9 +1285,10 @@ func TestAppHostSessionClearPersistsBlockAndExpiresAuthCookies(t *testing.T) {
 		"soha_refresh_token|/":            true,
 		"soha_protocol_access_token|/":    true,
 	}
+	wantSecure := auth.RequiresSecureCookies(host.target.Load())
 	for _, cookie := range response.Result().Cookies() {
 		key := cookie.Name + "|" + cookie.Path
-		if !want[key] || cookie.Value != "" || cookie.MaxAge >= 0 || cookie.Secure {
+		if !want[key] || cookie.Value != "" || cookie.MaxAge >= 0 || cookie.Secure != wantSecure {
 			t.Fatalf("unexpected cleared cookie: %#v", cookie)
 		}
 		delete(want, key)

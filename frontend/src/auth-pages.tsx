@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   CloudServerOutlined,
+  DownOutlined,
   LockOutlined,
+  RightOutlined,
   SafetyCertificateOutlined,
+  SendOutlined,
+  ThunderboltFilled,
+  UpOutlined,
   UserOutlined,
+  WechatFilled,
 } from '@ant-design/icons'
 import { Alert, App, Button, Form, Input, Spin } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -261,7 +267,7 @@ export function ConnectionPage() {
                 autoComplete="url"
                 autoCorrect="off"
                 disabled={host?.managedByEnvironment}
-                placeholder="https://soha.example.com"
+                placeholder="https://cloud.opensoha.com"
                 spellCheck={false}
               />
             </Form.Item>
@@ -292,11 +298,25 @@ export function ConnectionPage() {
   )
 }
 
+function renderProviderIcon(provider: AuthProvider) {
+  if (provider.type === 'feishu') {
+    return <SendOutlined className="provider-icon is-feishu" />
+  }
+  if (provider.type === 'wecom') {
+    return <WechatFilled className="provider-icon is-wecom" />
+  }
+  if (provider.type === 'dingtalk') {
+    return <ThunderboltFilled className="provider-icon is-dingtalk" />
+  }
+  return <SafetyCertificateOutlined className="provider-icon is-sso" />
+}
+
 export function LoginPage() {
   const navigate = useNavigate()
   const { message } = App.useApp()
   const text = useText()
   const [pending, setPending] = useState(false)
+  const [passwordExpanded, setPasswordExpanded] = useState(false)
   const [providerPending, setProviderPending] = useState<AuthProvider | null>(null)
   const authAttemptPending = useRef(false)
   const providerController = useRef<AbortController | null>(null)
@@ -435,8 +455,21 @@ export function LoginPage() {
               : branding.slogan || text.loginDescription}
           </p>
           <div className={`login-server connection-indicator ${loginConnectionStatus}`}>
-            <i />{' '}
-            {hostedUnassigned ? text.hostedAllocationUnassigned : host?.serverUrl}
+            <span className="login-server__endpoint">
+              <i />
+              <span className="login-server__url">
+                {hostedUnassigned ? text.hostedAllocationUnassigned : host?.serverUrl}
+              </span>
+            </span>
+            <Button
+              className="login-server__action"
+              disabled={pending || Boolean(providerPending)}
+              onClick={() => navigate('/connect')}
+              size="small"
+              type="link"
+            >
+              {text.backToConnection}
+            </Button>
           </div>
           {!hostedUnassigned && (connectionCopy || loginOptionsUnavailable) ? (
             <Alert
@@ -490,82 +523,99 @@ export function LoginPage() {
             </div>
           ) : (
             <>
-              {!passwordEnabled ? (
-                <Alert showIcon title={text.passwordDisabled} type="info" />
-              ) : null}
-              {passwordEnabled ? (
-                <Form
-                  layout="vertical"
-                  onFinish={login}
-                  onFinishFailed={() => {
-                    authAttemptPending.current = false
-                    setPending(false)
-                  }}
-                  onSubmitCapture={(event) => {
-                    if (authAttemptPending.current) {
-                      event.preventDefault()
-                      return
-                    }
-                    authAttemptPending.current = true
-                    setPending(true)
-                  }}
-                  requiredMark={false}
-                >
-                  <Form.Item
-                    label={text.username}
-                    name="login"
-                    rules={[{ required: true, message: text.username }]}
-                  >
-                    <Input autoComplete="username" prefix={<UserOutlined />} />
-                  </Form.Item>
-                  <Form.Item
-                    label={text.password}
-                    name="password"
-                    rules={[{ required: true, message: text.password }]}
-                  >
-                    <Input.Password
-                      autoComplete="current-password"
-                      prefix={<LockOutlined />}
-                    />
-                  </Form.Item>
-                  <Button
-                    block
-                    htmlType="submit"
-                    loading={pending}
-                    type="primary"
-                  >
-                    {text.signIn}
-                  </Button>
-                </Form>
-              ) : null}
               {providers.length ? (
                 <div
                   aria-label={text.organizationLogin}
                   className="provider-list"
                 >
-                  <span>{text.organizationLogin}</span>
                   {providers.map((provider) => (
                     <Button
                       block
+                      className={`provider-btn is-${provider.type || 'sso'}`}
                       disabled={pending}
-                      icon={<SafetyCertificateOutlined />}
                       key={provider.id}
                       onClick={() => void loginProvider(provider)}
                     >
-                      {provider.name}
+                      <span className="provider-btn__content">
+                        {renderProviderIcon(provider)}
+                        <span className="provider-btn__label">{provider.name}</span>
+                      </span>
+                      <RightOutlined className="provider-btn__arrow" />
                     </Button>
                   ))}
                 </div>
+              ) : !hostedUnassigned && !loginOptionsUnavailable && passwordEnabled ? (
+                <p className="provider-empty-hint">{text.noThirdPartyProviders}</p>
               ) : null}
-              <Button
-                block
-                className="auth-switch-link"
-                disabled={pending}
-                onClick={() => navigate('/connect')}
-                type="link"
-              >
-                {text.backToConnection}
-              </Button>
+
+              <div className="password-login-section">
+                {!passwordEnabled ? (
+                  <Alert showIcon title={text.passwordDisabled} type="info" />
+                ) : (
+                  <>
+                    <Button
+                      aria-expanded={passwordExpanded}
+                      block
+                      className="password-toggle-btn"
+                      disabled={pending}
+                      onClick={() => setPasswordExpanded((expanded) => !expanded)}
+                      type="text"
+                    >
+                      <LockOutlined />
+                      <span>
+                        {passwordExpanded ? text.hidePasswordLogin : text.usePasswordLogin}
+                      </span>
+                      {passwordExpanded ? <UpOutlined /> : <DownOutlined />}
+                    </Button>
+                    {passwordExpanded ? (
+                      <Form
+                        className="password-login-form"
+                        layout="vertical"
+                        onFinish={login}
+                        onFinishFailed={() => {
+                          authAttemptPending.current = false
+                          setPending(false)
+                        }}
+                        onSubmitCapture={(event) => {
+                          if (authAttemptPending.current) {
+                            event.preventDefault()
+                            return
+                          }
+                          authAttemptPending.current = true
+                          setPending(true)
+                        }}
+                        requiredMark={false}
+                      >
+                        <Form.Item
+                          label={text.username}
+                          name="login"
+                          rules={[{ required: true, message: text.username }]}
+                        >
+                          <Input autoComplete="username" prefix={<UserOutlined />} />
+                        </Form.Item>
+                        <Form.Item
+                          label={text.password}
+                          name="password"
+                          rules={[{ required: true, message: text.password }]}
+                        >
+                          <Input.Password
+                            autoComplete="current-password"
+                            prefix={<LockOutlined />}
+                          />
+                        </Form.Item>
+                        <Button
+                          block
+                          htmlType="submit"
+                          loading={pending}
+                          type="primary"
+                        >
+                          {text.signIn}
+                        </Button>
+                      </Form>
+                    ) : null}
+                  </>
+                )}
+              </div>
             </>
           )}
         </section>

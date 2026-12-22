@@ -580,6 +580,54 @@ describe("desktop app", () => {
     });
   });
 
+  async function expandPasswordLogin(root: HTMLElement) {
+    expect(root.querySelector('input[autocomplete="username"]')).toBeNull();
+    const toggle = findButton(root, "使用账号密码登录");
+    expect(toggle).not.toBeNull();
+    await act(async () => toggle?.click());
+    await waitForUI(() =>
+      expect(
+        root.querySelector('input[autocomplete="username"]'),
+      ).not.toBeNull(),
+    );
+  }
+
+  it("prioritizes IM providers, keeps password login collapsed by default, and toggles cleanly", async () => {
+    vi.mocked(restoreSession).mockResolvedValueOnce(null);
+    vi.mocked(getAuthProviders).mockResolvedValueOnce([
+      { id: "demo-feishu", type: "feishu", name: "飞书", enabled: true },
+      { id: "demo-wecom", type: "wecom", name: "企业微信", enabled: true },
+      { id: "demo-dingtalk", type: "dingtalk", name: "钉钉", enabled: true },
+    ]);
+    vi.mocked(loginWithProvider).mockResolvedValueOnce({
+      accessToken: "feishu-token",
+      user: principal,
+    });
+    const queryClient = await renderApp();
+    await waitForLoginQueries(queryClient);
+
+    await waitForUI(() => {
+      expect(findButton(container, "飞书")).not.toBeNull();
+      expect(findButton(container, "企业微信")).not.toBeNull();
+      expect(findButton(container, "钉钉")).not.toBeNull();
+    });
+    expect(container.querySelector('input[autocomplete="username"]')).toBeNull();
+    expect(container.querySelector('input[autocomplete="current-password"]')).toBeNull();
+
+    await expandPasswordLogin(container);
+    const hideBtn = findButton(container, "收起账号密码登录");
+    expect(hideBtn).not.toBeNull();
+    await act(async () => hideBtn?.click());
+    expect(container.querySelector('input[autocomplete="username"]')).toBeNull();
+
+    await act(async () => findButton(container, "飞书")?.click());
+    await waitForUI(() => expect(container.textContent).toContain("首页"));
+    expect(loginWithProvider).toHaveBeenCalledWith(
+      "demo-feishu",
+      expect.any(AbortSignal),
+    );
+  });
+
   it("logs in with a password and commits bootstrap before showing home", async () => {
     vi.mocked(restoreSession).mockResolvedValueOnce(null);
     const queryClient = await renderApp();
@@ -605,11 +653,7 @@ describe("desktop app", () => {
         ).toBe("success"),
       );
     });
-    await waitForUI(() =>
-      expect(
-        container.querySelector('input[autocomplete="username"]'),
-      ).not.toBeNull(),
-    );
+    await expandPasswordLogin(container);
 
     await setInput(
       container.querySelector('input[autocomplete="username"]'),
@@ -619,7 +663,7 @@ describe("desktop app", () => {
       container.querySelector('input[autocomplete="current-password"]'),
       "secret-password",
     );
-    const signIn = findButton(container, "登录");
+    const signIn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
     expect(signIn).not.toBeNull();
     await act(async () => signIn?.click());
     await act(async () => {
@@ -635,12 +679,12 @@ describe("desktop app", () => {
   it("treats an unreachable default Server as unconfigured", async () => {
     vi.mocked(getHostState).mockResolvedValueOnce({
       ...hostState,
-      serverUrl: "http://127.0.0.1:8080",
+      serverUrl: "https://cloud.opensoha.com",
       configurationSource: "default",
     });
     vi.mocked(checkServer).mockResolvedValueOnce({
       status: "offline",
-      serverUrl: "http://127.0.0.1:8080",
+      serverUrl: "https://cloud.opensoha.com",
       code: "server_unreachable",
     });
 
@@ -655,7 +699,8 @@ describe("desktop app", () => {
     });
     expect(
       container.querySelector('input[autocomplete="username"]'),
-    ).not.toBeNull();
+    ).toBeNull();
+    expect(findButton(container, "使用账号密码登录")).not.toBeNull();
     expect(container.textContent).toContain("连接设置");
   });
 
@@ -680,7 +725,8 @@ describe("desktop app", () => {
 
     expect(
       container.querySelector('input[autocomplete="username"]'),
-    ).not.toBeNull();
+    ).toBeNull();
+    expect(findButton(container, "使用账号密码登录")).not.toBeNull();
     expect(container.textContent).toContain("连接设置");
     expect(container.textContent).toContain("https://offline.example.com");
   });
@@ -957,11 +1003,7 @@ describe("desktop app", () => {
     );
     const queryClient = await renderApp();
     await waitForLoginQueries(queryClient);
-    await waitForUI(() =>
-      expect(
-        container.querySelector('input[autocomplete="username"]'),
-      ).not.toBeNull(),
-    );
+    await expandPasswordLogin(container);
 
     await setInput(
       container.querySelector('input[autocomplete="username"]'),
@@ -971,7 +1013,9 @@ describe("desktop app", () => {
       container.querySelector('input[autocomplete="current-password"]'),
       "wrong-password",
     );
-    await act(async () => findButton(container, "登录")?.click());
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')?.click(),
+    );
     await act(async () => {
       await vi.waitFor(() =>
         expect(document.body.textContent).toContain(
@@ -996,13 +1040,9 @@ describe("desktop app", () => {
     );
     const queryClient = await renderApp();
     await waitForLoginQueries(queryClient);
-    await waitForUI(() =>
-      expect(
-        container.querySelector('input[autocomplete="username"]'),
-      ).not.toBeNull(),
-    );
+    await expandPasswordLogin(container);
 
-    const signIn = findButton(container, "登录");
+    const signIn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
     expect(container.querySelector('[role="slider"]')).toBeNull();
     expect(container.textContent).not.toContain("登录验证");
     expect(signIn?.disabled).toBe(false);
@@ -1063,6 +1103,7 @@ describe("desktop app", () => {
     await waitForUI(() =>
       expect(findButton(container, "Corporate OIDC")).not.toBeNull(),
     );
+    await expandPasswordLogin(container);
 
     await setInput(
       container.querySelector('input[autocomplete="username"]'),
@@ -1072,7 +1113,7 @@ describe("desktop app", () => {
       container.querySelector('input[autocomplete="current-password"]'),
       "secret-password",
     );
-    const signIn = findButton(container, "登录");
+    const signIn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
     const provider = findButton(container, "Corporate OIDC");
     await act(async () => {
       signIn?.click();

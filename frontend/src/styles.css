@@ -82,7 +82,7 @@ input {
 .auth-panel {
   --wails-draggable: no-drag;
   width: min(408px, 100%);
-  padding: 28px 30px 26px;
+  padding: 28px 28px 24px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-shell);
   box-shadow: var(--shadow-floating);
@@ -168,17 +168,38 @@ input {
   display: flex;
   min-width: 0;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin: 0 0 18px;
-  padding: 8px 11px;
+  padding: 6px 8px 6px 11px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   color: var(--text-secondary);
   background: var(--surface-elevated);
   font-size: var(--text-size-meta);
+}
+
+.login-server__endpoint {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-server__url {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.login-server__action.ant-btn {
+  flex: 0 0 auto;
+  height: auto;
+  padding: 2px 6px;
+  font-size: var(--text-size-meta);
 }
 
 .connection-indicator i {
@@ -208,18 +229,122 @@ input {
 
 .provider-list {
   display: grid;
-  max-height: 150px;
-  gap: 8px;
+  gap: 10px;
+}
+
+.provider-btn.ant-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-weight: 500;
+  box-shadow: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+
+.provider-btn.ant-btn:not(:disabled):hover {
+  border-color: var(--border-strong);
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+}
+
+.provider-btn.is-feishu.ant-btn:not(:disabled):hover {
+  border-color: #3370ff;
+}
+
+.provider-btn.is-wecom.ant-btn:not(:disabled):hover {
+  border-color: #07c160;
+}
+
+.provider-btn.is-dingtalk.ant-btn:not(:disabled):hover {
+  border-color: #0089ff;
+}
+
+.provider-btn__content {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.provider-btn__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider-icon {
+  font-size: 16px;
+}
+
+.provider-icon.is-feishu {
+  color: #3370ff;
+}
+
+.provider-icon.is-wecom {
+  color: #07c160;
+}
+
+.provider-icon.is-dingtalk {
+  color: #0089ff;
+}
+
+.provider-icon.is-sso {
+  color: var(--accent-primary);
+}
+
+.provider-btn__arrow {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.provider-empty-hint {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  background: var(--surface-elevated);
+  font-size: var(--text-size-meta);
+  line-height: 1.5;
+  text-align: center;
+}
+
+.password-login-section {
+  display: grid;
+  gap: 12px;
   margin-top: 16px;
-  padding-top: 16px;
-  overflow: auto;
+  padding-top: 14px;
   border-top: 1px solid var(--border-subtle);
 }
 
-.provider-list > span {
-  color: var(--text-muted);
+.password-toggle-btn.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  color: var(--text-secondary);
   font-size: var(--text-size-meta);
-  font-weight: 500;
+}
+
+.password-toggle-btn.ant-btn:not(:disabled):hover {
+  color: var(--text-primary);
+  background: var(--surface-elevated);
+}
+
+.password-login-form {
+  display: grid;
+  gap: 0;
+}
+
+.password-login-form .ant-form-item:last-of-type {
+  margin-bottom: 14px;
 }
 
 .provider-waiting {
