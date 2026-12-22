@@ -216,7 +216,7 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
 
     const railSearch = container.querySelector<HTMLButtonElement>('.rail-search-btn')
     expect(railSearch).toBeTruthy()
-    expect(container.querySelectorAll('.rail-divider').length).toBeGreaterThanOrEqual(2)
+    expect(container.querySelectorAll('.rail-divider').length).toBe(0)
     expect(container.querySelector('.rail-brand img')?.getAttribute('src')).toBe('/logo.svg')
 
     // Footer contains announcement bell, connection pill, and profile avatar

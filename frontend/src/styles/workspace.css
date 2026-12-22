@@ -75,14 +75,6 @@
 
 .rail-nav::-webkit-scrollbar { display: none; }
 
-.rail-divider {
-  height: 1px;
-  width: 24px;
-  background: var(--border-subtle);
-  flex: none;
-  margin: 4px auto;
-}
-
 .rail-nav-item, .rail-search-btn, .rail-avatar-btn, .rail-status-btn, .rail-bell-btn {
   position: relative;
   width: 38px;
@@ -526,7 +518,6 @@
 @media (max-height: 600px) {
   .rail-nav-item, .rail-search-btn { height: 32px; }
   .rail-nav, .rail-middle { gap: 2px; }
-  .rail-divider { margin-block: 2px; }
 }
 
 @media (max-width: 600px) {

@@ -663,8 +663,6 @@ function DesktopShellInner() {
               </button>
             </Tooltip>
 
-            <div aria-hidden="true" className="rail-divider" />
-
             <nav aria-label={text.desktopNavigation} className="rail-nav">
               {workNavigation.map((item) => (
                 <Tooltip key={item.path} placement="right" title={item.label}>
@@ -682,8 +680,6 @@ function DesktopShellInner() {
                   </NavLink>
                 </Tooltip>
               ))}
-
-              <div aria-hidden="true" className="rail-divider" />
 
               {endpointNavigation.map((item) => (
                 <Tooltip key={item.path} placement="right" title={item.label}>
