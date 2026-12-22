@@ -592,7 +592,7 @@ describe("desktop app", () => {
     );
   }
 
-  it("prioritizes IM providers, keeps password login collapsed by default, and toggles cleanly", async () => {
+  it("prioritizes IM providers, keeps password login collapsed by default, and switches views cleanly", async () => {
     vi.mocked(restoreSession).mockResolvedValueOnce(null);
     vi.mocked(getAuthProviders).mockResolvedValueOnce([
       { id: "demo-feishu", type: "feishu", name: "飞书", enabled: true },
@@ -611,13 +611,20 @@ describe("desktop app", () => {
       expect(findButton(container, "企业微信")).not.toBeNull();
       expect(findButton(container, "钉钉")).not.toBeNull();
     });
+    expect(
+      findButton(container, "飞书")?.querySelector(".provider-icon.is-feishu svg"),
+    ).not.toBeNull();
     expect(container.querySelector('input[autocomplete="username"]')).toBeNull();
     expect(container.querySelector('input[autocomplete="current-password"]')).toBeNull();
 
     await expandPasswordLogin(container);
-    const hideBtn = findButton(container, "收起账号密码登录");
-    expect(hideBtn).not.toBeNull();
-    await act(async () => hideBtn?.click());
+    expect(findButton(container, "飞书")).toBeNull();
+    expect(findButton(container, "企业微信")).toBeNull();
+    expect(findButton(container, "钉钉")).toBeNull();
+    const backBtn = findButton(container, "返回第三方登录");
+    expect(backBtn).not.toBeNull();
+    await act(async () => backBtn?.click());
+    await waitForUI(() => expect(findButton(container, "飞书")).not.toBeNull());
     expect(container.querySelector('input[autocomplete="username"]')).toBeNull();
 
     await act(async () => findButton(container, "飞书")?.click());
@@ -1114,15 +1121,18 @@ describe("desktop app", () => {
       "secret-password",
     );
     const signIn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const provider = findButton(container, "Corporate OIDC");
+    const backBtn = findButton(container, "返回第三方登录");
+    expect(findButton(container, "Corporate OIDC")).toBeNull();
+    expect(backBtn).not.toBeNull();
     await act(async () => {
       signIn?.click();
-      provider?.click();
+      backBtn?.click();
     });
 
     expect(loginWithPassword).toHaveBeenCalledOnce();
     expect(loginWithProvider).not.toHaveBeenCalled();
-    expect(provider?.disabled).toBe(true);
+    expect(backBtn?.disabled).toBe(true);
+    expect(findButton(container, "Corporate OIDC")).toBeNull();
 
     await act(async () =>
       resolvePassword({ accessToken: "password-token", user: principal }),

@@ -279,11 +279,12 @@ input {
 }
 
 .provider-icon {
-  font-size: 16px;
-}
-
-.provider-icon.is-feishu {
-  color: #3370ff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  font-size: 18px;
+  line-height: 1;
 }
 
 .provider-icon.is-wecom {
@@ -319,7 +320,7 @@ input {
   display: grid;
   gap: 12px;
   margin-top: 16px;
-  padding-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
 }
 
