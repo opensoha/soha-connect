@@ -565,7 +565,7 @@ describe("desktop app", () => {
     );
     expect(container.querySelector(".status-band")).toBeNull();
     await waitForUI(() =>
-      expect(container.querySelector(".portal-workbench")).not.toBeNull(),
+      expect(container.querySelector(".connect-overview")).not.toBeNull(),
     );
     expect(container.querySelector(".rail-footer .connection-indicator")).not.toBeNull();
     expect(container.textContent).toContain("软件");
@@ -2123,10 +2123,11 @@ describe("desktop app", () => {
     expect(container.textContent).not.toContain("外观与语言");
     await clickNavigation("Home");
     await waitForUI(() =>
-      expect(container.querySelector(".portal-workbench")?.textContent).toContain("Available apps"),
+      expect(container.querySelector(".connect-overview")?.textContent).toContain("Connection overview"),
     );
+    expect(container.textContent).toContain("Online");
     expect(container.textContent).not.toContain("Review the current server status");
-    expect(container.textContent).not.toContain("可用应用");
+    expect(container.textContent).not.toContain("连接总览");
     expect(container.textContent).not.toContain("查看当前服务状态");
     await clickNavigation("Profile");
     await waitForUI(() =>

@@ -287,7 +287,7 @@ function applicationGroup(application: IdentityApplication): string {
   return application.category?.trim() || application.providerType?.trim() || ''
 }
 
-function applicationImageURL(raw: string | undefined, serverURL: string | undefined): string | undefined {
+export function applicationImageURL(raw: string | undefined, serverURL: string | undefined): string | undefined {
   const value = raw?.trim()
   if (!value) return undefined
   if (value.length <= 700_000 && /^data:image\/(?:png|jpeg|webp|ico|x-icon|vnd\.microsoft\.icon);base64,[a-z\d+/]+={0,2}$/i.test(value)) {
@@ -306,7 +306,7 @@ function applicationImageURL(raw: string | undefined, serverURL: string | undefi
   return undefined
 }
 
-function usePortalActions() {
+export function usePortalActions() {
   const { message } = App.useApp()
   const text = useText()
   const queryClient = useQueryClient()

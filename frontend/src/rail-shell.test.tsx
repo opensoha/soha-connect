@@ -241,12 +241,16 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
 
+    await vi.waitFor(() => expect(container.textContent).toContain('连接总览'))
+    expect(container.querySelector('.connect-overview')).toBeTruthy()
+    expect(container.querySelectorAll('.connect-overview-card')).toHaveLength(4)
+    expect(container.textContent).toContain('打开 Soha 门户')
     await vi.waitFor(() => expect(container.textContent).toContain('常用收藏'))
     expect(container.textContent).toContain('Soha Console')
     expect(container.textContent).not.toContain('新建对话')
     expect(container.querySelector('.home-quick-pills')).toBeNull()
     expect(container.querySelector('.home-announcements-bar')).toBeNull()
-    expect(container.querySelector('.portal-workbench')).toBeTruthy()
+    expect(container.querySelector('.portal-workbench')).toBeNull()
     expect(container.textContent).not.toContain('新员工引导')
 
     expect(navLabels).not.toContain('Heya')

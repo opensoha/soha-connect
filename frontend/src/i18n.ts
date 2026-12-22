@@ -491,6 +491,20 @@ const zh = {
   profileManageGroup: "资料与密码",
   profileEditAction: "编辑资料",
   profilePasswordAction: "修改密码",
+  overviewTitle: "连接总览",
+  overviewOnline: "在线",
+  overviewChecking: "检查中",
+  overviewConnected: "已连接",
+  overviewConnecting: "连接中",
+  overviewDegraded: "状态降级",
+  overviewDisconnected: "未连接",
+  overviewConfigured: "已配置",
+  overviewNotConfigured: "未配置",
+  overviewEnrolled: "已纳管",
+  overviewAwaitingEnroll: "待纳管",
+  overviewOpenPortal: "打开 Soha 门户",
+  overviewQuickLaunch: "快捷入口",
+  overviewOpenInBrowser: "在浏览器打开门户",
 } as const;
 
 const en: Record<keyof typeof zh, string> = {
@@ -999,6 +1013,20 @@ const en: Record<keyof typeof zh, string> = {
   profileManageGroup: "Profile & password",
   profileEditAction: "Edit profile",
   profilePasswordAction: "Change password",
+  overviewTitle: "Connection overview",
+  overviewOnline: "Online",
+  overviewChecking: "Checking",
+  overviewConnected: "Connected",
+  overviewConnecting: "Connecting",
+  overviewDegraded: "Degraded",
+  overviewDisconnected: "Disconnected",
+  overviewConfigured: "Configured",
+  overviewNotConfigured: "Not configured",
+  overviewEnrolled: "Enrolled",
+  overviewAwaitingEnroll: "Pending setup",
+  overviewOpenPortal: "Open Soha Portal",
+  overviewQuickLaunch: "Quick launch",
+  overviewOpenInBrowser: "Open in browser",
 };
 
 export type Text = typeof zh;
