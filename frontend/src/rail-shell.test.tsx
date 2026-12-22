@@ -18,6 +18,7 @@ vi.mock('@/api', async () => {
     restoreSession: vi.fn(),
     getAnnouncementInbox: vi.fn(),
     getPortalBootstrap: vi.fn(),
+    setPortalFavorite: vi.fn(),
     registerEndpointDevice: vi.fn(),
     getNetworkAdmissionChoices: vi.fn(),
     getProfile: vi.fn(),
@@ -259,6 +260,76 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
 
     // On macOS, no custom right-hand window control buttons are rendered
     expect(container.querySelector('.window-controls')).toBeNull()
+  })
+
+  it('shows compact available apps below pinned favorites with category filtering and favorite toggle', async () => {
+    const consoleApp = {
+      id: 'app-console',
+      name: 'Soha Console',
+      slug: 'soha-console',
+      description: 'Internal platform',
+      category: 'DevOps',
+      providerType: 'oidc',
+      status: 'active',
+      favorite: true,
+    }
+    const grafanaApp = {
+      id: 'app-grafana',
+      name: 'Grafana',
+      slug: 'grafana',
+      description: 'Metrics dashboard',
+      category: 'Observability',
+      providerType: 'oidc',
+      status: 'active',
+      favorite: false,
+    }
+    vi.mocked(api.getPortalBootstrap).mockResolvedValue({
+      principal: { ...testSession.user, permissionKeys: ['identity.portal.view'] },
+      categories: ['DevOps', 'Observability'],
+      applications: [consoleApp, grafanaApp] as never,
+      favorites: [consoleApp] as never,
+      recent: [],
+      security: {
+        principal: { ...testSession.user, permissionKeys: ['identity.portal.view'] },
+        mfaEnabled: false,
+        linkedSources: [],
+        activeSession: 1,
+      },
+    })
+    vi.mocked(api.setPortalFavorite).mockResolvedValue(undefined as never)
+
+    renderDesktop(['/home'])
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('section[aria-label="常用收藏"]')).toBeTruthy()
+      expect(container.querySelector('section[aria-label="可用应用"]')).toBeTruthy()
+    })
+
+    const favoritesSection = container.querySelector('section[aria-label="常用收藏"]')!
+    const appsSection = container.querySelector('section[aria-label="可用应用"]')!
+    expect(favoritesSection.querySelectorAll('.connect-shortcut-item')).toHaveLength(1)
+    expect(appsSection.querySelectorAll('.connect-shortcut-item')).toHaveLength(2)
+
+    // Filter available apps by Observability category
+    const obsPill = Array.from(
+      appsSection.querySelectorAll<HTMLButtonElement>('.connect-category-pill'),
+    ).find((btn) => btn.textContent === 'Observability')
+    expect(obsPill).toBeTruthy()
+    await act(async () => obsPill!.click())
+
+    expect(appsSection.querySelectorAll('.connect-shortcut-item')).toHaveLength(1)
+    expect(appsSection.textContent).toContain('Grafana')
+    expect(appsSection.textContent).not.toContain('Soha Console')
+
+    // Toggle favorite on Grafana
+    const favBtn = appsSection.querySelector<HTMLButtonElement>(
+      'button[aria-label="收藏 Grafana"]',
+    )
+    expect(favBtn).toBeTruthy()
+    await act(async () => favBtn!.click())
+    await vi.waitFor(() =>
+      expect(api.setPortalFavorite).toHaveBeenCalledWith('app-grafana', true),
+    )
   })
 
   it.each(['/assistant', '/chat', '/companion', '/inbox'])('returns to the catalog from removed route %s', async (path) => {

@@ -6,10 +6,13 @@ import {
   RightOutlined,
   SafetyCertificateOutlined,
   ShareAltOutlined,
+  StarFilled,
+  StarOutlined,
   WifiOutlined,
 } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { App, Avatar, Button, Tag } from 'antd'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { buildWebPortalPathURL, getPortalBootstrap } from '@/api'
 import { useText } from '@/i18n'
@@ -23,6 +26,65 @@ import {
 import { Page } from '@/pages'
 import { applicationImageURL, usePortalActions } from '@/portal-pages'
 import { useAppStore } from '@/store'
+import type { IdentityApplication } from '@/types'
+
+function applicationGroup(app: IdentityApplication): string {
+  return app.category?.trim() || app.providerType?.trim() || ''
+}
+
+function CompactAppChip({
+  app,
+  portalActions,
+  serverUrl,
+  text,
+}: {
+  app: IdentityApplication
+  portalActions: ReturnType<typeof usePortalActions>
+  serverUrl?: string
+  text: ReturnType<typeof useText>
+}) {
+  const launching =
+    portalActions.launch.isPending && portalActions.launch.variables?.id === app.id
+  const favoriting =
+    portalActions.favorite.isPending &&
+    portalActions.favorite.variables?.application.id === app.id
+  const favLabel = `${app.favorite ? text.portalUnfavorite : text.portalFavorite} ${app.name}`
+
+  return (
+    <div className="connect-shortcut-item">
+      <button
+        aria-busy={launching}
+        aria-label={`${text.portalOpen} ${app.name}`}
+        className="connect-shortcut-chip"
+        disabled={launching}
+        onClick={() => portalActions.launch.mutate(app)}
+        type="button"
+      >
+        <Avatar
+          alt={app.name}
+          icon={launching ? <LoadingOutlined spin /> : <AppstoreOutlined />}
+          shape="square"
+          size={22}
+          src={launching ? undefined : applicationImageURL(app.iconUrl, serverUrl)}
+        />
+        <span title={app.name}>{app.name}</span>
+      </button>
+      <button
+        aria-label={favLabel}
+        aria-pressed={Boolean(app.favorite)}
+        className={`connect-shortcut-fav${app.favorite ? ' is-favorite' : ''}`}
+        disabled={favoriting}
+        onClick={() =>
+          portalActions.favorite.mutate({ application: app, favorite: !app.favorite })
+        }
+        title={favLabel}
+        type="button"
+      >
+        {app.favorite ? <StarFilled /> : <StarOutlined />}
+      </button>
+    </div>
+  )
+}
 
 export function HomePage() {
   const text = useText()
@@ -106,8 +168,30 @@ export function HomePage() {
       : text.overviewAwaitingEnroll
 
   const favorites = portalQuery.data?.favorites ?? []
-  const applications = portalQuery.data?.applications ?? []
-  const shortcutApps = favorites.length > 0 ? favorites.slice(0, 6) : applications.slice(0, 4)
+  const [selectedCategory, setSelectedCategory] = useState('')
+  const categories = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [
+            ...(portalQuery.data?.categories || []),
+            ...(portalQuery.data?.applications || []).map(applicationGroup),
+          ].filter(Boolean),
+        ),
+      ),
+    [portalQuery.data?.applications, portalQuery.data?.categories],
+  )
+  const activeCategory =
+    selectedCategory && categories.includes(selectedCategory) ? selectedCategory : ''
+  const filteredApplications = useMemo(
+    () =>
+      activeCategory
+        ? (portalQuery.data?.applications || []).filter(
+            (app) => applicationGroup(app) === activeCategory,
+          )
+        : (portalQuery.data?.applications || []),
+    [activeCategory, portalQuery.data?.applications],
+  )
 
   return (
     <Page hideHeader title={text.home}>
@@ -179,45 +263,103 @@ export function HomePage() {
         ) : null}
 
         {canAccessPortal ? (
-          <section className="connect-overview-shortcuts">
-            <div className="connect-overview-shortcuts__head">
-              <h2>{favorites.length > 0 ? text.portalPinnedFavorites : text.overviewQuickLaunch}</h2>
-              <Button
-                icon={<ExportOutlined />}
-                onClick={openPortalInBrowser}
-                size="small"
-                type="link"
+          <>
+            {favorites.length > 0 ? (
+              <section
+                aria-label={text.portalPinnedFavorites}
+                className="connect-overview-shortcuts"
               >
-                {text.overviewOpenPortal}
-              </Button>
-            </div>
-            {shortcutApps.length > 0 ? (
-              <div className="connect-shortcut-row">
-                {shortcutApps.map((app) => {
-                  const launching =
-                    portalActions.launch.isPending && portalActions.launch.variables?.id === app.id
-                  return (
-                    <button
-                      className="connect-shortcut-chip"
-                      disabled={launching}
+                <div className="connect-overview-shortcuts__head">
+                  <h2>
+                    <StarOutlined aria-hidden="true" />
+                    <span>{text.portalPinnedFavorites}</span>
+                  </h2>
+                  <Button
+                    icon={<ExportOutlined />}
+                    onClick={openPortalInBrowser}
+                    size="small"
+                    type="link"
+                  >
+                    {text.overviewOpenPortal}
+                  </Button>
+                </div>
+                <div className="connect-shortcut-grid">
+                  {favorites.map((app) => (
+                    <CompactAppChip
+                      app={app}
                       key={app.id}
-                      onClick={() => portalActions.launch.mutate(app)}
+                      portalActions={portalActions}
+                      serverUrl={host?.serverUrl}
+                      text={text}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            <section
+              aria-label={text.portalApplications}
+              className="connect-overview-shortcuts"
+            >
+              <div className="connect-overview-shortcuts__head">
+                <h2>{text.portalApplications}</h2>
+                {favorites.length === 0 ? (
+                  <Button
+                    icon={<ExportOutlined />}
+                    onClick={openPortalInBrowser}
+                    size="small"
+                    type="link"
+                  >
+                    {text.overviewOpenPortal}
+                  </Button>
+                ) : null}
+              </div>
+              {categories.length > 1 ? (
+                <div
+                  aria-label={text.portalCategory}
+                  className="connect-overview-categories"
+                  role="group"
+                >
+                  <button
+                    aria-pressed={!activeCategory}
+                    className="connect-category-pill"
+                    onClick={() => setSelectedCategory('')}
+                    type="button"
+                  >
+                    {text.portalAll}
+                  </button>
+                  {categories.map((category) => (
+                    <button
+                      aria-pressed={activeCategory === category}
+                      className="connect-category-pill"
+                      key={category}
+                      onClick={() => setSelectedCategory(category)}
                       type="button"
                     >
-                      <Avatar
-                        alt={app.name}
-                        icon={launching ? <LoadingOutlined spin /> : <AppstoreOutlined />}
-                        shape="square"
-                        size={22}
-                        src={launching ? undefined : applicationImageURL(app.iconUrl, host?.serverUrl)}
-                      />
-                      <span title={app.name}>{app.name}</span>
+                      {category}
                     </button>
-                  )
-                })}
-              </div>
-            ) : null}
-          </section>
+                  ))}
+                </div>
+              ) : null}
+              {filteredApplications.length > 0 ? (
+                <div className="connect-shortcut-grid">
+                  {filteredApplications.map((app) => (
+                    <CompactAppChip
+                      app={app}
+                      key={app.id}
+                      portalActions={portalActions}
+                      serverUrl={host?.serverUrl}
+                      text={text}
+                    />
+                  ))}
+                </div>
+              ) : !portalQuery.isLoading ? (
+                <p className="connect-overview-empty">
+                  {activeCategory ? text.portalNoMatches : text.portalEmpty}
+                </p>
+              ) : null}
+            </section>
+          </>
         ) : null}
       </section>
     </Page>
