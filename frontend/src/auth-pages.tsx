@@ -227,16 +227,15 @@ export function ConnectionPage() {
     <div className="auth-screen connection-screen" data-platform={host?.app.platform}>
       <WindowDragStrip />
       <main className="auth-main connection-main">
-        <section className="auth-panel connection-panel soha-solid-surface">
-          <div className="auth-brand-row">
-            <img alt="" aria-hidden="true" className="brand-mark" src="/logo.svg" />
-            <strong>{text.appName}</strong>
+        <section className="auth-panel connection-panel">
+          <div className="auth-brand-hero">
+            <div className="auth-brand-tile">
+              <CloudServerOutlined className="connection-icon" />
+            </div>
+            <strong className="auth-brand-kicker">{text.appName}</strong>
           </div>
-          <div className="auth-heading">
-            <CloudServerOutlined className="connection-icon" />
-            <h1>{text.connectTitle}</h1>
-            <p>{text.connectDescription}</p>
-          </div>
+          <h1>{text.connectTitle}</h1>
+          <p className="auth-subtitle">{text.connectDescription}</p>
           {connectionCopy ? (
             <Alert
               description={connectionCopy.description}
@@ -247,6 +246,7 @@ export function ConnectionPage() {
           ) : null}
           {localError ? <Alert showIcon title={localError} type="error" /> : null}
           <Form
+            className="connection-form"
             form={form}
             layout="vertical"
             onFinish={connect}
@@ -269,7 +269,13 @@ export function ConnectionPage() {
             {host?.managedByEnvironment ? (
               <p className="field-note">{text.managedAddress}</p>
             ) : null}
-            <Button block htmlType="submit" loading={pending} type="primary">
+            <Button
+              block
+              className="soha-login-primary-btn"
+              htmlType="submit"
+              loading={pending}
+              type="primary"
+            >
               {connection && connection.status !== 'unconfigured'
                 ? text.retry
                 : text.connect}
@@ -483,15 +489,19 @@ export function LoginPage() {
     <div className="auth-screen login-screen" data-platform={host?.app.platform}>
       <WindowDragStrip />
       <main className="auth-main login-main">
-        <section className="auth-panel login-panel soha-solid-surface">
-          <div className="auth-brand-row">
+        <section className="auth-panel login-panel">
+          <div className="auth-brand-hero">
             {branding.loginLogoUrl ? (
               <img alt="" className="login-logo" src={branding.loginLogoUrl} />
             ) : (
-              <>
-                <img alt="" aria-hidden="true" className="brand-mark" src="/logo.svg" />
-                <strong>{branding.appTitle}</strong>
-              </>
+              <div className="auth-brand-tile">
+                <img
+                  alt=""
+                  aria-hidden="true"
+                  className="auth-brand-tile__mark"
+                  src="/logo.svg"
+                />
+              </div>
             )}
           </div>
           <h1>
@@ -501,7 +511,7 @@ export function LoginPage() {
                 ? text.deviceCodeTitle
                 : text.loginTitle}
           </h1>
-          <p>
+          <p className="auth-subtitle">
             {pkcePending
               ? text.sohaWebLoginHelp
               : deviceWaiting
@@ -602,7 +612,7 @@ export function LoginPage() {
               </div>
             </div>
           ) : (
-            <>
+            <div className="auth-actions">
               <Button
                 block
                 className="soha-login-primary-btn"
@@ -612,19 +622,17 @@ export function LoginPage() {
               >
                 {text.loginWithSoha}
               </Button>
-              <div className="password-login-section">
-                <Button
-                  block
-                  className="password-toggle-btn"
-                  disabled={hostedUnassigned}
-                  loading={deviceStarting}
-                  onClick={() => void startDeviceCodeLogin()}
-                  type="text"
-                >
-                  {text.useDeviceCodeLogin}
-                </Button>
-              </div>
-            </>
+              <Button
+                block
+                className="auth-fallback-btn"
+                disabled={hostedUnassigned}
+                loading={deviceStarting}
+                onClick={() => void startDeviceCodeLogin()}
+                type="text"
+              >
+                {text.useDeviceCodeLogin}
+              </Button>
+            </div>
           )}
         </section>
       </main>
