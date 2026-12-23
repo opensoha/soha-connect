@@ -194,7 +194,7 @@ func TestDesktopCallbackRendersBrandedHTMLAndDeepLink(t *testing.T) {
 			t.Fatalf("CSP missing sha256 script hash: %q", csp)
 		}
 		body := response.Body.String()
-		for _, want := range []string{"soha-connect://auth/return", ">Soha<", "viewBox=\"0 0 400 400\"", "<script>"} {
+		for _, want := range []string{"soha-connect://auth/return", "Soha Connect · 登录授权", "viewBox=\"0 0 400 400\"", "<script>"} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("success HTML missing %q", want)
 			}
