@@ -209,23 +209,41 @@ func ReadDesktopExchange(response *http.Response, secure bool, generation uint64
 	}, nil
 }
 
+var allowedCallbackQueryKeys = map[string]struct{}{
+	"attempt": {},
+	"code":    {},
+	"error":   {},
+	"theme":   {},
+	"lang":    {},
+	"bg":      {},
+	"paper":   {},
+	"primary": {},
+	"sky":     {},
+}
+
 func NewCallbackHandler(path, attemptID string, callbacks chan<- Callback) http.Handler {
 	var received atomic.Bool
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		remoteHost, _, err := net.SplitHostPort(request.RemoteAddr)
 		if request.Method != http.MethodGet || request.URL.Path != path || err != nil || remoteHost != "127.0.0.1" {
-			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
+			writeCallbackPage(writer, request, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		query, err := url.ParseQuery(request.URL.RawQuery)
-		if err != nil || len(query) != 2 || len(query["attempt"]) != 1 {
-			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
+		if err != nil || len(query["attempt"]) != 1 {
+			writeCallbackPage(writer, request, http.StatusBadRequest, callbackVariantInvalid)
 			return
+		}
+		for key, values := range query {
+			if _, ok := allowedCallbackQueryKeys[key]; !ok || len(values) != 1 {
+				writeCallbackPage(writer, request, http.StatusBadRequest, callbackVariantInvalid)
+				return
+			}
 		}
 		hasCode := len(query["code"]) == 1
 		hasError := len(query["error"]) == 1
 		if hasCode == hasError {
-			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
+			writeCallbackPage(writer, request, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		callback := Callback{
@@ -234,30 +252,30 @@ func NewCallbackHandler(path, attemptID string, callbacks chan<- Callback) http.
 			Error:     query.Get("error"),
 		}
 		if !ConstantTimeEqual(callback.AttemptID, attemptID) {
-			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
+			writeCallbackPage(writer, request, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		if hasCode && (callback.Code == "" || len(callback.Code) > 512) {
-			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
+			writeCallbackPage(writer, request, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		if hasError && (callback.Error == "" || len(callback.Error) > 128) {
-			writeCallbackPage(writer, http.StatusBadRequest, callbackVariantInvalid)
+			writeCallbackPage(writer, request, http.StatusBadRequest, callbackVariantInvalid)
 			return
 		}
 		if !received.CompareAndSwap(false, true) {
-			writeCallbackPage(writer, http.StatusConflict, callbackVariantAlready)
+			writeCallbackPage(writer, request, http.StatusConflict, callbackVariantAlready)
 			return
 		}
 		select {
 		case callbacks <- callback:
 			if hasError {
-				writeCallbackPage(writer, http.StatusOK, callbackVariantCancelled)
+				writeCallbackPage(writer, request, http.StatusOK, callbackVariantCancelled)
 			} else {
-				writeCallbackPage(writer, http.StatusOK, callbackVariantSuccess)
+				writeCallbackPage(writer, request, http.StatusOK, callbackVariantSuccess)
 			}
 		default:
-			writeCallbackPage(writer, http.StatusConflict, callbackVariantAlready)
+			writeCallbackPage(writer, request, http.StatusConflict, callbackVariantAlready)
 		}
 	})
 }
