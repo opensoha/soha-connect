@@ -22,6 +22,7 @@ type pendingDeviceGrant struct {
 	claimRequestID string
 	target         *url.URL
 	generation     uint64
+	expiresAt      time.Time
 }
 
 func newUUIDv4() (string, error) {
@@ -242,17 +243,21 @@ func (h *Host) handleDeviceAuthStart(writer http.ResponseWriter, request *http.R
 		writeDesktopAuthError(writer, actionErr)
 		return
 	}
-	h.deviceAuthMu.Lock()
-	if h.pendingDeviceGrants == nil {
-		h.pendingDeviceGrants = make(map[string]pendingDeviceGrant)
+	expiresAt := time.Now().Add(auth.DefaultTimeout)
+	if !attempt.ExpiresAt.IsZero() && attempt.ExpiresAt.After(time.Now()) {
+		expiresAt = attempt.ExpiresAt
+	} else if attempt.ExpiresIn > 0 {
+		expiresAt = time.Now().Add(time.Duration(attempt.ExpiresIn) * time.Second)
 	}
-	h.pendingDeviceGrants[attempt.GrantID] = pendingDeviceGrant{
+	h.deviceAuthMu.Lock()
+	h.pendingDeviceGrant = &pendingDeviceGrant{
 		grantID:        attempt.GrantID,
 		deviceCode:     attempt.DeviceCode,
 		codeVerifier:   codeVerifier,
 		claimRequestID: claimRequestID,
 		target:         target,
 		generation:     generation,
+		expiresAt:      expiresAt,
 	}
 	h.deviceAuthMu.Unlock()
 
@@ -284,19 +289,22 @@ func (h *Host) handleDeviceAuthPoll(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	h.deviceAuthMu.Lock()
-	grant, ok := h.pendingDeviceGrants[input.GrantID]
-	h.deviceAuthMu.Unlock()
-	if !ok {
+	grant := h.pendingDeviceGrant
+	if grant == nil || grant.grantID != input.GrantID || (!grant.expiresAt.IsZero() && time.Now().After(grant.expiresAt)) {
+		if grant != nil && !grant.expiresAt.IsZero() && time.Now().After(grant.expiresAt) {
+			h.pendingDeviceGrant = nil
+		}
+		h.deviceAuthMu.Unlock()
 		writeError(writer, http.StatusNotFound, "device_grant_not_found", "Unknown or expired device login request")
 		return
 	}
 	if grant.target != h.target.Load() {
-		h.deviceAuthMu.Lock()
-		delete(h.pendingDeviceGrants, input.GrantID)
+		h.pendingDeviceGrant = nil
 		h.deviceAuthMu.Unlock()
 		writeError(writer, http.StatusConflict, "desktop_auth_server_changed", "Soha Server changed during device login")
 		return
 	}
+	h.deviceAuthMu.Unlock()
 	result, actionErr := auth.PollDeviceToken(
 		request.Context(),
 		h.client,
@@ -320,7 +328,9 @@ func (h *Host) handleDeviceAuthPoll(writer http.ResponseWriter, request *http.Re
 		})
 	case "error":
 		h.deviceAuthMu.Lock()
-		delete(h.pendingDeviceGrants, input.GrantID)
+		if h.pendingDeviceGrant != nil && h.pendingDeviceGrant.grantID == input.GrantID {
+			h.pendingDeviceGrant = nil
+		}
 		h.deviceAuthMu.Unlock()
 		writeJSON(writer, http.StatusOK, map[string]any{
 			"data": map[string]any{
@@ -331,7 +341,9 @@ func (h *Host) handleDeviceAuthPoll(writer http.ResponseWriter, request *http.Re
 		})
 	case "authenticated":
 		h.deviceAuthMu.Lock()
-		delete(h.pendingDeviceGrants, input.GrantID)
+		if h.pendingDeviceGrant != nil && h.pendingDeviceGrant.grantID == input.GrantID {
+			h.pendingDeviceGrant = nil
+		}
 		h.deviceAuthMu.Unlock()
 		exchange := result.Exchange
 		if !h.markAuthenticated(grant.target, exchange.RefreshToken, exchange.Scope) {
@@ -358,6 +370,12 @@ func (h *Host) handleDeviceAuthPoll(writer http.ResponseWriter, request *http.Re
 	}
 }
 
+func (h *Host) clearPendingDeviceGrant() {
+	h.deviceAuthMu.Lock()
+	h.pendingDeviceGrant = nil
+	h.deviceAuthMu.Unlock()
+}
+
 func (h *Host) handleDeviceAuthCancel(writer http.ResponseWriter, request *http.Request) {
 	if !validateHostMutation(writer, request) {
 		return
@@ -368,10 +386,13 @@ func (h *Host) handleDeviceAuthCancel(writer http.ResponseWriter, request *http.
 		return
 	}
 	h.deviceAuthMu.Lock()
-	grant, ok := h.pendingDeviceGrants[input.GrantID]
-	delete(h.pendingDeviceGrants, input.GrantID)
+	var grant *pendingDeviceGrant
+	if h.pendingDeviceGrant != nil && h.pendingDeviceGrant.grantID == input.GrantID {
+		grant = h.pendingDeviceGrant
+		h.pendingDeviceGrant = nil
+	}
 	h.deviceAuthMu.Unlock()
-	if ok {
+	if grant != nil {
 		auth.CancelDeviceAuthorization(request.Context(), h.client, grant.target, grant.deviceCode, grant.codeVerifier)
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{

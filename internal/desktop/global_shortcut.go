@@ -175,7 +175,7 @@ func (c *GlobalShortcutController) Set(raw string) (GlobalShortcutState, error) 
 
 	if normalized == "" {
 		if c.registered && c.current != "" {
-			if unregErr := c.registrar.Unregister(c.current); unregErr != nil {
+			if unregErr := c.registrar.Unregister(c.current); unregErr != nil && !isShortcutNotRegisteredError(unregErr) {
 				c.lastErr = unregErr.Error()
 				return c.stateLocked(), unregErr
 			}
@@ -193,7 +193,10 @@ func (c *GlobalShortcutController) Set(raw string) (GlobalShortcutState, error) 
 	prev := c.current
 	wasRegistered := c.registered
 	if wasRegistered && prev != "" {
-		_ = c.registrar.Unregister(prev)
+		if unregErr := c.registrar.Unregister(prev); unregErr != nil && !isShortcutNotRegisteredError(unregErr) {
+			c.lastErr = unregErr.Error()
+			return c.stateLocked(), unregErr
+		}
 		c.registered = false
 	}
 
@@ -227,6 +230,10 @@ func (c *GlobalShortcutController) State() GlobalShortcutState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.stateLocked()
+}
+
+func isShortcutNotRegisteredError(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "not registered")
 }
 
 func (c *GlobalShortcutController) stateLocked() GlobalShortcutState {

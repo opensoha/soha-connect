@@ -653,3 +653,39 @@ func TestSoftwareCatalogPropagatesUpstreamAuthErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestSoftwareCatalogListHonorsBlockedCredentialsAndPendingSwitch(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	catalog, err := software.NewServerCatalog(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := authenticatedSoftwareTestHost(t, server.URL, nil)
+	library := newSoftwareLibrary(host, catalog)
+	runtimeAPI := &appRuntime{version: "0.1.0", software: library}
+
+	host.credentialsBlocked.Store(true)
+	req := httptest.NewRequest(http.MethodGet, "/app/v1/software", nil)
+	req.Header.Set("Authorization", "Bearer old")
+	rec := httptest.NewRecorder()
+	runtimeAPI.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized || upstreamCalls.Load() != 0 {
+		t.Fatalf("blocked list status=%d upstream=%d", rec.Code, upstreamCalls.Load())
+	}
+
+	host.credentialsBlocked.Store(false)
+	target, _ := url.Parse("https://other.example")
+	host.pendingMu.Lock()
+	host.pending = target
+	host.pendingMu.Unlock()
+	rec = httptest.NewRecorder()
+	runtimeAPI.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || upstreamCalls.Load() != 0 {
+		t.Fatalf("pending switch list status=%d upstream=%d", rec.Code, upstreamCalls.Load())
+	}
+}

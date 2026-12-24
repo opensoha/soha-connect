@@ -81,6 +81,7 @@ func (h *Host) ReleaseNativeUIScope() error {
 
 // The runtime may perform IPC: never call it while holding any host lock.
 func (h *Host) publishNativeUIScope() {
+	h.clearPendingDeviceGrant()
 	scope := h.NativeUIScopeSnapshot()
 	h.nativeMu.RLock()
 	sink, ok := h.runtimeAPI.(nativeUIScopeSink)
@@ -88,7 +89,8 @@ func (h *Host) publishNativeUIScope() {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// Allow both admission and interception to sync/release sequentially.
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 	defer cancel()
 	if err := sink.setNativeUIScope(ctx, scope); err != nil {
 		logging.Log.Warn("native UI scope notification failed", "component", "session", "event", "app.session.native_scope_failed", "error_type", logging.ErrorType(err))

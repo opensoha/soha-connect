@@ -115,6 +115,16 @@ func (library *softwareLibrary) ServeHTTP(writer http.ResponseWriter, request *h
 }
 
 func (library *softwareLibrary) list(writer http.ResponseWriter, request *http.Request) {
+	if library.host != nil {
+		if library.host.hasPendingSwitch() {
+			writeError(writer, http.StatusServiceUnavailable, "server_switch_pending", "Server switch is pending")
+			return
+		}
+		if library.host.credentialsBlocked.Load() {
+			writeError(writer, http.StatusUnauthorized, "session_required", "请登录后查看软件目录")
+			return
+		}
+	}
 	items, err := library.loadCatalog(request.Context(), request.Header.Get("Authorization"))
 	if err != nil {
 		writeCatalogError(writer, request, err)

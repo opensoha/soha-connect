@@ -149,3 +149,33 @@ func TestInventoryReporterRunExitsOnCancel(t *testing.T) {
 		t.Fatal("reporter.run did not exit on context cancellation")
 	}
 }
+
+func TestInventoryReporterRunSkipsInitialProbeWhenSeeded(t *testing.T) {
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	base := inventory.DeviceFacts{OSName: "darwin", Architecture: "arm64", SerialNumber: "SN-2", AgentVersion: "1.0.0"}
+	base.FactsFingerprint = inventory.ComputeFactsFingerprint(base)
+	var collects int
+	reporter := newInventoryReporter(inventoryReporterOptions{
+		Collect: func(ts time.Time) (string, inventory.DeviceFacts) {
+			collects++
+			return "laptop", base
+		},
+		Report:         func(_ context.Context, _ inventoryReport) error { return nil },
+		ReportInterval: 24 * time.Hour,
+		CheckInterval:  time.Hour,
+		Now:            func() time.Time { return now },
+	})
+	reporter.seed(base, now)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		reporter.run(ctx)
+		close(done)
+	}()
+	time.Sleep(25 * time.Millisecond)
+	cancel()
+	<-done
+	if collects != 0 {
+		t.Fatalf("expected seeded run to skip immediate probe, got collects=%d", collects)
+	}
+}

@@ -364,7 +364,7 @@ func TestAppHostDeviceCodeFallbackFlow(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			createdClientID = body.ClientID
 			createdChallenge = body.CodeChallenge
-			_, _ = io.WriteString(w, `{"data":{"grantId":"grant-1","deviceCode":"dev-1","userCode":"123456","verificationUri":"https://soha.example/auth/device#handle=abc&client=soha-connect","expiresIn":600,"interval":1}}`)
+			_, _ = io.WriteString(w, `{"data":{"grantId":"grant-1","deviceCode":"dev-1","userCode":"123456","verificationUri":"`+upstreamURL(r)+`/auth/device#handle=abc&client=soha-connect","expiresIn":600,"interval":1}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/cli/device-token":
 			polls++
 			if polls == 1 {

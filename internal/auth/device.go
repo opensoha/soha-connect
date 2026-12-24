@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/cleanup"
@@ -79,10 +80,29 @@ func CreateDeviceAuthorization(
 		envelope.Data.VerificationURI == "" {
 		return DeviceAttempt{}, newDesktopAuthError(http.StatusBadGateway, "device_auth_contract_mismatch", "Invalid Soha Server device login response")
 	}
+	verifiedURI, urlErr := ValidateDeviceVerificationURL(target, envelope.Data.VerificationURI)
+	if urlErr != nil {
+		return DeviceAttempt{}, urlErr
+	}
+	envelope.Data.VerificationURI = verifiedURI
 	if envelope.Data.Interval < 1 {
 		envelope.Data.Interval = 5
 	}
 	return envelope.Data, nil
+}
+
+// ValidateDeviceVerificationURL ensures a device-code verification link uses
+// the same scheme and host as the configured Soha server before opening it.
+func ValidateDeviceVerificationURL(target *url.URL, raw string) (string, *DesktopError) {
+	trimmed := strings.TrimSpace(raw)
+	if target == nil || (target.Scheme != "https" && target.Scheme != "http") || trimmed == "" || len(trimmed) > 2048 || strings.HasPrefix(trimmed, "-") {
+		return "", newDesktopAuthError(http.StatusBadGateway, "device_auth_contract_mismatch", "Invalid Soha Server device login response")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Opaque != "" || parsed.User != nil || !strings.EqualFold(parsed.Scheme, target.Scheme) || !strings.EqualFold(parsed.Host, target.Host) {
+		return "", newDesktopAuthError(http.StatusBadGateway, "device_auth_contract_mismatch", "Invalid Soha Server device login response")
+	}
+	return parsed.String(), nil
 }
 
 func PollDeviceToken(

@@ -134,7 +134,12 @@ func (r *inventoryReporter) reportReasonLocked(fingerprint string, now time.Time
 }
 
 func (r *inventoryReporter) run(ctx context.Context) {
-	r.runOnceLogged(ctx)
+	r.mu.Lock()
+	seeded := r.hasReported
+	r.mu.Unlock()
+	if !seeded {
+		r.runOnceLogged(ctx)
+	}
 	ticker := time.NewTicker(r.checkInterval)
 	defer ticker.Stop()
 	for {

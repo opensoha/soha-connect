@@ -301,7 +301,7 @@ func renderCallbackPage(variant callbackPageVariant, prefs callbackPagePrefs) st
 	}
 	overrideCSS := ""
 	if overrideVars.Len() > 0 {
-		overrideCSS = "\n:root { " + overrideVars.String() + " }"
+		overrideCSS = "\n:root:root { " + overrideVars.String() + " }"
 	}
 	return fmt.Sprintf(`<!doctype html>
 <html lang="%s"%s>

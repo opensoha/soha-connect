@@ -294,4 +294,45 @@ func TestDesktopCallbackRendersBrandedHTMLAndDeepLink(t *testing.T) {
 			t.Fatal("malicious CSS color param leaked into rendered HTML")
 		}
 	})
+
+	t.Run("gives palette override CSS specificity above dark-mode rules", func(t *testing.T) {
+		callbacks := make(chan Callback, 1)
+		handler := NewCallbackHandler("/callback/random-path-token", "attempt-1", callbacks)
+		raw := "http://127.0.0.1/callback/random-path-token?attempt=attempt-1&code=code-1&theme=dark&bg=111111&primary=ff5500"
+		request := httptest.NewRequest(http.MethodGet, raw, nil)
+		request.RemoteAddr = "127.0.0.1:45123"
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+
+		body := response.Body.String()
+		darkIdx := strings.Index(body, `:root[data-theme="dark"]`)
+		overrideIdx := strings.Index(body, `:root:root {`)
+		if darkIdx < 0 || overrideIdx <= darkIdx {
+			t.Fatalf("expected :root:root override after dark rule (dark=%d override=%d)", darkIdx, overrideIdx)
+		}
+	})
+}
+
+func TestValidateDeviceVerificationURL(t *testing.T) {
+	target, err := url.Parse("https://soha.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, urlErr := ValidateDeviceVerificationURL(target, "https://soha.example.com/auth/device?code=123456"); urlErr != nil || got != "https://soha.example.com/auth/device?code=123456" {
+		t.Fatalf("valid URL rejected: got=%q err=%v", got, urlErr)
+	}
+	for _, bad := range []string{
+		"",
+		"-a",
+		"file:///etc/passwd",
+		"smb://evil.example/share",
+		"https://evil.example/auth/device",
+		"https://user:pass@soha.example.com/auth/device",
+		"http://soha.example.com/auth/device",
+		"javascript:alert(1)",
+	} {
+		if _, urlErr := ValidateDeviceVerificationURL(target, bad); urlErr == nil {
+			t.Fatalf("expected %q to be rejected", bad)
+		}
+	}
 }

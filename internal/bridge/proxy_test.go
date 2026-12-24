@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1341,4 +1342,39 @@ func newJSONRequest(method string, path string, body string) *http.Request {
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Origin", "wails://localhost")
 	return request
+}
+
+func TestProxyBlocksNativeDeviceAuthAndUntrustedStateOrigin(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	upstream := newHealthyServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+		upstreamCalls.Add(1)
+		w.WriteHeader(http.StatusOK)
+		return true
+	})
+	host, err := newTestAppHost(http.NotFoundHandler(), upstream.URL, nil, false, "test", AppInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, blockedPath := range []string{
+		"/api/v1/auth/cli/device-token",
+		"/api/v1/auth/cli/device-authorizations",
+		"/api/v1/auth/./cli/device-token",
+	} {
+		rec := httptest.NewRecorder()
+		host.ServeHTTP(rec, newJSONRequest(http.MethodPost, blockedPath, `{}`))
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "auth_native_only") {
+			t.Fatalf("%s status=%d body=%s", blockedPath, rec.Code, rec.Body.String())
+		}
+	}
+	if upstreamCalls.Load() != 0 {
+		t.Fatalf("blocked paths reached upstream %d times", upstreamCalls.Load())
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/app/v1/state", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	host.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("/app/v1/state untrusted origin status=%d, want 403", rec.Code)
+	}
 }

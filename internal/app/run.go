@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/bridge"
@@ -100,7 +101,7 @@ func Run(build Build) {
 		logging.Log.Error("server configuration invalid", "component", "startup", "event", "app.server.configuration_invalid", "error", err, "error_type", logging.ErrorType(err))
 		os.Exit(1)
 	}
-	var window *application.WebviewWindow
+	var window atomic.Pointer[application.WebviewWindow]
 	options := application.Options{
 		Name:        instance.title,
 		Description: "Soha Connect endpoint client",
@@ -118,10 +119,11 @@ func Run(build Build) {
 			UniqueID: instance.id,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				logging.Log.Info("second application instance received", "component", "runtime", "event", "app.second_instance.received")
-				if window == nil {
+				w := window.Load()
+				if w == nil {
 					return
 				}
-				desktop.ActivateMainWindow(window)
+				desktop.ActivateMainWindow(w)
 			},
 		}
 	}
@@ -129,11 +131,12 @@ func Run(build Build) {
 	if !mobile {
 		app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(_ *application.ApplicationEvent) {
 			logging.Log.Info("application opened with url", "component", "runtime", "event", "app.url.received")
-			if window == nil {
+			w := window.Load()
+			if w == nil {
 				return
 			}
 			application.InvokeAsync(func() {
-				desktop.ActivateMainWindow(window)
+				desktop.ActivateMainWindow(w)
 			})
 		})
 	}
@@ -147,11 +150,14 @@ func Run(build Build) {
 			return app.Browser.OpenFile(logDirectory)
 		})
 	}
-	window = desktop.NewWindow(app, instance.title, mobile)
+	mainWindow := desktop.NewWindow(app, instance.title, mobile)
+	window.Store(mainWindow)
 	if !mobile {
-		tray := desktop.ConfigureTray(app, window, build.TrayIcon)
-		host.BindWindow(desktop.NewWindowControls(window), tray.Update)
-		globalShortcut := desktop.ConfigureGlobalShortcut(app, window, desktop.DefaultGlobalShortcut)
+		tray := desktop.ConfigureTray(app, mainWindow, build.TrayIcon)
+		host.BindWindow(desktop.NewWindowControls(mainWindow), tray.Update)
+		// Defer initial shortcut registration until the frontend runs after app.Run()
+		// so Wails does not silently swallow pre-start conflicts inside m.pending.
+		globalShortcut := desktop.ConfigureGlobalShortcut(app, mainWindow, "")
 		host.BindGlobalShortcut(globalShortcut)
 	}
 	if !instance.networkDisabled {

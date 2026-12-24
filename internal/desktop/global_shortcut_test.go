@@ -154,3 +154,30 @@ func TestToggleMainWindow(t *testing.T) {
 		t.Fatalf("expected re-focus, got win=%+v app=%+v", win, app)
 	}
 }
+
+type errUnregisterRegistrar struct {
+	fakeShortcutRegistrar
+	unregErr error
+}
+
+func (r *errUnregisterRegistrar) Unregister(accelerator string) error {
+	if r.unregErr != nil {
+		return r.unregErr
+	}
+	return r.fakeShortcutRegistrar.Unregister(accelerator)
+}
+
+func TestGlobalShortcutControllerToleratesAlreadyUnregisteredOnDisable(t *testing.T) {
+	reg := &errUnregisterRegistrar{
+		fakeShortcutRegistrar: fakeShortcutRegistrar{registered: map[string]func(){}},
+		unregErr:              errors.New("shortcut is not registered"),
+	}
+	ctrl := NewGlobalShortcutController(reg, func() {})
+	if _, err := ctrl.Set("CmdOrCtrl+Alt+S"); err != nil {
+		t.Fatal(err)
+	}
+	state, err := ctrl.Set("")
+	if err != nil || state.Registered || state.Accelerator != "" {
+		t.Fatalf("expected clean disable on stale registration, got state=%+v err=%v", state, err)
+	}
+}

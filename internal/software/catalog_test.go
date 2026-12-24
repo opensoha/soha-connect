@@ -75,3 +75,21 @@ func TestPackagesPreservesSoftwareID(t *testing.T) {
 		t.Fatalf("expected SoftwareID=chrome, got %#v", pkgs)
 	}
 }
+
+func TestValidateCatalogRejectsParentDirAndOversizedFileName(t *testing.T) {
+	base := Item{
+		ID: "pkg-1", Name: "Tool", Publisher: "OpenSoha", Version: "1.0.0",
+		Artifacts: []Artifact{{
+			Platform: "darwin", Arch: "arm64", URL: "https://example.com/pkg",
+			SHA256: strings.Repeat("a", 64), Size: 10,
+		}},
+	}
+	for _, name := range []string{"..", ".", strings.Repeat("a", 251)} {
+		item := base
+		item.Artifacts = append([]Artifact(nil), base.Artifacts...)
+		item.Artifacts[0].FileName = name
+		if err := ValidateCatalog([]Item{item}); err == nil {
+			t.Fatalf("expected fileName %q to be rejected", name)
+		}
+	}
+}
