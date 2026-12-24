@@ -251,7 +251,7 @@ export function AnnouncementBell({
           <Space direction="vertical" size={10} style={{ width: '100%' }}>
             <MarkdownContent
               content={selectedItem.summary}
-              onOpenUrl={(url) => void openBrowserURL(url)}
+              onOpenUrl={(url) => void openBrowserURL(url).catch(() => undefined)}
             />
             {selectedItem.publishedAt ? (
               <Text type="secondary">{formatAnnouncementTime(selectedItem.publishedAt)}</Text>

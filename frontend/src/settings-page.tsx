@@ -53,7 +53,6 @@ export function SettingsPage() {
   const setThemeMode = useAppStore((state) => state.setThemeMode)
   const setLocale = useAppStore((state) => state.setLocale)
   const setShortcuts = useAppStore((state) => state.setShortcuts)
-  const resetShortcuts = useAppStore((state) => state.resetShortcuts)
   const setHost = useAppStore((state) => state.setHost)
   const setConnection = useAppStore((state) => state.setConnection)
   const clearSession = useAppStore((state) => state.clearSession)
@@ -103,12 +102,22 @@ export function SettingsPage() {
 
   const handleResetShortcuts = async () => {
     setShortcutError(null)
-    resetShortcuts()
+    setShortcuts({
+      commandPalette: DEFAULT_SHORTCUTS.commandPalette,
+      contextSearch: DEFAULT_SHORTCUTS.contextSearch,
+      quickNavDigits: DEFAULT_SHORTCUTS.quickNavDigits,
+    })
+    if (globalShortcutState && !globalShortcutState.supported) return
     try {
       const nextState = await setHostGlobalShortcut(DEFAULT_SHORTCUTS.toggleWindow)
       setGlobalShortcutState(nextState)
+      setShortcuts({ toggleWindow: DEFAULT_SHORTCUTS.toggleWindow })
     } catch {
       setShortcutError(text.shortcutConflict)
+      message.error(text.shortcutConflict)
+      void getHostGlobalShortcut()
+        .then((state) => setGlobalShortcutState(state))
+        .catch(() => undefined)
     }
   }
 

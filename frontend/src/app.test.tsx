@@ -18,7 +18,6 @@ import {
   changePassword,
   getAnnouncementInbox,
   getBootstrap,
-  getLoginOptions,
   getNetworkAdmissionChoices,
   getVPNConnectionOptions,
   getVPNCurrentConnection,
@@ -230,7 +229,6 @@ vi.mock("@/api", async (importOriginal) => {
     getAnnouncementInbox: vi
       .fn()
       .mockResolvedValue({ items: [], unreadCount: 0 }),
-    getLoginOptions: vi.fn(),
     getNetworkAdmissionChoices: vi.fn(),
  getVPNConnectionOptions: vi.fn(),
  getVPNCurrentConnection: vi.fn(),
@@ -494,10 +492,6 @@ describe("desktop app", () => {
         activeSession: 1,
       },
     });
-    vi.mocked(getLoginOptions).mockResolvedValue({
-      localPasswordLoginEnabled: true,
-      verification: { sliderEnabled: false },
-    });
     vi.mocked(getNetworkAdmissionChoices).mockResolvedValue({ items: [
       {
         siteId: "site-1",
@@ -720,7 +714,6 @@ describe("desktop app", () => {
       serverUrl: "https://offline.example.com",
       code: "server_unreachable",
     });
-    vi.mocked(getLoginOptions).mockRejectedValueOnce(new Error("offline"));
 
     await renderApp();
     await waitForUI(() =>
@@ -752,7 +745,6 @@ describe("desktop app", () => {
         serverUrl: "https://enterprise.example.com",
         code: "server_unreachable",
       });
-    vi.mocked(getLoginOptions).mockRejectedValueOnce(new Error("offline"));
     vi.mocked(configureServer).mockResolvedValueOnce({
       ...hostState,
       serverUrl: "https://enterprise.example.com",
@@ -800,7 +792,6 @@ describe("desktop app", () => {
         retryable: true,
       },
     });
-    vi.mocked(getLoginOptions).mockRejectedValueOnce(new Error("offline"));
     vi.mocked(retryHostedAllocation).mockResolvedValueOnce({
       ...hostState,
       serverUrl: "https://k7m2x9b4.app.opensoha.com",
@@ -1076,18 +1067,9 @@ describe("desktop app", () => {
     expect(logout).not.toBeNull();
     expect(logout?.textContent).toContain("退出登录");
     await act(async () => logout?.click());
-    await act(async () => {
-      await vi.waitFor(() => expect(getLoginOptions).toHaveBeenCalledOnce());
-      await vi.waitFor(() =>
-        expect(
-          queryClient.getQueryState([
-            "auth",
-            "login-options",
-            useAppStore.getState().host?.serverUrl,
-          ])?.status,
-        ).toBe("success"),
-      );
-    });
+    await waitForUI(() =>
+      expect(findButton(container, "使用 Soha 登录")).not.toBeNull(),
+    );
 
     expect(logoutServer).toHaveBeenCalledOnce();
     expect(invalidateServerRequests).toHaveBeenCalledBefore(vi.mocked(logoutServer));
@@ -1843,15 +1825,8 @@ describe("desktop app", () => {
       await vi.waitFor(() =>
         expect(activateServerSwitch).toHaveBeenCalledOnce(),
       );
-      await vi.waitFor(() => expect(getLoginOptions).toHaveBeenCalledOnce());
       await vi.waitFor(() =>
-        expect(
-          queryClient.getQueryState([
-            "auth",
-            "login-options",
-            useAppStore.getState().host?.serverUrl,
-          ])?.status,
-        ).toBe("success"),
+        expect(findButton(container, "使用 Soha 登录")).not.toBeNull(),
       );
     });
 
@@ -2175,10 +2150,14 @@ describe("desktop app", () => {
       ...proxyWorkbench, process: { ...proxyWorkbench.process, state: "running" },
       capabilities: [control, { name: "connections", state: capability }],
     };
-    vi.mocked(proxyStatus).mockResolvedValueOnce({
+    let current = {
       ...proxyWorkbench, process: { ...proxyWorkbench.process, state }, capabilities: [control],
-    }).mockResolvedValue(running);
-    vi.mocked(proxyAction).mockResolvedValue(running);
+    };
+    vi.mocked(proxyStatus).mockImplementation(async () => current);
+    vi.mocked(proxyAction).mockImplementation(async () => {
+      current = running;
+      return running;
+    });
     await renderAppToHome();
     await clickNetworkTab("上网代理");
     await waitForUI(() => expect(findButton(container, "开启")?.disabled).toBe(false));
@@ -2660,19 +2639,10 @@ async function renderApp(initialEntries?: string[]) {
   return queryClient;
 }
 
-async function waitForLoginQueries(queryClient: QueryClient) {
-  await act(async () => {
-    await vi.waitFor(() => expect(getLoginOptions).toHaveBeenCalledOnce());
-    await vi.waitFor(() =>
-      expect(
-        queryClient.getQueryState([
-          "auth",
-          "login-options",
-          useAppStore.getState().host?.serverUrl,
-        ])?.status,
-      ).toBe("success"),
-    );
-  });
+async function waitForLoginQueries(_queryClient: QueryClient) {
+  await waitForUI(() =>
+    expect(findButton(container, "使用 Soha 登录")).not.toBeNull(),
+  );
 }
 
 async function clickNavigation(label: string) {

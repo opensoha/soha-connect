@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ConnectIcon } from '@/components/connect-icon'
 import { useText } from '@/i18n'
 import { eventToAccelerator, formatAccelerator } from '@/shortcuts'
@@ -20,6 +20,17 @@ export function ShortcutRecorder({
   const [recording, setRecording] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const formatted = formatAccelerator(value, isMac)
+
+  useEffect(() => {
+    if (!recording) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (buttonRef.current && !buttonRef.current.contains(event.target as Node)) {
+        setRecording(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [recording])
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (!recording) return
@@ -63,7 +74,11 @@ export function ShortcutRecorder({
         onBlur={() => setRecording(false)}
         onClick={() => {
           if (disabled) return
-          setRecording((prev) => !prev)
+          setRecording((prev) => {
+            const next = !prev
+            if (next) buttonRef.current?.focus()
+            return next
+          })
         }}
         onKeyDown={handleKeyDown}
         ref={buttonRef}

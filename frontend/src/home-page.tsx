@@ -22,6 +22,7 @@ import {
   getNetworkLinkStatus,
   getNetworkStatus,
   openBrowserURL,
+  proxyStatus,
 } from '@/native/host'
 import { Page } from '@/pages'
 import { applicationImageURL, usePortalActions } from '@/portal-pages'
@@ -90,6 +91,7 @@ export function HomePage() {
   const text = useText()
   const { message } = App.useApp()
   const host = useAppStore((state) => state.host)
+  const session = useAppStore((state) => state.session)
   const permissionKeys = useAppStore(
     (state) => state.bootstrap?.permissionSnapshot.permissionKeys,
   )
@@ -98,23 +100,30 @@ export function HomePage() {
   const portalActions = usePortalActions()
 
   const linkQuery = useQuery({
-    queryKey: ['overview', 'network-link'],
+    queryKey: ['native-network-link'],
     queryFn: getNetworkLinkStatus,
     enabled: !mobile,
     staleTime: 15_000,
     retry: false,
   })
   const networkQuery = useQuery({
-    queryKey: ['overview', 'network-status'],
+    queryKey: ['network-status'],
     queryFn: getNetworkStatus,
     enabled: !mobile,
     staleTime: 15_000,
     retry: false,
   })
-  const proxyQuery = useQuery({
-    queryKey: ['overview', 'proxy-status'],
+  const proxyAppQuery = useQuery({
+    queryKey: ['mihomo-app-status'],
     queryFn: getMihomoAppStatus,
     enabled: !mobile,
+    staleTime: 15_000,
+    retry: false,
+  })
+  const proxyWorkbenchQuery = useQuery({
+    queryKey: ['proxy-workbench', host?.serverUrl, session?.user.userId],
+    queryFn: proxyStatus,
+    enabled: !mobile && Boolean(session),
     staleTime: 15_000,
     retry: false,
   })
@@ -142,7 +151,8 @@ export function HomePage() {
 
   const link = linkQuery.data
   const net = networkQuery.data
-  const proxy = proxyQuery.data
+  const proxy = proxyAppQuery.data
+  const workbench = proxyWorkbenchQuery.data
 
   const linkSummary = link?.connected
     ? link.openWifiSsid || (link.medium === 'wired' ? text.networkWired : text.networkWifi)
@@ -156,16 +166,40 @@ export function HomePage() {
       : vpnDegraded
         ? text.overviewDegraded
         : text.overviewDisconnected
-  const proxyConfigured = Boolean(proxy?.configured)
-  const proxySummary = proxyConfigured
-    ? proxy?.selectedProxy || text.overviewConfigured
-    : text.overviewNotConfigured
+  const managedRunning = workbench?.process.state === 'running'
+  const managedConfigured = Boolean(
+    workbench?.profileId || net?.mihomoMode === 'managed_follow',
+  )
+  const personalConfigured = Boolean(proxy?.configured)
+  const proxyActive = managedRunning || personalConfigured || managedConfigured
+  const selectedGroup = workbench?.groups.find((group) => group.selectedNodeId)
+  const selectedNodeLabel = selectedGroup?.selectedNodeId
+    ? workbench?.nodes.find((node) => node.nodeId === selectedGroup.selectedNodeId)?.label ||
+      selectedGroup.selectedNodeId
+    : undefined
+  const proxySummary = managedRunning
+    ? selectedNodeLabel || text.overviewConnected
+    : personalConfigured
+      ? proxy?.selectedProxy || text.overviewConfigured
+      : managedConfigured
+        ? text.overviewConfigured
+        : text.overviewNotConfigured
+  const proxyTagColor = managedRunning ? 'success' : proxyActive ? 'processing' : 'default'
   const enrolled = Boolean(net && net.state !== 'awaiting_enrollment')
-  const securitySummary = !net
-    ? text.overviewChecking
-    : enrolled
-      ? text.overviewEnrolled
-      : text.overviewAwaitingEnroll
+  const securitySummary = networkQuery.isError
+    ? text.overviewDisconnected
+    : !net
+      ? text.overviewChecking
+      : enrolled
+        ? text.overviewEnrolled
+        : text.overviewAwaitingEnroll
+  const securityTagColor = networkQuery.isError
+    ? 'default'
+    : !net
+      ? 'warning'
+      : enrolled
+        ? 'success'
+        : 'warning'
 
   const favorites = portalQuery.data?.favorites ?? []
   const [selectedCategory, setSelectedCategory] = useState('')
@@ -240,7 +274,7 @@ export function HomePage() {
                   <RightOutlined className="connect-overview-card__arrow" />
                 </span>
                 <span className="connect-overview-card__status">
-                  <Tag color={proxyConfigured ? 'processing' : 'default'}>{proxySummary}</Tag>
+                  <Tag color={proxyTagColor}>{proxySummary}</Tag>
                 </span>
               </span>
             </Link>
@@ -255,7 +289,7 @@ export function HomePage() {
                   <RightOutlined className="connect-overview-card__arrow" />
                 </span>
                 <span className="connect-overview-card__status">
-                  <Tag color={enrolled ? 'success' : 'warning'}>{securitySummary}</Tag>
+                  <Tag color={securityTagColor}>{securitySummary}</Tag>
                 </span>
               </span>
             </Link>

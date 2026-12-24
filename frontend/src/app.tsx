@@ -79,6 +79,7 @@ import { avatarURL, displayName } from '@/types'
 
 export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {}) {
   const text = useText()
+  const hostReady = useAppStore((state) => Boolean(state.host))
   const mobile = useAppStore((state) => isMobilePlatform(state.host?.app.platform))
   return (
     <ErrorBoundary
@@ -88,7 +89,7 @@ export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {
     >
       <MemoryRouter initialEntries={initialEntries}>
         <SessionBridge />
-        {!mobile ? (
+        {hostReady && !mobile ? (
           <>
             <TrayStateSync />
             <GlobalShortcutSync />
@@ -156,8 +157,11 @@ function TrayStateSync() {
 
 function GlobalShortcutSync() {
   const toggleWindow = useAppStore((state) => state.shortcuts.toggleWindow)
+  const syncedRef = useRef(false)
 
   useEffect(() => {
+    if (syncedRef.current) return
+    syncedRef.current = true
     void setHostGlobalShortcut(toggleWindow).catch(() => undefined)
   }, [toggleWindow])
 
@@ -337,6 +341,7 @@ function DesktopShellInner() {
   const session = useAppStore((state) => state.session)
   const bootstrap = useAppStore((state) => state.bootstrap)
   const shortcuts = useAppStore((state) => state.shortcuts)
+  const setHost = useAppStore((state) => state.setHost)
   const setConnection = useAppStore((state) => state.setConnection)
   const clearSession = useAppStore((state) => state.clearSession)
   const [checkingConnection, setCheckingConnection] = useState(false)
@@ -366,6 +371,7 @@ function DesktopShellInner() {
       host?.serverUrl,
       host?.app.deviceId,
       session?.user.userId,
+      host?.app.reportedFacts?.collectedAt,
     ],
     queryFn: async ({ signal }) => {
       const deviceId = host!.app.deviceId!
@@ -469,6 +475,21 @@ function DesktopShellInner() {
   }, [refreshConnection])
 
   useEffect(() => {
+    if (!host?.app.deviceId || !session?.user.userId) return
+    const timer = window.setInterval(() => {
+      void getHostState()
+        .then((next) => {
+          const current = useAppStore.getState().host
+          if (next.app.reportedFacts?.collectedAt !== current?.app.reportedFacts?.collectedAt) {
+            setHost(next)
+          }
+        })
+        .catch(() => undefined)
+    }, 15 * 60_000)
+    return () => window.clearInterval(timer)
+  }, [host?.app.deviceId, session?.user.userId, setHost])
+
+  useEffect(() => {
     workspace.current?.focus()
   }, [location.pathname])
 
@@ -489,13 +510,13 @@ function DesktopShellInner() {
         matchesAccelerator(event, shortcuts.commandPalette, isMac)
       ) {
         event.preventDefault()
-        setCommandOpen((open) => {
-          if (!open) {
-            setCommandScope('all')
-            setCommandQuery('')
-          }
-          return !open
-        })
+        if (!commandOpen) {
+          setCommandScope('all')
+          setCommandQuery('')
+          setCommandOpen(true)
+        } else {
+          setCommandOpen(false)
+        }
         return
       }
       if (

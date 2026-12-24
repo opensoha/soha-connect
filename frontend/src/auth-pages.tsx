@@ -10,9 +10,9 @@ import { useNavigate } from 'react-router-dom'
 import {
   cancelDeviceLogin,
   getBootstrap,
-  getLoginOptions,
   loginWithSohaWeb,
   pollDeviceLogin,
+  setAccessToken,
   startDeviceLogin,
   type DeviceLoginStart,
 } from '@/api'
@@ -305,9 +305,12 @@ export function LoginPage() {
   const [pkcePending, setPkcePending] = useState(false)
   const [deviceWaiting, setDeviceWaiting] = useState<DeviceLoginStart | null>(null)
   const [deviceStarting, setDeviceStarting] = useState(false)
+  const [retryingConnection, setRetryingConnection] = useState(false)
   const pkceController = useRef<AbortController | null>(null)
   const devicePollTimer = useRef<number | null>(null)
   const devicePollToken = useRef(0)
+  const activeDeviceGrantRef = useRef<string | null>(null)
+  const mountedRef = useRef(true)
   const host = useAppStore((state) => state.host)
   const connection = useAppStore((state) => state.connection)
   const setHost = useAppStore((state) => state.setHost)
@@ -316,11 +319,6 @@ export function LoginPage() {
   const hostedUnassigned =
     host?.configurationSource === 'hosted' &&
     host.hostedAllocation?.status !== 'resolved'
-  const optionsQuery = useQuery({
-    queryKey: ['auth', 'login-options', host?.serverUrl],
-    queryFn: getLoginOptions,
-    enabled: !hostedUnassigned,
-  })
   const stopDevicePolling = () => {
     devicePollToken.current += 1
     if (devicePollTimer.current !== null) {
@@ -329,32 +327,53 @@ export function LoginPage() {
     }
   }
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
       pkceController.current?.abort()
       stopDevicePolling()
-    },
-    [],
-  )
+      if (activeDeviceGrantRef.current) {
+        const grantId = activeDeviceGrantRef.current
+        activeDeviceGrantRef.current = null
+        void cancelDeviceLogin(grantId).catch(() => undefined)
+      }
+    }
+  }, [])
 
   const loginSohaWeb = async () => {
     if (pkceController.current || deviceWaiting || deviceStarting) return
     const controller = new AbortController()
     pkceController.current = controller
     setPkcePending(true)
+    let tokenInstalled = false
     try {
       const session = await loginWithSohaWeb(controller.signal)
+      tokenInstalled = true
+      if (!mountedRef.current || controller.signal.aborted) {
+        setAccessToken(null)
+        return
+      }
       const bootstrap = await getBootstrap()
+      if (!mountedRef.current || controller.signal.aborted) {
+        setAccessToken(null)
+        return
+      }
       commitSession(session, bootstrap)
       navigate('/home', { replace: true })
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (tokenInstalled) {
+        setAccessToken(null)
+      }
+      if (mountedRef.current && !controller.signal.aborted) {
         message.error(readableError(error, text))
       }
     } finally {
       if (pkceController.current === controller) {
         pkceController.current = null
-        setPkcePending(false)
+        if (mountedRef.current) {
+          setPkcePending(false)
+        }
       }
     }
   }
@@ -366,22 +385,35 @@ export function LoginPage() {
   }
 
   const scheduleDevicePoll = (grant: DeviceLoginStart, token: number, delayMs: number) => {
-    if (devicePollToken.current !== token) return
+    if (!mountedRef.current || devicePollToken.current !== token) return
     devicePollTimer.current = window.setTimeout(() => {
       void (async () => {
-        if (devicePollToken.current !== token) return
+        if (!mountedRef.current || devicePollToken.current !== token) return
         try {
           const result = await pollDeviceLogin(grant.grantId)
-          if (devicePollToken.current !== token) return
+          if (!mountedRef.current || devicePollToken.current !== token) return
           if (result.status === 'authenticated') {
+            activeDeviceGrantRef.current = null
             stopDevicePolling()
             setDeviceWaiting(null)
-            const bootstrap = await getBootstrap()
-            commitSession(result.session, bootstrap)
-            navigate('/home', { replace: true })
+            try {
+              const bootstrap = await getBootstrap()
+              if (!mountedRef.current) {
+                setAccessToken(null)
+                return
+              }
+              commitSession(result.session, bootstrap)
+              navigate('/home', { replace: true })
+            } catch (bootstrapError) {
+              setAccessToken(null)
+              if (mountedRef.current) {
+                message.error(readableError(bootstrapError, text))
+              }
+            }
             return
           }
           if (result.status === 'error') {
+            activeDeviceGrantRef.current = null
             stopDevicePolling()
             setDeviceWaiting(null)
             const errMsg =
@@ -396,7 +428,8 @@ export function LoginPage() {
           const nextDelay = Math.max(result.retryAfter || grant.interval || 2, 1) * 1000
           scheduleDevicePoll(grant, token, nextDelay)
         } catch (error) {
-          if (devicePollToken.current !== token) return
+          if (!mountedRef.current || devicePollToken.current !== token) return
+          activeDeviceGrantRef.current = null
           stopDevicePolling()
           setDeviceWaiting(null)
           message.error(readableError(error, text))
@@ -413,20 +446,30 @@ export function LoginPage() {
     setDeviceStarting(true)
     try {
       const started = await startDeviceLogin()
+      if (!mountedRef.current) {
+        void cancelDeviceLogin(started.grantId).catch(() => undefined)
+        return
+      }
+      activeDeviceGrantRef.current = started.grantId
       setDeviceWaiting(started)
       const token = devicePollToken.current + 1
       devicePollToken.current = token
       const initialDelay = Math.max(started.interval || 2, 1) * 1000
       scheduleDevicePoll(started, token, initialDelay)
     } catch (error) {
-      message.error(readableError(error, text))
+      if (mountedRef.current) {
+        message.error(readableError(error, text))
+      }
     } finally {
-      setDeviceStarting(false)
+      if (mountedRef.current) {
+        setDeviceStarting(false)
+      }
     }
   }
 
   const cancelDeviceCodeLogin = () => {
     const current = deviceWaiting
+    activeDeviceGrantRef.current = null
     stopDevicePolling()
     setDeviceWaiting(null)
     if (current) {
@@ -444,12 +487,32 @@ export function LoginPage() {
     }
   }
 
+  const retryServerConnection = async (serverUrl = host?.serverUrl) => {
+    if (!serverUrl || retryingConnection) return
+    setRetryingConnection(true)
+    setConnection({ status: 'checking', serverUrl })
+    try {
+      const checked = await checkServer(serverUrl)
+      if (mountedRef.current) {
+        setConnection(checked)
+      }
+    } catch {
+      if (mountedRef.current) {
+        setConnection({ status: 'offline', serverUrl, code: 'host_unavailable' })
+      }
+    } finally {
+      if (mountedRef.current) {
+        setRetryingConnection(false)
+      }
+    }
+  }
+
   const { mutate: retryLoginAllocation, isPending: allocationPending } = useMutation({
     mutationFn: retryHostedAllocation,
     onSuccess: (nextHost) => {
       setHost(nextHost)
       if (nextHost.hostedAllocation?.status === 'resolved') {
-        setConnection({ status: 'checking', serverUrl: nextHost.serverUrl })
+        void retryServerConnection(nextHost.serverUrl)
       }
     },
     onError: (error) => message.error(readableError(error, text)),
@@ -461,12 +524,9 @@ export function LoginPage() {
     }
   }, [hostedUnassigned, host?.hostedAllocation?.status, retryLoginAllocation])
 
-  const loginOptionsUnavailable = optionsQuery.isError
   const loginConnectionStatus = hostedUnassigned
     ? 'unconfigured'
-    : loginOptionsUnavailable
-      ? 'offline'
-      : connection?.status ?? 'checking'
+    : connection?.status ?? 'checking'
   const connectionCopy =
     connection &&
     connection.status !== 'online' &&
@@ -521,19 +581,20 @@ export function LoginPage() {
               {text.backToConnection}
             </Button>
           </div>
-          {!hostedUnassigned && (connectionCopy || loginOptionsUnavailable) ? (
+          {!hostedUnassigned && connectionCopy ? (
             <Alert
               action={
                 <Button
-                  onClick={() => void optionsQuery.refetch()}
+                  loading={retryingConnection}
+                  onClick={() => void retryServerConnection()}
                   size="small"
                 >
                   {text.retry}
                 </Button>
               }
-              description={connectionCopy?.description || text.offlineHelp}
+              description={connectionCopy.description}
               showIcon
-              title={connectionCopy?.title || text.offlineTitle}
+              title={connectionCopy.title}
               type="warning"
             />
           ) : null}

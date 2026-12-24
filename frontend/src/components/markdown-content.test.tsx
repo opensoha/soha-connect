@@ -1,7 +1,13 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { expandEmojiShortcodes, MarkdownContent, markdownToPlainText } from './markdown-content'
+import {
+  expandEmojiShortcodes,
+  MarkdownContent,
+  markdownToPlainText,
+  parseSafeHttpsImageUrl,
+  parseSafeHttpUrl,
+} from './markdown-content'
 
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, writable: true })
 
@@ -58,5 +64,40 @@ describe('MarkdownContent (Soha Connect)', () => {
   it('flattens markdown and expands emoji for popover summaries', () => {
     expect(expandEmojiShortcodes('Hi :bell:')).toBe('Hi 🔔')
     expect(markdownToPlainText('### :memo: **计划**\n- [x] 已完成')).toBe('📝 计划 ☑ 已完成')
+  })
+
+  it('rejects unsafe link and image URLs and sets no-referrer on external https images', async () => {
+    expect(parseSafeHttpUrl('javascript:alert(1)')).toBeUndefined()
+    expect(parseSafeHttpUrl('data:text/html,hi')).toBeUndefined()
+    expect(parseSafeHttpUrl('file:///etc/passwd')).toBeUndefined()
+    expect(parseSafeHttpUrl('https://user:pass@example.com/path')).toBeUndefined()
+    expect(parseSafeHttpUrl(`https://example.com/${'a'.repeat(4096)}`)).toBeUndefined()
+
+    expect(parseSafeHttpsImageUrl('http://cdn.example.com/a.png')).toBeUndefined()
+    expect(parseSafeHttpsImageUrl('https://localhost/a.png')).toBeUndefined()
+    expect(parseSafeHttpsImageUrl('https://127.0.0.1:8080/a.png')).toBeUndefined()
+    expect(parseSafeHttpsImageUrl('https://wails.localhost/a.png')).toBeUndefined()
+    expect(parseSafeHttpsImageUrl('https://user:pass@cdn.example.com/a.png')).toBeUndefined()
+    expect(parseSafeHttpsImageUrl('https://cdn.example.com/a.png')).toBe('https://cdn.example.com/a.png')
+
+    const sample = [
+      '![safe](https://cdn.example.com/ok.png)',
+      '![http](http://cdn.example.com/no.png)',
+      '![local](https://wails.localhost/no.png)',
+    ].join('\n\n')
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(<MarkdownContent content={sample} />)
+    })
+
+    const imgs = container.querySelectorAll('img')
+    expect(imgs).toHaveLength(1)
+    expect(imgs[0].getAttribute('src')).toBe('https://cdn.example.com/ok.png')
+    expect(imgs[0].getAttribute('referrerpolicy')).toBe('no-referrer')
+
+    await act(async () => root.unmount())
   })
 })

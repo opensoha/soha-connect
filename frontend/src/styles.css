@@ -1691,7 +1691,7 @@ input {
 }
 
 .shortcut-recorder-empty {
-  color: var(--text-tertiary);
+  color: var(--text-muted);
 }
 
 .shortcut-recorder-prompt {
@@ -1709,7 +1709,7 @@ input {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-muted);
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }

@@ -80,13 +80,21 @@ export function useGlobalSearch({
     open && (portalQuery.isFetching || softwareQuery.isFetching),
   )
 
+  const portalApps = useMemo(
+    () => (canAccessPortal ? portalQuery.data?.applications || [] : []),
+    [canAccessPortal, portalQuery.data?.applications],
+  )
+  const packages = useMemo(
+    () => softwareQuery.data?.items || [],
+    [softwareQuery.data?.items],
+  )
+
   const allItems = useMemo<CommandPaletteItem[]>(() => {
     const items: CommandPaletteItem[] = []
     const isAllDefaultView = activeScope === 'all' && !trimmed
 
     // 1. Apps
     if (canAccessPortal) {
-      const portalApps = portalQuery.data?.applications || []
       portalApps.slice(0, isAllDefaultView ? 4 : portalApps.length).forEach((app) => {
         items.push({
           id: `portal-app-${app.id}`,
@@ -103,7 +111,6 @@ export function useGlobalSearch({
     }
 
     // 2. Software Store
-    const packages = softwareQuery.data?.items || []
     packages.slice(0, isAllDefaultView ? 4 : packages.length).forEach((pkg) => {
       items.push({
         id: `software-pkg-${pkg.id}`,
@@ -130,7 +137,13 @@ export function useGlobalSearch({
       onSelect: () => navigate('/home'),
     })
 
-    const toggleToDark = themeMode === 'light'
+    const isDark =
+      themeMode === 'dark' ||
+      (themeMode === 'system' &&
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches)
+    const toggleToDark = !isDark
     items.push(
       {
         id: 'nav-network',
@@ -270,36 +283,52 @@ export function useGlobalSearch({
     canAccessPortal,
     locale,
     navigate,
-    portalQuery.data?.applications,
+    packages,
+    portalApps,
     setLocale,
     setThemeMode,
-    softwareQuery.data?.items,
     text,
     themeMode,
     trimmed,
   ])
 
   const scopes = useMemo<CommandScopeTab[]>(() => {
-    const counts: Partial<Record<Exclude<CommandScope, 'all'>, number>> = {}
     const normalized = trimmed.toLowerCase()
-    for (const item of allItems) {
-      if (!item.scope) continue
-      if (normalized) {
-        const hay = [item.label, item.subtitle ?? '', item.badge ?? '', ...(item.keywords ?? [])]
-          .join(' ')
-          .toLowerCase()
-        if (!hay.includes(normalized)) continue
-      }
-      counts[item.scope] = (counts[item.scope] || 0) + 1
-    }
+    const matches = (parts: string[]) =>
+      !normalized || parts.join(' ').toLowerCase().includes(normalized)
+    const appsCount = portalApps.filter((app) =>
+      matches([
+        app.name,
+        app.description || app.category || app.providerType || '',
+        app.favorite ? text.portalFavorites : text.portalApplications,
+        app.slug,
+        app.category || '',
+        app.providerType || '',
+        ...(app.tags || []),
+      ]),
+    ).length
+    const softwareCount = packages.filter((pkg) =>
+      matches([
+        pkg.name,
+        `${pkg.publisher} · v${pkg.version} · ${formatCompactSize(pkg.size)}`,
+        pkg.category || text.software,
+        pkg.publisher,
+        pkg.description || '',
+        pkg.version,
+      ]),
+    ).length
+    const commandsCount = allItems.filter((item) => {
+      if (item.scope !== 'commands') return false
+      return matches([item.label, item.subtitle ?? '', item.badge ?? '', ...(item.keywords ?? [])])
+    }).length
     const tabs: CommandScopeTab[] = [{ id: 'all', label: text.searchScopeAll }]
     if (canAccessPortal) {
-      tabs.push({ id: 'apps', label: text.searchScopeApps, count: counts.apps })
+      tabs.push({ id: 'apps', label: text.searchScopeApps, count: appsCount })
     }
-    tabs.push({ id: 'software', label: text.searchScopeSoftware, count: counts.software })
-    tabs.push({ id: 'commands', label: text.searchScopeCommands, count: counts.commands })
+    tabs.push({ id: 'software', label: text.searchScopeSoftware, count: softwareCount })
+    tabs.push({ id: 'commands', label: text.searchScopeCommands, count: commandsCount })
     return tabs
-  }, [allItems, canAccessPortal, text, trimmed])
+  }, [allItems, canAccessPortal, packages, portalApps, text, trimmed])
 
   return { items: allItems, scopes, loading }
 }

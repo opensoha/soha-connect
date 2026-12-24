@@ -149,4 +149,33 @@ describe('SettingsPage shortcuts section', () => {
     )
     expect(useAppStore.getState().shortcuts).toEqual(DEFAULT_SHORTCUTS)
   })
+
+  it('focuses on click, records accelerator, and cancels recording on outside pointerdown', async () => {
+    renderSettings()
+    await vi.waitFor(() => expect(container.textContent).toContain('快捷键'))
+
+    const contextBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="当前页面搜索"]',
+    )!
+    const focusSpy = vi.spyOn(contextBtn, 'focus')
+    await act(async () => contextBtn.click())
+    expect(focusSpy).toHaveBeenCalled()
+    expect(contextBtn.getAttribute('data-shortcut-recorder')).toBe('true')
+
+    // Outside click exits recording mode without changing shortcut
+    await act(async () => {
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    })
+    expect(contextBtn.getAttribute('data-shortcut-recorder')).toBeNull()
+    expect(useAppStore.getState().shortcuts.contextSearch).toBe(DEFAULT_SHORTCUTS.contextSearch)
+
+    // Re-enter recording and save a custom shortcut
+    await act(async () => contextBtn.click())
+    await act(async () => {
+      contextBtn.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', metaKey: true, bubbles: true }),
+      )
+    })
+    expect(useAppStore.getState().shortcuts.contextSearch).toBe('CmdOrCtrl+J')
+  })
 })

@@ -42,13 +42,40 @@ export function expandEmojiShortcodes(text: string): string {
 
 export function parseSafeHttpUrl(raw: string): string | undefined {
   const trimmed = raw.trim()
-  if (!trimmed) return undefined
+  if (!trimmed || trimmed.length > 4096) return undefined
   try {
     const parsed = new URL(trimmed)
+    if (parsed.username || parsed.password) return undefined
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
       return parsed.toString()
     }
     return undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function parseSafeHttpsImageUrl(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 4096) return undefined
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      return undefined
+    }
+    const hostname = parsed.hostname.toLowerCase()
+    if (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '[::1]' ||
+      hostname === '0.0.0.0' ||
+      hostname.endsWith('.localhost') ||
+      hostname.endsWith('.local')
+    ) {
+      return undefined
+    }
+    return parsed.toString()
   } catch {
     return undefined
   }
@@ -256,7 +283,7 @@ function renderInline(
       )
     } else if (match[2]) {
       const alt = expandEmojiShortcodes(match[3] || '')
-      const safeUrl = parseSafeHttpUrl(match[4])
+      const safeUrl = parseSafeHttpsImageUrl(match[4])
       if (safeUrl) {
         nodes.push(
           <img
@@ -264,6 +291,7 @@ function renderInline(
             className="connect-markdown-image"
             key={key}
             loading="lazy"
+            referrerPolicy="no-referrer"
             src={safeUrl}
           />,
         )
