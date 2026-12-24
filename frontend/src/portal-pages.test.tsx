@@ -36,7 +36,7 @@ vi.mock('@/api', async (importOriginal) => {
   }
 })
 
-vi.mock('@/native/host', () => ({ openBrowserURL: vi.fn() }))
+vi.mock('@/native/host', () => ({ setHostAuthRetry: vi.fn(), openBrowserURL: vi.fn() }))
 
 const application = {
   id: 'app-1',

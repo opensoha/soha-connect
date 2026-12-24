@@ -75,6 +75,7 @@ import { useAppStore } from "@/store";
 import type { HostState, ProxyWorkbench, LocalProxyInterceptionStatus } from "@/types";
 
 vi.mock("@/native/host", () => ({
+  setHostAuthRetry: vi.fn(),
   HostError: class HostError extends Error {
     constructor(
       readonly status: number,

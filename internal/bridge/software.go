@@ -117,8 +117,7 @@ func (library *softwareLibrary) ServeHTTP(writer http.ResponseWriter, request *h
 func (library *softwareLibrary) list(writer http.ResponseWriter, request *http.Request) {
 	items, err := library.loadCatalog(request.Context(), request.Header.Get("Authorization"))
 	if err != nil {
-		logging.Log.Error("software catalog is unavailable", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unavailable", "error_type", logging.ErrorType(err))
-		writeError(writer, http.StatusServiceUnavailable, "catalog_unavailable", "软件目录暂不可用")
+		writeCatalogError(writer, request, err)
 		return
 	}
 	writeJSON(writer, http.StatusOK, softwareListResponse{Items: software.Packages(request.Context(), items, library.installedSoftware)})
@@ -157,8 +156,7 @@ func (library *softwareLibrary) install(writer http.ResponseWriter, request *htt
 		return
 	}
 	if err != nil {
-		logging.Log.Error("software catalog is unavailable", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unavailable", "error_type", logging.ErrorType(err))
-		writeError(writer, http.StatusServiceUnavailable, "catalog_unavailable", "软件目录暂不可用")
+		writeCatalogError(writer, request, err)
 		return
 	}
 	item, artifact, ok := software.Find(items, id, runtime.GOOS, runtime.GOARCH)
@@ -183,6 +181,28 @@ func (library *softwareLibrary) install(writer http.ResponseWriter, request *htt
 		library.runInstall(session, task.ID, item, artifact)
 	}()
 	writeJSON(writer, http.StatusAccepted, softwareTaskResponse{Task: task})
+}
+
+func writeCatalogError(writer http.ResponseWriter, request *http.Request, err error) {
+	var upstream *software.UpstreamStatusError
+	if errors.As(err, &upstream) {
+		switch upstream.StatusCode {
+		case http.StatusUnauthorized:
+			logging.Log.Warn("software catalog request unauthorized", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unauthorized", "upstream_status", upstream.StatusCode)
+			writeError(writer, http.StatusUnauthorized, "unauthorized", "登录已过期，请重新登录")
+			return
+		case http.StatusForbidden:
+			logging.Log.Warn("software catalog request forbidden", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_forbidden", "upstream_status", upstream.StatusCode)
+			writeError(writer, http.StatusForbidden, "forbidden", "无权访问软件目录")
+			return
+		default:
+			logging.Log.Error("software catalog upstream failed", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unavailable", "upstream_status", upstream.StatusCode)
+			writeError(writer, http.StatusServiceUnavailable, "catalog_unavailable", "软件目录暂不可用")
+			return
+		}
+	}
+	logging.Log.Error("software catalog is unavailable", "request_id", request.Header.Get("X-Request-Id"), "component", "software", "event", "app.software.catalog_unavailable", "error_type", logging.ErrorType(err), "error", err.Error())
+	writeError(writer, http.StatusServiceUnavailable, "catalog_unavailable", "软件目录暂不可用")
 }
 
 func (library *softwareLibrary) loadCatalog(ctx context.Context, authorization string) ([]software.Item, error) {

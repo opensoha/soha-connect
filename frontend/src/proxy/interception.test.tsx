@@ -7,7 +7,7 @@ import { useAppStore } from '@/store'
 import type { LocalProxyInterceptionStatus } from '@/types'
 vi.stubGlobal('ResizeObserver',class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn() })
 const host = vi.hoisted(()=>({get:vi.fn(),set:vi.fn()}))
-vi.mock('@/native/host',()=>({getLocalProxyInterception:host.get,setLocalProxyInterception:host.set}))
+vi.mock('@/native/host',()=>({setHostAuthRetry:vi.fn(),getLocalProxyInterception:host.get,setLocalProxyInterception:host.set}))
 const initial:LocalProxyInterceptionStatus = {generation:4,desiredSystemProxy:false,desiredTUN:false,systemProxy:false,tun:false,state:'inactive',cleanupPending:false,observedAt:'2026-11-08T00:00:00Z',capabilities:{systemProxy:true,tun:true},impact:{ipv4:true,ipv6:false,dns:true,systemProxyScope:'Current signed-in user',networkService:'Wi-Fi'}}
 let dispose:()=>Promise<void>
 afterEach(async()=>{await dispose?.();host.get.mockReset();host.set.mockReset();useAppStore.setState({locale:'zh_CN'})})

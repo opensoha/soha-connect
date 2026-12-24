@@ -795,6 +795,112 @@ describe('API transport', () => {
     expect(new Headers(taskInit.headers).get('Authorization')).toBeNull()
   })
 
+  it('refreshes an expired access token and retries listSoftware once', async () => {
+    const listener = vi.fn()
+    setSessionListener(listener)
+    setAccessToken('stale-token')
+    const software = {
+      id: 'pkg-1',
+      name: 'Soha Agent',
+      publisher: 'OpenSoha',
+      version: '1.2.3',
+      size: 12_345,
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ data: { user: principal, tokens: { accessToken: 'fresh-token' } } }))
+      .mockResolvedValueOnce(jsonResponse({ data: { user: principal, currentUser: principal, permissionSnapshot: { permissionKeys: [] } } }))
+      .mockResolvedValueOnce(jsonResponse({ items: [software] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const listed = await listSoftware('stale-token')
+    expect(listed).toEqual({ items: [software] })
+    expect(listener).toHaveBeenCalledOnce()
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ accessToken: 'fresh-token' }),
+      expect.objectContaining({ user: expect.objectContaining({ userId: principal.userId }) }),
+    )
+    const [retryPath, retryInit] = fetchMock.mock.calls[3] as [string, RequestInit]
+    expect(retryPath).toBe('/app/v1/software')
+    expect(new Headers(retryInit.headers).get('Authorization')).toBe('Bearer fresh-token')
+  })
+
+  it('refreshes an expired access token and retries installSoftware once', async () => {
+    setSessionListener(vi.fn())
+    setAccessToken('stale-token')
+    const queued = {
+      id: 'task-1',
+      softwareId: 'pkg-1',
+      name: 'Soha Agent',
+      state: 'queued' as const,
+      progress: 0,
+      message: '等待下载',
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ data: { user: principal, tokens: { accessToken: 'fresh-token' } } }))
+      .mockResolvedValueOnce(jsonResponse({ data: { user: principal, currentUser: principal, permissionSnapshot: { permissionKeys: [] } } }))
+      .mockResolvedValueOnce(jsonResponse({ task: queued }, 202))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(installSoftware('pkg-1', 'stale-token')).resolves.toEqual({ task: queued })
+    const [retryPath, retryInit] = fetchMock.mock.calls[3] as [string, RequestInit]
+    expect(retryPath).toBe('/app/v1/software/pkg-1/install')
+    expect(retryInit.method).toBe('POST')
+    expect(new Headers(retryInit.headers).get('Authorization')).toBe('Bearer fresh-token')
+  })
+
+  it('clears the session and rejects with 401 HostError when refresh fails', async () => {
+    const listener = vi.fn()
+    setSessionListener(listener)
+    setAccessToken('stale-token')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: 'refresh expired' } }, 401))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(listSoftware('stale-token')).rejects.toMatchObject({ status: 401, code: 'unauthorized' })
+    expect(listener).toHaveBeenCalledOnce()
+    expect(listener).toHaveBeenCalledWith(null)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('falls through to single-flight refresh if a rotated token also gets 401', async () => {
+    const listener = vi.fn()
+    setSessionListener(listener)
+    setAccessToken('rotated-but-revoked')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: 'refresh expired' } }, 401))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(listSoftware('old-token')).rejects.toMatchObject({ status: 401, code: 'unauthorized' })
+    expect(new Headers((fetchMock.mock.calls[0] as [string, RequestInit])[1].headers).get('Authorization')).toBe('Bearer old-token')
+    expect(new Headers((fetchMock.mock.calls[1] as [string, RequestInit])[1].headers).get('Authorization')).toBe('Bearer rotated-but-revoked')
+    expect((fetchMock.mock.calls[2] as [string, RequestInit])[0]).toBe('/api/v1/auth/refresh')
+    expect(listener).toHaveBeenCalledOnce()
+    expect(listener).toHaveBeenCalledWith(null)
+  })
+
+  it('does not refresh software requests after session logout while in flight', async () => {
+    let complete!: (response: Response) => void
+    const listener = vi.fn()
+    setSessionListener(listener)
+    setAccessToken('stale-token')
+    const fetchMock = vi.fn().mockImplementation(() => new Promise<Response>((resolve) => { complete = resolve }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const pending = listSoftware('stale-token')
+    const result = expect(pending).rejects.toMatchObject({ status: 401, code: 'unauthorized' })
+    await vi.waitFor(() => expect(complete).toBeDefined())
+    setAccessToken(null)
+    complete(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+    await result
+    expect(listener).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('starts desktop provider login through the host and keeps only the access token', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
       data: {

@@ -27,8 +27,10 @@ import type {
   UserProfile,
 } from "@/types";
 import {
+  HostError,
   cancelDeviceAuth,
   pollDeviceAuth,
+  setHostAuthRetry,
   startDesktopAuth,
   startDeviceAuth,
   wailsRequestBodyHeader,
@@ -602,6 +604,54 @@ function isWailsAssetTransport(): boolean {
     globalThis.location.hostname === "wails.localhost"
   );
 }
+
+async function withHostAuthRetry<T>(
+  initialToken: string,
+  execute: (token: string) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const generation = sessionGeneration;
+  try {
+    const result = await execute(initialToken);
+    assertCurrentSession(generation);
+    return result;
+  } catch (error) {
+    if (
+      !(error instanceof HostError) ||
+      error.status !== 401 ||
+      signal?.aborted ||
+      generation !== sessionGeneration
+    ) {
+      throw error;
+    }
+    if (accessToken && accessToken !== initialToken) {
+      try {
+        const retried = await execute(accessToken);
+        assertCurrentSession(generation);
+        return retried;
+      } catch (retryError) {
+        if (
+          !(retryError instanceof HostError) ||
+          retryError.status !== 401 ||
+          signal?.aborted ||
+          generation !== sessionGeneration
+        ) {
+          throw retryError;
+        }
+      }
+    }
+    const session = await singleFlightRefresh();
+    if (session && !signal?.aborted) {
+      assertCurrentSession(generation);
+      const retried = await execute(session.accessToken);
+      assertCurrentSession(generation);
+      return retried;
+    }
+    throw error;
+  }
+}
+
+setHostAuthRetry(withHostAuthRetry);
 
 async function singleFlightRefresh(): Promise<Session | null> {
   if (!refreshInFlight) {

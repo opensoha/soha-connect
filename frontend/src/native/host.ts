@@ -228,12 +228,41 @@ export function installUpdate(): Promise<UpdateStatus> {
   );
 }
 
+type HostAuthRetry = <T>(
+  accessToken: string,
+  execute: (token: string) => Promise<T>,
+  signal?: AbortSignal,
+) => Promise<T>;
+
+let hostAuthRetry: HostAuthRetry | null = null;
+
+export function setHostAuthRetry(handler: HostAuthRetry | null): void {
+  hostAuthRetry = handler;
+}
+
+// Only software host routes use 401 refresh-and-retry. prepareServerSwitch uses
+// an optional bearer solely for best-effort logout on the old server and never
+// returns 401; endpointOnboarding returns HTTP 200 unavailable for stale tokens
+// and HTTP 401 only when the authenticated app session changed mid-flight.
+function authenticatedHostRequest<T>(
+  path: string,
+  accessToken: string,
+  init: RequestInit = {},
+  expectsDataEnvelope = true,
+): Promise<T> {
+  const execute = (token: string) =>
+    hostRequest<T>(path, bearerRequest(token, init), expectsDataEnvelope);
+  if (!hostAuthRetry) return execute(accessToken);
+  return hostAuthRetry(accessToken, execute, init.signal ?? undefined);
+}
+
 export function listSoftware(
   accessToken: string,
 ): Promise<SoftwareListResponse> {
-  return hostRequest<SoftwareListResponse>(
+  return authenticatedHostRequest<SoftwareListResponse>(
     "/app/v1/software",
-    bearerRequest(accessToken),
+    accessToken,
+    {},
     false,
   );
 }
@@ -242,9 +271,10 @@ export function installSoftware(
   softwareId: string,
   accessToken: string,
 ): Promise<SoftwareTaskResponse> {
-  return hostRequest<SoftwareTaskResponse>(
+  return authenticatedHostRequest<SoftwareTaskResponse>(
     `/app/v1/software/${encodeURIComponent(softwareId)}/install`,
-    bearerRequest(accessToken, jsonRequest({})),
+    accessToken,
+    jsonRequest({}),
     false,
   );
 }
