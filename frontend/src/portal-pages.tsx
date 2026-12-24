@@ -1,23 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
 import {
   AppstoreOutlined,
   ArrowLeftOutlined,
   LinkOutlined,
-  LoadingOutlined,
   StarFilled,
   StarOutlined,
 } from '@ant-design/icons'
-import { Alert, App, Avatar, Button, Descriptions, Empty, Segmented, Skeleton, Tag } from 'antd'
+import { Alert, App, Avatar, Button, Descriptions, Skeleton, Tag } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import {
   ApiError,
   getPortalApplication,
-  getPortalBootstrap,
   launchPortalApplication,
   setPortalFavorite,
 } from '@/api'
-import { CatalogSearch, catalogMatcher } from '@/components/catalog-search'
 import { type Text, useText } from '@/i18n'
 import { openBrowserURL } from '@/native/host'
 import { Page } from '@/pages'
@@ -26,132 +22,6 @@ import type {
   IdentityApplication,
   PortalLaunchDecision,
 } from '@/types'
-
-export function PortalPage() {
-  const text = useText()
-  return (
-    <Page hideHeader title={text.portal}>
-      <PortalWorkbench />
-    </Page>
-  )
-}
-
-export function PortalWorkbench() {
-  const text = useText()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const routeQuery = searchParams.get('q') || ''
-  const [search, setSearch] = useState(routeQuery)
-  useEffect(() => setSearch(routeQuery), [routeQuery])
-  const view = searchParams.get('tab') === 'favorites' ? 'favorites' : 'all'
-  const [category, setCategory] = useState('')
-  const compactCards = useAppStore((state) => state.portalCardSize === 'compact')
-  const portal = useQuery({ queryKey: ['portal', 'bootstrap'], queryFn: getPortalBootstrap })
-  const actions = usePortalActions()
-  const categories = useMemo(() => Array.from(new Set([
-    ...(portal.data?.categories || []),
-    ...(portal.data?.applications || []).map(applicationGroup),
-  ].filter(Boolean))), [portal.data?.applications, portal.data?.categories])
-  const applications = useMemo(() => {
-    const matches = catalogMatcher(search)
-    const source = view === 'favorites' ? portal.data?.favorites : portal.data?.applications
-    return (source || []).filter((application) => {
-      if (category && applicationGroup(application) !== category) return false
-      return matches(
-        application.name,
-        application.slug,
-        application.description,
-        application.category,
-        application.providerType,
-        ...(application.tags || []),
-      )
-    })
-  }, [category, portal.data?.applications, portal.data?.favorites, search, view])
-  const pinnedFavorites = useMemo(
-    () => (view === 'all' && !search.trim() && !category ? (portal.data?.favorites || []) : []),
-    [category, portal.data?.favorites, search, view],
-  )
-
-  if (portal.isLoading) {
-    return <Skeleton active paragraph={{ rows: 8 }} />
-  }
-  if (portal.isError || !portal.data) {
-    const failure = portalFailure(portal.error, text)
-    return (
-      <Alert
-        action={<Button onClick={() => void portal.refetch()} size="small">{text.retry}</Button>}
-        description={failure.description}
-        showIcon
-        title={failure.title}
-        type="error"
-      />
-    )
-  }
-
-  return (
-    <section aria-label={text.portal} className="portal-workbench">
-      <div className="portal-toolbar portal-catalog-toolbar">
-        <div className="portal-toolbar-main">
-          <div className="portal-toolbar-controls">
-            <Segmented
-              aria-label={text.portal}
-              onChange={(value) => {
-                const next = new URLSearchParams(searchParams)
-                if (value === 'favorites') {
-                  next.set('tab', 'favorites')
-                } else {
-                  next.delete('tab')
-                }
-                if (search) next.set('q', search)
-                else next.delete('q')
-                setSearchParams(next, { replace: true })
-              }}
-              options={[
-                { label: text.portalApplications, value: 'all' },
-                { icon: <StarOutlined />, label: text.portalFavorites, value: 'favorites' },
-              ]}
-              value={view}
-            />
-          </div>
-
-          <CatalogSearch scope="apps" value={search} onChange={setSearch} />
-        </div>
-        <div className="portal-categories" role="group" aria-label={text.portalCategory}>
-          <Button aria-pressed={!category} onClick={() => setCategory('')} size="small" type="default">{text.portalAll}</Button>
-          {categories.map((item) => (
-            <Button aria-pressed={category === item} key={item} onClick={() => setCategory(item)} size="small" type="default">{item}</Button>
-          ))}
-        </div>
-      </div>
-
-      <section aria-live="polite" className="portal-section">
-        <div className="portal-catalog-sections">
-          {pinnedFavorites.length ? (
-            <section aria-label={text.portalPinnedFavorites} className="portal-pinned-section">
-              <h2 className="portal-subsection-title">
-                <StarOutlined aria-hidden="true" />
-                {text.portalPinnedFavorites}
-              </h2>
-              <PortalGrid
-                actions={actions}
-                applications={pinnedFavorites}
-                compact
-              />
-            </section>
-          ) : null}
-          {applications.length ? (
-            <PortalGrid
-              actions={actions}
-              applications={applications}
-              compact={compactCards}
-            />
-          ) : (
-            <Empty description={search.trim() || category ? text.portalNoMatches : view === 'favorites' ? text.portalNoFavorites : text.portalEmpty} image={Empty.PRESENTED_IMAGE_SIMPLE} />
-          )}
-        </div>
-      </section>
-    </section>
-  )
-}
 
 export function PortalApplicationPage() {
   const text = useText()
@@ -228,63 +98,6 @@ export function PortalApplicationPage() {
       </div>
     </Page>
   )
-}
-
-function PortalGrid({ applications, actions, compact }: {
-  applications: IdentityApplication[]
-  actions: ReturnType<typeof usePortalActions>
-  compact: boolean
-}) {
-  const text = useText()
-  const serverURL = useAppStore((state) => state.host?.serverUrl)
-  return (
-    <div className={`portal-grid portal-tile-grid${compact ? ' compact' : ''}`}>
-      {applications.map((application) => {
-        const launching = actions.launch.isPending && actions.launch.variables?.id === application.id
-        const category = application.category?.trim()
-        return (
-          <article className="portal-card" key={application.id}>
-            <button
-              aria-busy={launching}
-              aria-label={`${text.portalOpen} ${application.name}`}
-              className="portal-card-launch"
-              disabled={launching}
-              onClick={() => actions.launch.mutate(application)}
-              type="button"
-            >
-              <Avatar
-                alt={application.name}
-                className="portal-card-icon"
-                icon={launching ? <LoadingOutlined spin /> : <AppstoreOutlined />}
-                shape="square"
-                size={compact ? 30 : 38}
-                src={launching ? undefined : applicationImageURL(application.iconUrl, serverURL)}
-              />
-              <span className="portal-card-identity">
-                <strong title={application.name}>{application.name}</strong>
-                {category ? <span className="portal-card-category">{category}</span> : null}
-              </span>
-              {compact ? null : <span className="portal-card-description">{application.description || application.slug}</span>}
-            </button>
-            <Button
-              aria-label={`${application.favorite ? text.portalUnfavorite : text.portalFavorite} ${application.name}`}
-              aria-pressed={Boolean(application.favorite)}
-              className="portal-card-favorite"
-              icon={application.favorite ? <StarFilled /> : <StarOutlined />}
-              loading={actions.favorite.isPending && actions.favorite.variables?.application.id === application.id}
-              onClick={() => actions.favorite.mutate({ application, favorite: !application.favorite })}
-              title={application.favorite ? text.portalUnfavorite : text.portalFavorite}
-              type="text"
-            />
-          </article>
-        )
-      })}
-    </div>
-  )
-}
-
-function applicationGroup(application: IdentityApplication): string {
-  return application.category?.trim() || application.providerType?.trim() || ''
 }
 
 export function applicationImageURL(raw: string | undefined, serverURL: string | undefined): string | undefined {

@@ -26,7 +26,6 @@ import { DEFAULT_SHORTCUTS } from '@/shortcuts'
 import { Page, SettingRow, connectionMessage, readableError, recoverHostAfterSwitch } from '@/pages'
 import {
   type LocaleCode,
-  type PortalCardSize,
   type ThemeMode,
   useAppStore,
 } from '@/store'
@@ -50,11 +49,9 @@ export function SettingsPage() {
   const session = useAppStore((state) => state.session)
   const themeMode = useAppStore((state) => state.themeMode)
   const locale = useAppStore((state) => state.locale)
-  const portalCardSize = useAppStore((state) => state.portalCardSize)
   const shortcuts = useAppStore((state) => state.shortcuts)
   const setThemeMode = useAppStore((state) => state.setThemeMode)
   const setLocale = useAppStore((state) => state.setLocale)
-  const setPortalCardSize = useAppStore((state) => state.setPortalCardSize)
   const setShortcuts = useAppStore((state) => state.setShortcuts)
   const resetShortcuts = useAppStore((state) => state.resetShortcuts)
   const setHost = useAppStore((state) => state.setHost)
@@ -266,17 +263,6 @@ export function SettingsPage() {
                 { label: 'English', value: 'en_US' },
               ]}
               value={locale}
-            />
-          </SettingRow>
-          <SettingRow label={text.portalCardSize}>
-            <Segmented
-              aria-label={text.portalCardSize}
-              onChange={(value) => setPortalCardSize(value as PortalCardSize)}
-              options={[
-                { label: text.portalCardStandard, value: 'standard' },
-                { label: text.portalCardCompact, value: 'compact' },
-              ]}
-              value={portalCardSize}
             />
           </SettingRow>
         </section>

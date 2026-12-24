@@ -161,6 +161,7 @@ func numericSoftwareVersion(version string) ([4]uint64, bool) {
 
 type Package struct {
 	ID               string `json:"id"`
+	SoftwareID       string `json:"softwareId,omitempty"`
 	Name             string `json:"name"`
 	Description      string `json:"description,omitempty"`
 	Publisher        string `json:"publisher"`
@@ -185,6 +186,7 @@ func Packages(ctx context.Context, items []Item, discover func(context.Context) 
 		item, artifact := selection.item, selection.artifact
 		entry := Package{
 			ID:          item.ID,
+			SoftwareID:  item.SoftwareID,
 			Name:        item.Name,
 			Description: item.Description,
 			Publisher:   item.Publisher,

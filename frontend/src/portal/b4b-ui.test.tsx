@@ -93,7 +93,6 @@ beforeEach(() => {
     bootstrap: testBootstrap,
     locale: 'zh_CN',
     themeMode: 'light',
-    portalCardSize: 'standard',
   })
 })
 

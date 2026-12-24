@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -51,5 +52,26 @@ func TestInstalledSoftwareRejectsConflictingPackageIdentities(t *testing.T) {
 	installed.excludeAmbiguousPackages([]compatibleSoftware{first, other})
 	if installed[key] != "" {
 		t.Fatal("different software ids matched the same uninstall entry")
+	}
+}
+
+func TestPackagesPreservesSoftwareID(t *testing.T) {
+	items := []Item{{
+		ID:         "b9ae9bd3-4679-4c11-9698-51e4adee45e9",
+		SoftwareID: "chrome",
+		Name:       "Google Chrome",
+		Publisher:  "Google LLC",
+		Version:    "134.0.6998.89",
+		Artifacts: []Artifact{{
+			Platform: runtime.GOOS,
+			Arch:     runtime.GOARCH,
+			URL:      "https://example.com/chrome.dmg",
+			FileName: "chrome.dmg",
+			Size:     6144,
+		}},
+	}}
+	pkgs := Packages(t.Context(), items, nil)
+	if len(pkgs) != 1 || pkgs[0].SoftwareID != "chrome" {
+		t.Fatalf("expected SoftwareID=chrome, got %#v", pkgs)
 	}
 }

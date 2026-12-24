@@ -528,7 +528,6 @@ describe("desktop app", () => {
       bootstrap: null,
       themeMode: "system",
       locale: "zh_CN",
-      portalCardSize: "standard",
     });
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -1979,10 +1978,10 @@ describe("desktop app", () => {
         (item) => item.textContent?.trim(),
       ),
     ).toEqual(
-      expect.arrayContaining(["跟随系统", "浅色", "深色", "标准", "紧凑"]),
+      expect.arrayContaining(["跟随系统", "浅色", "深色"]),
     );
+    expect(container.textContent).not.toContain("卡片尺寸");
     await clickSegmentedOption("深色");
-    await clickSegmentedOption("紧凑");
     await clickSegmentedOption("English");
     await act(async () => {
       await vi.waitFor(() =>
@@ -1990,9 +1989,6 @@ describe("desktop app", () => {
       );
       await vi.waitFor(() =>
         expect(useAppStore.getState().locale).toBe("en_US"),
-      );
-      await vi.waitFor(() =>
-        expect(useAppStore.getState().portalCardSize).toBe("compact"),
       );
     });
     expect(container.textContent).toContain("Appearance and language");
@@ -2023,7 +2019,7 @@ describe("desktop app", () => {
     const persisted = localStorage.getItem("soha-app-preferences") || "";
     expect(persisted).toContain("dark");
     expect(persisted).toContain("en_US");
-    expect(persisted).toContain("compact");
+    expect(persisted).not.toContain("portalCardSize");
   });
 
   it("waits for a managed VPN profile instead of offering local mode or scope inputs", async () => {

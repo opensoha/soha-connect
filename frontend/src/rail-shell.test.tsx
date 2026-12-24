@@ -128,7 +128,6 @@ beforeEach(() => {
     bootstrap: testBootstrap,
     locale: 'zh_CN',
     themeMode: 'light',
-    portalCardSize: 'standard',
   })
   vi.mocked(api.getAnnouncementInbox).mockResolvedValue({ items: [], unreadCount: 0 })
   vi.mocked(api.getPortalBootstrap).mockResolvedValue({

@@ -118,7 +118,6 @@ beforeEach(() => {
     bootstrap: testBootstrap,
     locale: 'zh_CN',
     themeMode: 'light',
-    portalCardSize: 'standard',
   })
   vi.mocked(host.listSoftware).mockResolvedValue({ items: softwareItems })
   vi.mocked(api.getNetworkAdmissionChoices).mockResolvedValue({

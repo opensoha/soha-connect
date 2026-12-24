@@ -18,7 +18,6 @@ describe('Task150 B1 redesign primitives', () => {
       bootstrap: null,
       themeMode: 'system',
       locale: 'zh_CN',
-      portalCardSize: 'standard',
     })
     container = document.createElement('div')
     document.body.appendChild(container)

@@ -58,7 +58,7 @@ export function SoftwareAppIcon({
   software: SoftwarePackage
   size?: number
 }) {
-  const key = software.id.toLowerCase()
+  const key = (software.softwareId || software.id).toLowerCase()
   const known = Object.prototype.hasOwnProperty.call(symbols, key) ? symbols[key] : undefined
   const initial = Array.from(software.name.trim())[0] || '?'
   const color = known?.[0] ?? colors[initial.codePointAt(0)! % colors.length]

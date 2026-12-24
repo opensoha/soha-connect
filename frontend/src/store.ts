@@ -6,7 +6,6 @@ import type { Bootstrap, ConnectionCheck, HostState, Principal, Session, UserPro
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type LocaleCode = 'zh_CN' | 'en_US'
-export type PortalCardSize = 'standard' | 'compact'
 
 export interface VPNRecoveryPlan {
   scope: string
@@ -29,7 +28,6 @@ interface AppState {
   bootstrap: Bootstrap | null
   themeMode: ThemeMode
   locale: LocaleCode
-  portalCardSize: PortalCardSize
   shortcuts: ShortcutConfig
   setHost: (host: HostState) => void
   setConnection: (connection: ConnectionCheck) => void
@@ -39,7 +37,6 @@ interface AppState {
   clearSession: () => void
   setThemeMode: (themeMode: ThemeMode) => void
   setLocale: (locale: LocaleCode) => void
-  setPortalCardSize: (portalCardSize: PortalCardSize) => void
   setShortcuts: (patch: Partial<ShortcutConfig>) => void
   resetShortcuts: () => void
 }
@@ -53,7 +50,6 @@ export const useAppStore = create<AppState>()(
       bootstrap: null,
       themeMode: 'system',
       locale: 'zh_CN',
-      portalCardSize: 'standard',
       shortcuts: { ...DEFAULT_SHORTCUTS },
       vpnRecovery: null,
       setVPNRecovery: (vpnRecovery) => set({ vpnRecovery }),
@@ -95,7 +91,6 @@ export const useAppStore = create<AppState>()(
       },
       setThemeMode: (themeMode) => set({ themeMode }),
       setLocale: (locale) => set({ locale }),
-      setPortalCardSize: (portalCardSize) => set({ portalCardSize }),
       setShortcuts: (patch) =>
         set((state) => ({
           shortcuts: sanitizeShortcuts({ ...state.shortcuts, ...patch }),
@@ -108,7 +103,6 @@ export const useAppStore = create<AppState>()(
       partialize: (state) => ({
         themeMode: state.themeMode,
         locale: state.locale,
-        portalCardSize: state.portalCardSize,
         shortcuts: state.shortcuts,
       }),
       merge: (persisted, current) => {
@@ -121,7 +115,6 @@ export const useAppStore = create<AppState>()(
               ? preferences.themeMode
               : 'system',
           locale: preferences.locale === 'en_US' ? 'en_US' : 'zh_CN',
-          portalCardSize: preferences.portalCardSize === 'compact' ? 'compact' : 'standard',
           shortcuts: sanitizeShortcuts(preferences.shortcuts),
         }
       },

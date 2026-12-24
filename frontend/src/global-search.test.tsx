@@ -128,7 +128,6 @@ beforeEach(() => {
     bootstrap: testBootstrap,
     locale: 'zh_CN',
     themeMode: 'light',
-    portalCardSize: 'standard',
     shortcuts: { ...DEFAULT_SHORTCUTS },
   })
   vi.mocked(host.getHostState).mockResolvedValue(testHost)

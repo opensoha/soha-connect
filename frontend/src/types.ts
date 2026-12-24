@@ -411,6 +411,7 @@ export interface SoftwarePackage {
   installedVersion?: string
   updateAvailable?: boolean
   id: string
+  softwareId?: string
   name: string
   description?: string
   publisher: string
