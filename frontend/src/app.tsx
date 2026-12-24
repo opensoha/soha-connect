@@ -640,29 +640,6 @@ function DesktopShellInner() {
             <img src="/logo.svg" alt="" width="32" height="32" />
           </NavLink>
           <div className="rail-middle">
-            <Tooltip
-              placement="right"
-              title={`${text.commandPaletteTrigger} (${isMac ? '⌘K' : 'Ctrl+K'})`}
-            >
-              <button
-                aria-label={text.commandPaletteTrigger}
-                className="rail-search-btn"
-                onClick={() => {
-                  setCommandScope('all')
-                  setCommandQuery('')
-                  setCommandOpen(true)
-                }}
-                type="button"
-              >
-                <span className="rail-nav-icon">
-                  <ConnectIcon name="search" />
-                </span>
-                <span className="rail-search-kbd visually-hidden">
-                  {isMac ? '⌘K' : text.railSearchLabel}
-                </span>
-              </button>
-            </Tooltip>
-
             <nav aria-label={text.desktopNavigation} className="rail-nav">
               {workNavigation.map((item) => (
                 <Tooltip key={item.path} placement="right" title={item.label}>
@@ -701,6 +678,28 @@ function DesktopShellInner() {
           </div>
 
           <div className="rail-footer">
+            <Tooltip
+              placement="right"
+              title={`${text.commandPaletteTrigger} (${isMac ? '⌘K' : 'Ctrl+K'})`}
+            >
+              <button
+                aria-label={text.commandPaletteTrigger}
+                className="rail-search-btn"
+                onClick={() => {
+                  setCommandScope('all')
+                  setCommandQuery('')
+                  setCommandOpen(true)
+                }}
+                type="button"
+              >
+                <span className="rail-nav-icon">
+                  <ConnectIcon name="search" />
+                </span>
+                <span className="rail-search-kbd visually-hidden">
+                  {isMac ? '⌘K' : text.railSearchLabel}
+                </span>
+              </button>
+            </Tooltip>
             <AnnouncementBell placement="rightBottom" />
             <div className="connection-controls rail-connection-controls">
               <Popover

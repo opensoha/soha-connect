@@ -214,18 +214,35 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
     expect(navLabels).not.toContain('门户')
     expect(navLabels.every((label) => !label?.includes('与'))).toBe(true)
 
+    const middle = container.querySelector('.rail-middle')
+    expect(middle?.querySelector('.rail-search-btn')).toBeNull()
+    expect(middle?.querySelector('a')?.getAttribute('href')).toBe('/home')
+
     const railSearch = container.querySelector<HTMLButtonElement>('.rail-search-btn')
     expect(railSearch).toBeTruthy()
     expect(container.querySelectorAll('.rail-divider').length).toBe(0)
     expect(container.querySelector('.rail-brand img')?.getAttribute('src')).toBe('/logo.svg')
 
-    // Footer contains announcement bell, connection pill, and profile avatar
+    // Footer contains search trigger, announcement bell, connection pill, and profile avatar in order
     const footer = container.querySelector('.rail-footer')
+    expect(footer?.querySelector('.rail-search-btn')).toBeTruthy()
     expect(footer?.querySelector('.rail-bell-btn')).toBeTruthy()
     expect(footer?.querySelector('.rail-status-btn .rail-status-label')).toBeTruthy()
     expect(footer?.querySelector('a[href="/profile"]')).toBeTruthy()
     expect(footer?.querySelector('a[href="/settings"]')).toBeNull()
     expect(footer?.querySelector('button[aria-label="退出登录"]')).toBeNull()
+    const footerControls = Array.from(
+      footer?.querySelectorAll('.rail-search-btn, .rail-bell-btn, .rail-status-btn, a[href="/profile"]') ?? [],
+    ).map((el) =>
+      el.classList.contains('rail-search-btn')
+        ? 'search'
+        : el.classList.contains('rail-bell-btn')
+          ? 'bell'
+          : el.classList.contains('rail-status-btn')
+            ? 'status'
+            : 'profile',
+    )
+    expect(footerControls).toEqual(['search', 'bell', 'status', 'profile'])
 
     const chromeBar = container.querySelector('.window-chrome-bar')
     const shellBody = container.querySelector('.shell-body')
