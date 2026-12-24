@@ -52,9 +52,18 @@ import {
   getUpdateStatus,
   installUpdate,
   openBrowserURL,
+  setHostGlobalShortcut,
   toggleMaximizeMainWindow,
   updateHostTrayState,
 } from '@/native/host'
+import {
+  formatAccelerator,
+  isEditableTarget,
+  isShortcutRecorderActive,
+  matchesAccelerator,
+  matchQuickNavDigit,
+  RAIL_QUICK_NAV_PATHS,
+} from '@/shortcuts'
 import {
   NetworkPage,
   ProfilePage,
@@ -80,7 +89,12 @@ export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {
     >
       <MemoryRouter initialEntries={initialEntries}>
         <SessionBridge />
-        {!mobile ? <TrayStateSync /> : null}
+        {!mobile ? (
+          <>
+            <TrayStateSync />
+            <GlobalShortcutSync />
+          </>
+        ) : null}
         <Routes>
           <Route path="/" element={<StartupPage />} />
           <Route path="/connect" element={<ConnectionPage />} />
@@ -137,6 +151,16 @@ function TrayStateSync() {
       serverLabel,
     }).catch(() => undefined)
   }, [connectionStatus, locale, serverLabel])
+
+  return null
+}
+
+function GlobalShortcutSync() {
+  const toggleWindow = useAppStore((state) => state.shortcuts.toggleWindow)
+
+  useEffect(() => {
+    void setHostGlobalShortcut(toggleWindow).catch(() => undefined)
+  }, [toggleWindow])
 
   return null
 }
@@ -314,6 +338,7 @@ function DesktopShellInner() {
   const connection = useAppStore((state) => state.connection)
   const session = useAppStore((state) => state.session)
   const bootstrap = useAppStore((state) => state.bootstrap)
+  const shortcuts = useAppStore((state) => state.shortcuts)
   const setConnection = useAppStore((state) => state.setConnection)
   const clearSession = useAppStore((state) => state.clearSession)
   const [checkingConnection, setCheckingConnection] = useState(false)
@@ -455,11 +480,16 @@ function DesktopShellInner() {
     return 'all'
   }, [])
 
+  const isMac = host?.app.platform === 'darwin'
+  const isCustomFrame = host?.app.platform === 'windows' || host?.app.platform === 'linux'
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) return
-      const key = event.key.toLowerCase()
-      if (key === 'k') {
+      if (event.isComposing || isShortcutRecorderActive()) return
+      if (
+        shortcuts.commandPalette &&
+        matchesAccelerator(event, shortcuts.commandPalette, isMac)
+      ) {
         event.preventDefault()
         setCommandOpen((open) => {
           if (!open) {
@@ -470,17 +500,27 @@ function DesktopShellInner() {
         })
         return
       }
-      if (key === 'f') {
-        const active = document.activeElement as HTMLElement | null
-        const inEditable = Boolean(
-          active &&
-          (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable),
-        )
-        if (inEditable) return
+      if (
+        shortcuts.contextSearch &&
+        matchesAccelerator(event, shortcuts.contextSearch, isMac)
+      ) {
+        if (isEditableTarget(document.activeElement)) return
         event.preventDefault()
         setCommandScope(routeDefaultScope(location.pathname))
         setCommandQuery('')
         setCommandOpen(true)
+        return
+      }
+      if (
+        shortcuts.quickNavDigits &&
+        !commandOpen &&
+        !isEditableTarget(document.activeElement)
+      ) {
+        const navIndex = matchQuickNavDigit(event, isMac)
+        if (navIndex !== null && RAIL_QUICK_NAV_PATHS[navIndex]) {
+          event.preventDefault()
+          navigate(RAIL_QUICK_NAV_PATHS[navIndex])
+        }
       }
     }
     const onGlobalSearch = (event: Event) => {
@@ -495,7 +535,16 @@ function DesktopShellInner() {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
     }
-  }, [location.pathname, routeDefaultScope])
+  }, [
+    commandOpen,
+    isMac,
+    location.pathname,
+    navigate,
+    routeDefaultScope,
+    shortcuts.commandPalette,
+    shortcuts.contextSearch,
+    shortcuts.quickNavDigits,
+  ])
 
   const logout = async () => {
     useAppStore.getState().setVPNRecovery(null)
@@ -581,8 +630,8 @@ function DesktopShellInner() {
     availableUpdate?.availableVersion &&
     dismissedUpdateVersion !== availableUpdate.availableVersion,
   )
-  const isMac = host?.app.platform === 'darwin'
-  const isCustomFrame = host?.app.platform === 'windows' || host?.app.platform === 'linux'
+  const paletteShortcutLabel = formatAccelerator(shortcuts.commandPalette, isMac)
+  const primaryNavigation = [...workNavigation, ...endpointNavigation]
 
   const connectionPopoverContent = (
     <div className="connection-popover">
@@ -641,46 +690,41 @@ function DesktopShellInner() {
           </NavLink>
           <div className="rail-middle">
             <nav aria-label={text.desktopNavigation} className="rail-nav">
-              {workNavigation.map((item) => (
-                <Tooltip key={item.path} placement="right" title={item.label}>
-                  <NavLink
-                    className={({ isActive }) =>
-                      `nav-item rail-nav-item${isActive ? ' active' : ''}`
-                    }
-                    aria-label={item.label}
-                    to={item.path}
-                  >
-                    <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
-                    <span className="nav-item-label rail-nav-label visually-hidden">
-                      {item.label}
-                    </span>
-                  </NavLink>
-                </Tooltip>
-              ))}
-
-              {endpointNavigation.map((item) => (
-                <Tooltip key={item.path} placement="right" title={item.label}>
-                  <NavLink
-                    className={({ isActive }) =>
-                      `nav-item rail-nav-item${isActive ? ' active' : ''}`
-                    }
-                    aria-label={item.label}
-                    to={item.path}
-                  >
-                    <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
-                    <span className="nav-item-label rail-nav-label visually-hidden">
-                      {item.label}
-                    </span>
-                  </NavLink>
-                </Tooltip>
-              ))}
+              {primaryNavigation.map((item, index) => {
+                const digitShortcut = shortcuts.quickNavDigits
+                  ? formatAccelerator(`CmdOrCtrl+${index + 1}`, isMac)
+                  : ''
+                const tooltipTitle = digitShortcut
+                  ? `${item.label} (${digitShortcut})`
+                  : item.label
+                return (
+                  <Tooltip key={item.path} placement="right" title={tooltipTitle}>
+                    <NavLink
+                      className={({ isActive }) =>
+                        `nav-item rail-nav-item${isActive ? ' active' : ''}`
+                      }
+                      aria-label={item.label}
+                      to={item.path}
+                    >
+                      <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
+                      <span className="nav-item-label rail-nav-label visually-hidden">
+                        {item.label}
+                      </span>
+                    </NavLink>
+                  </Tooltip>
+                )
+              })}
             </nav>
           </div>
 
           <div className="rail-footer">
             <Tooltip
               placement="right"
-              title={`${text.commandPaletteTrigger} (${isMac ? '⌘K' : 'Ctrl+K'})`}
+              title={
+                paletteShortcutLabel
+                  ? `${text.commandPaletteTrigger} (${paletteShortcutLabel})`
+                  : text.commandPaletteTrigger
+              }
             >
               <button
                 aria-label={text.commandPaletteTrigger}
@@ -696,7 +740,7 @@ function DesktopShellInner() {
                   <ConnectIcon name="search" />
                 </span>
                 <span className="rail-search-kbd visually-hidden">
-                  {isMac ? '⌘K' : text.railSearchLabel}
+                  {paletteShortcutLabel || text.railSearchLabel}
                 </span>
               </button>
             </Tooltip>

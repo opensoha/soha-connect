@@ -87,3 +87,7 @@ func (host *Host) BindWindow(controls desktop.WindowControls, update func(deskto
 	host.windowControls = controls
 	host.setTrayStateUpdate(update)
 }
+
+func (host *Host) BindGlobalShortcut(controller *desktop.GlobalShortcutController) {
+	host.setGlobalShortcut(controller)
+}

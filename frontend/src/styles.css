@@ -1638,6 +1638,96 @@ input {
   letter-spacing: 0.02em;
 }
 
+.settings-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.shortcut-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shortcut-recorder-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shortcut-recorder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 96px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+.shortcut-recorder:hover:not(:disabled) {
+  border-color: var(--status-info);
+}
+
+.shortcut-recorder.is-recording {
+  border-color: var(--status-info);
+  background: var(--action-primary-muted);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-info) 24%, transparent);
+  color: var(--nav-active-ink);
+}
+
+.shortcut-recorder:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.shortcut-kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: inherit;
+  background: transparent;
+}
+
+.shortcut-recorder-empty {
+  color: var(--text-tertiary);
+}
+
+.shortcut-recorder-prompt {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.shortcut-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.shortcut-clear-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+
 .settings-group-card {
   margin-top: 0;
   padding: 6px 20px;

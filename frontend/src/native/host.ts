@@ -420,6 +420,23 @@ export function updateHostTrayState(
   return hostRequest("/app/v1/host/tray-state", jsonRequest(input));
 }
 
+export interface HostGlobalShortcutState {
+  accelerator: string;
+  registered: boolean;
+  supported: boolean;
+  error?: string;
+}
+
+export function getHostGlobalShortcut(): Promise<HostGlobalShortcutState> {
+  return hostRequest("/app/v1/host/global-shortcut");
+}
+
+export function setHostGlobalShortcut(
+  accelerator: string,
+): Promise<HostGlobalShortcutState> {
+  return hostRequest("/app/v1/host/global-shortcut", jsonRequest({ accelerator }));
+}
+
 export interface HostWindowState {
   maximized: boolean;
   customControls: boolean;

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { invalidateServerRequests, setAccessToken } from '@/api'
+import { DEFAULT_SHORTCUTS, sanitizeShortcuts, type ShortcutConfig } from '@/shortcuts'
 import type { Bootstrap, ConnectionCheck, HostState, Principal, Session, UserProfile } from '@/types'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -29,6 +30,7 @@ interface AppState {
   themeMode: ThemeMode
   locale: LocaleCode
   portalCardSize: PortalCardSize
+  shortcuts: ShortcutConfig
   setHost: (host: HostState) => void
   setConnection: (connection: ConnectionCheck) => void
   commitSession: (session: Session, bootstrap?: Bootstrap | null) => void
@@ -38,6 +40,8 @@ interface AppState {
   setThemeMode: (themeMode: ThemeMode) => void
   setLocale: (locale: LocaleCode) => void
   setPortalCardSize: (portalCardSize: PortalCardSize) => void
+  setShortcuts: (patch: Partial<ShortcutConfig>) => void
+  resetShortcuts: () => void
 }
 
 export const useAppStore = create<AppState>()(
@@ -50,6 +54,7 @@ export const useAppStore = create<AppState>()(
       themeMode: 'system',
       locale: 'zh_CN',
       portalCardSize: 'standard',
+      shortcuts: { ...DEFAULT_SHORTCUTS },
       vpnRecovery: null,
       setVPNRecovery: (vpnRecovery) => set({ vpnRecovery }),
       setHost: (host) => {
@@ -91,6 +96,11 @@ export const useAppStore = create<AppState>()(
       setThemeMode: (themeMode) => set({ themeMode }),
       setLocale: (locale) => set({ locale }),
       setPortalCardSize: (portalCardSize) => set({ portalCardSize }),
+      setShortcuts: (patch) =>
+        set((state) => ({
+          shortcuts: sanitizeShortcuts({ ...state.shortcuts, ...patch }),
+        })),
+      resetShortcuts: () => set({ shortcuts: { ...DEFAULT_SHORTCUTS } }),
     }),
     {
       name: 'soha-app-preferences',
@@ -99,6 +109,7 @@ export const useAppStore = create<AppState>()(
         themeMode: state.themeMode,
         locale: state.locale,
         portalCardSize: state.portalCardSize,
+        shortcuts: state.shortcuts,
       }),
       merge: (persisted, current) => {
         const preferences =
@@ -111,6 +122,7 @@ export const useAppStore = create<AppState>()(
               : 'system',
           locale: preferences.locale === 'en_US' ? 'en_US' : 'zh_CN',
           portalCardSize: preferences.portalCardSize === 'compact' ? 'compact' : 'standard',
+          shortcuts: sanitizeShortcuts(preferences.shortcuts),
         }
       },
     },

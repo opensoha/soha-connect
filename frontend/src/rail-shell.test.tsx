@@ -36,6 +36,8 @@ vi.mock('@/native/host', async () => {
     checkServer: vi.fn(),
     getUpdateStatus: vi.fn(),
     updateHostTrayState: vi.fn().mockResolvedValue({ status: 'updated' }),
+    getHostGlobalShortcut: vi.fn().mockResolvedValue({ accelerator: 'CmdOrCtrl+Alt+S', registered: true, supported: true }),
+    setHostGlobalShortcut: vi.fn().mockResolvedValue({ accelerator: 'CmdOrCtrl+Alt+S', registered: true, supported: true }),
     getWindowState: vi.fn().mockResolvedValue({ maximized: false, customControls: true, platform: 'windows' }),
     minimizeMainWindow: vi.fn().mockResolvedValue({ status: 'minimized' }),
     toggleMaximizeMainWindow: vi.fn().mockResolvedValue({ status: 'ok', maximized: true }),

@@ -156,6 +156,16 @@ vi.mock("@/native/host", () => ({
   getSoftwareTask: vi.fn(),
   openBrowserURL: vi.fn(),
   updateHostTrayState: vi.fn().mockResolvedValue({ status: "updated" }),
+  getHostGlobalShortcut: vi.fn().mockResolvedValue({
+    accelerator: "CmdOrCtrl+Alt+S",
+    registered: true,
+    supported: true,
+  }),
+  setHostGlobalShortcut: vi.fn().mockResolvedValue({
+    accelerator: "CmdOrCtrl+Alt+S",
+    registered: true,
+    supported: true,
+  }),
   getWindowState: vi.fn().mockResolvedValue({
     platform: "darwin",
     customControls: false,
@@ -1089,7 +1099,7 @@ describe("desktop app", () => {
     expect(queryClient.getQueryData(["private"])).toBeUndefined();
   });
 
-  it("renders compact grouped rail with left-rail search trigger, pure 38px window chrome, and jumps via Cmd+K command palette", async () => {
+  it("renders compact grouped rail with left-rail search trigger, pure 38px window chrome, and jumps via Cmd+G command palette", async () => {
     await renderAppToHome();
 
     const shell = container.querySelector(".desktop-shell.rail-shell");
@@ -1103,7 +1113,7 @@ describe("desktop app", () => {
 
     await act(async () => {
       window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
+        new KeyboardEvent("keydown", { key: "g", metaKey: true, bubbles: true }),
       );
     });
     const dialog = container.querySelector('[role="dialog"]');

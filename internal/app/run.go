@@ -151,6 +151,8 @@ func Run(build Build) {
 	if !mobile {
 		tray := desktop.ConfigureTray(app, window, build.TrayIcon)
 		host.BindWindow(desktop.NewWindowControls(window), tray.Update)
+		globalShortcut := desktop.ConfigureGlobalShortcut(app, window, desktop.DefaultGlobalShortcut)
+		host.BindGlobalShortcut(globalShortcut)
 	}
 	if !instance.networkDisabled {
 		app.OnShutdown(func() {

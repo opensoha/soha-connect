@@ -102,6 +102,7 @@ type Host struct {
 	rendererReady        sync.Once
 	nativeMu             sync.RWMutex
 	trayStateUpdate      func(desktop.TrayState)
+	globalShortcut       *desktop.GlobalShortcutController
 	windowControls       desktop.WindowControls
 	openLogDirectory     func() error
 	openBrowserURL       func(string) error
@@ -203,6 +204,8 @@ func (h *Host) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		h.handleOpenLogDirectory(writer, request)
 	case request.URL.Path == hostPrefix+"/host/tray-state":
 		h.handleTrayState(writer, request)
+	case request.URL.Path == hostPrefix+"/host/global-shortcut":
+		h.handleGlobalShortcut(writer, request)
 	case request.URL.Path == windowControlsPrefix+"/state":
 		h.handleWindowState(writer, request)
 	case request.URL.Path == windowControlsPrefix+"/minimize",
@@ -278,6 +281,12 @@ func (h *Host) SetOpenBrowserURL(open func(string) error) {
 func (h *Host) setTrayStateUpdate(update func(desktop.TrayState)) {
 	h.nativeMu.Lock()
 	h.trayStateUpdate = update
+	h.nativeMu.Unlock()
+}
+
+func (h *Host) setGlobalShortcut(controller *desktop.GlobalShortcutController) {
+	h.nativeMu.Lock()
+	h.globalShortcut = controller
 	h.nativeMu.Unlock()
 }
 
@@ -532,6 +541,51 @@ func (h *Host) handleTrayState(writer http.ResponseWriter, request *http.Request
 		update(*input)
 	}
 	writeData(writer, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (h *Host) handleGlobalShortcut(writer http.ResponseWriter, request *http.Request) {
+	if !isTrustedAppRequest(request) {
+		writeError(writer, http.StatusForbidden, "untrusted_origin", "Request origin is not allowed")
+		return
+	}
+	h.nativeMu.RLock()
+	ctrl := h.globalShortcut
+	h.nativeMu.RUnlock()
+	switch request.Method {
+	case http.MethodGet:
+		if ctrl == nil {
+			writeData(writer, http.StatusOK, desktop.GlobalShortcutState{Supported: false})
+			return
+		}
+		writeData(writer, http.StatusOK, ctrl.State())
+	case http.MethodPost:
+		if !validateHostMutation(writer, request) {
+			return
+		}
+		var input *struct {
+			Accelerator string `json:"accelerator"`
+		}
+		if err := decodeRequestJSON(request, &input); err != nil || input == nil {
+			writeError(writer, http.StatusBadRequest, "invalid_request", "Request body must be a global shortcut JSON object")
+			return
+		}
+		if _, err := desktop.NormalizeGlobalAccelerator(input.Accelerator); err != nil {
+			writeError(writer, http.StatusBadRequest, "invalid_shortcut", err.Error())
+			return
+		}
+		if ctrl == nil {
+			writeData(writer, http.StatusOK, desktop.GlobalShortcutState{Supported: false})
+			return
+		}
+		state, err := ctrl.Set(input.Accelerator)
+		if err != nil {
+			writeError(writer, http.StatusConflict, "shortcut_conflict", err.Error())
+			return
+		}
+		writeData(writer, http.StatusOK, state)
+	default:
+		writeError(writer, http.StatusMethodNotAllowed, "method_not_allowed", "Method is not allowed")
+	}
 }
 
 func (h *Host) handleOpenLogDirectory(writer http.ResponseWriter, request *http.Request) {
