@@ -43,10 +43,40 @@ const symbols: Record<string, [string, ReactNode]> = {
   feishu: ['#028a9b', <SendOutlined />],
   dingtalk: ['#1677ff', <DingdingOutlined />],
   wecom: ['#3681d9', <WechatFilled />],
+  wechat: ['#07c160', <WechatFilled />],
+  safari: ['#0284c7', <GlobalOutlined />],
   'wps-office': ['#d93443', 'W'],
   raycast: ['#d9384e', <ThunderboltFilled />],
   vlc: ['#d97706', <PlayCircleFilled />],
   figma: ['#7842d3', <HighlightOutlined />],
+}
+
+const bundleAliases: Record<string, string> = {
+  'com.google.chrome': 'chrome',
+  'org.mozilla.firefox': 'firefox',
+  'com.microsoft.edgemac': 'edge',
+  'com.apple.safari': 'safari',
+  'com.microsoft.vscode': 'vscode',
+  'com.jetbrains.toolbox': 'jetbrains-toolbox',
+  'com.apple.dt.xcode': 'xcode',
+  'com.github.githubclient': 'github-desktop',
+  'com.torusknot.sourcetreenotmas': 'sourcetree',
+  'com.docker.docker': 'docker-desktop',
+  'com.postmanlabs.mac': 'postman',
+  'org.jkiss.dbeaver.core.product': 'dbeaver',
+  'com.googlecode.iterm2': 'iterm2',
+  'notion.id': 'notion',
+  'md.obsidian': 'obsidian',
+  'com.tinyspeck.slackmacgap': 'slack',
+  'us.zoom.xos': 'zoom',
+  'com.electron.lark': 'feishu',
+  'com.alibaba.dingtalkmac': 'dingtalk',
+  'com.tencent.weworkmac': 'wecom',
+  'com.tencent.xinwechat': 'wechat',
+  'com.kingsoft.wpsoffice.mac': 'wps-office',
+  'com.raycast.macos': 'raycast',
+  'org.videolan.vlc': 'vlc',
+  'com.figma.desktop': 'figma',
 }
 
 const colors = ['#3059b7', '#86552a', '#176c64', '#6844ae', '#236985', '#ab3863']
@@ -58,7 +88,10 @@ export function SoftwareAppIcon({
   software: SoftwarePackage
   size?: number
 }) {
-  const key = (software.softwareId || software.id).toLowerCase()
+  const rawKey = (software.softwareId || software.id).toLowerCase()
+  const key = Object.prototype.hasOwnProperty.call(bundleAliases, rawKey)
+    ? bundleAliases[rawKey]
+    : rawKey
   const known = Object.prototype.hasOwnProperty.call(symbols, key) ? symbols[key] : undefined
   const initial = Array.from(software.name.trim())[0] || '?'
   const color = known?.[0] ?? colors[initial.codePointAt(0)! % colors.length]
