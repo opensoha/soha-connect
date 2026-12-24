@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/opensoha/soha-connect/internal/authenticode"
@@ -148,6 +149,10 @@ func createWindowsOnboardingDirectory(directory string) error {
 }
 
 func verifyWindowsOnboardingPeer(conn net.Conn, executable, publisher string) (onboardingPeer, error) {
+	return verifyWindowsOnboardingPeerImage(conn, executable, publisher, true)
+}
+
+func verifyWindowsOnboardingPeerImage(conn net.Conn, executable, publisher string, checkImage bool) (onboardingPeer, error) {
 	pipe, ok := conn.(interface{ Fd() uintptr })
 	if !ok {
 		return onboardingPeer{}, errors.New("endpoint onboarding requires a native Windows pipe")
@@ -179,8 +184,10 @@ func verifyWindowsOnboardingPeer(conn net.Conn, executable, publisher string) (o
 	if err := windows.QueryFullProcessImageName(process, 0, &name[0], &size); err != nil || !strings.EqualFold(filepath.Clean(windows.UTF16ToString(name[:size])), executable) {
 		return onboardingPeer{}, errors.New("endpoint onboarding requires the installed Soha Connect app")
 	}
-	if err := verifyWindowsPublishedImage(executable, publisher); err != nil {
-		return onboardingPeer{}, err
+	if checkImage {
+		if err := verifyWindowsPublishedImage(executable, publisher); err != nil {
+			return onboardingPeer{}, err
+		}
 	}
 	result, err := windows.WaitForSingleObject(process, 0)
 	if err != nil || result != uint32(windows.WAIT_TIMEOUT) {
@@ -211,15 +218,7 @@ func verifyWindowsPublishedImage(executable, publisher string) error {
 }
 
 func DialOnboardingIPC(ctx context.Context) (net.Conn, error) {
-	conn, err := dialIPC(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := verifyHostedAliasPipeServer(conn); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	return conn, nil
+	return dialIPC(ctx)
 }
 
 func onboardingRuntimeStatePath(parent, runtimeID string) string {
@@ -236,7 +235,27 @@ func (config Config) managedUIPresence() (*UIProcessPresence, error) {
 	if _, err := os.Stat(config.UIExecutable); err != nil {
 		return nil, err
 	}
+	var mu sync.Mutex
+	var cachedInfo os.FileInfo
 	return &UIProcessPresence{verify: func(connection net.Conn) error {
+		currentInfo, err := os.Stat(config.UIExecutable)
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		matchesCache := cachedInfo != nil && os.SameFile(cachedInfo, currentInfo) &&
+			cachedInfo.Size() == currentInfo.Size() && cachedInfo.ModTime().Equal(currentInfo.ModTime())
+		mu.Unlock()
+		if matchesCache {
+			peer, err := verifyWindowsOnboardingPeerWithoutImage(connection, config.UIExecutable)
+			if err != nil {
+				return err
+			}
+			if peer.sid != config.AllowedUserSID {
+				return errors.New("UI process does not match the enrolled desktop user")
+			}
+			return nil
+		}
 		peer, err := verifyWindowsOnboardingPeer(connection, config.UIExecutable, config.UICodeIdentity)
 		if err != nil {
 			return err
@@ -244,6 +263,13 @@ func (config Config) managedUIPresence() (*UIProcessPresence, error) {
 		if peer.sid != config.AllowedUserSID {
 			return errors.New("UI process does not match the enrolled desktop user")
 		}
+		mu.Lock()
+		cachedInfo = currentInfo
+		mu.Unlock()
 		return nil
 	}}, nil
+}
+
+func verifyWindowsOnboardingPeerWithoutImage(connection net.Conn, executable string) (onboardingPeer, error) {
+	return verifyWindowsOnboardingPeerImage(connection, executable, "", false)
 }

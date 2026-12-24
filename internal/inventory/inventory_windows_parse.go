@@ -264,12 +264,10 @@ func parseWindowsInventoryJSON(raw []byte) (string, DeviceFacts, error) {
 	)
 
 	deviceType := "unknown"
-	var sawChassis bool
 	var portable bool
 	var desktop bool
 	for _, enc := range payload.SystemEnclosure {
 		for _, code := range enc.ChassisTypes {
-			sawChassis = true
 			if isPortableChassisType(code) {
 				portable = true
 			} else if isDesktopChassisType(code) {
@@ -279,7 +277,7 @@ func parseWindowsInventoryJSON(raw []byte) (string, DeviceFacts, error) {
 	}
 	if portable {
 		deviceType = "laptop"
-	} else if desktop || sawChassis {
+	} else if desktop {
 		deviceType = "desktop"
 	}
 

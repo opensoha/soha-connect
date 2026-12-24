@@ -27,7 +27,7 @@ func protectSecret(payload []byte, description string) ([]byte, error) {
 	return append([]byte(nil), unsafe.Slice(out.Data, out.Size)...), nil
 }
 
-func unprotectSecret(payload []byte, _ string) ([]byte, error) {
+func unprotectSecret(payload []byte, description string) ([]byte, error) {
 	if len(payload) == 0 {
 		return nil, errors.New("protected secret is empty")
 	}
@@ -40,16 +40,32 @@ func unprotectSecret(payload []byte, _ string) ([]byte, error) {
 	if name != nil {
 		defer windows.LocalFree(windows.Handle(unsafe.Pointer(name)))
 	}
-	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
+	defer func() {
+		clear(unsafe.Slice(out.Data, out.Size))
+		_, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
+	}()
+	if description != "" && (name == nil || windows.UTF16PtrToString(name) != description) {
+		return nil, errors.New("protected secret description mismatch")
+	}
 	return append([]byte(nil), unsafe.Slice(out.Data, out.Size)...), nil
 }
 
 func secureStateDirectory(path string) error {
-	return securePathDACL(path, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+	return applyWindowsStateDACL(path, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT, true)
 }
 
 func secureSecretFile(path string, _ os.FileInfo) error {
-	return securePathDACL(path, windows.NO_INHERITANCE)
+	return requireWindowsStateACL(path, false)
+}
+
+func applyWindowsStateDACL(path string, inheritance uint32, directory bool) error {
+	if err := verifyNoReparseOrUntrustedOwner(path, directory); err != nil {
+		return err
+	}
+	if err := securePathDACL(path, inheritance); err != nil {
+		return err
+	}
+	return requireWindowsStateACL(path, directory)
 }
 
 func securePathDACL(path string, inheritance uint32) error {

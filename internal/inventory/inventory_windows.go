@@ -5,8 +5,11 @@ package inventory
 import (
 	"context"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 const windowsInventoryScript = `$ErrorActionPreference = 'SilentlyContinue'
@@ -29,7 +32,12 @@ func collectPlatformFacts() (string, DeviceFacts) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", windowsInventoryScript)
+	sysDir, err := windows.GetSystemDirectory()
+	if err != nil || sysDir == "" {
+		return "unknown", DeviceFacts{OSName: "windows"}
+	}
+	ps := filepath.Join(sysDir, "WindowsPowerShell", "v1.0", "powershell.exe")
+	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", windowsInventoryScript)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	output, err := cmd.Output()
 	if err != nil || len(output) == 0 {

@@ -49,7 +49,7 @@ func NewDarwinOnboardingService(directory, version, allocator string, uid uint32
 	const developerID = ` and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate 1[field.1.2.840.113635.100.6.2.6] exists`
 	helperRequirement := `anchor apple generic and identifier "com.opensoha.network-service" and certificate leaf[subject.OU] = "` + team + `"` + developerID
 	requirement += developerID
-	if verifyDarwinUICode(0, helper, helperRequirement) != nil || verifyDarwinUICode(0, bundle, requirement) != nil {
+	if verifyDarwinUICodePath(helper, helperRequirement) != nil || verifyDarwinUICodePath(bundle, requirement) != nil {
 		return nil, errors.New("managed service requires a matching Developer ID signed App")
 	}
 	executable := bundle + appidentity.MacUI
