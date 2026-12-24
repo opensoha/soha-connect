@@ -111,7 +111,6 @@ type Host struct {
 	nativeRuntime        *appRuntime
 	presetURL            string
 	hostedAllocatorURL   string
-	machineAllocations   appconfig.AllocationStore
 	hostedMu             sync.Mutex
 	hostedAllocation     *appconfig.AllocationStatus
 

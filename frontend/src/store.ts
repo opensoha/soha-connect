@@ -32,13 +32,11 @@ interface AppState {
   setHost: (host: HostState) => void
   setConnection: (connection: ConnectionCheck) => void
   commitSession: (session: Session, bootstrap?: Bootstrap | null) => void
-  setBootstrap: (bootstrap: Bootstrap) => void
   updateProfileSummary: (profile: UserProfile) => void
   clearSession: () => void
   setThemeMode: (themeMode: ThemeMode) => void
   setLocale: (locale: LocaleCode) => void
   setShortcuts: (patch: Partial<ShortcutConfig>) => void
-  resetShortcuts: () => void
 }
 
 export const useAppStore = create<AppState>()(
@@ -71,7 +69,6 @@ export const useAppStore = create<AppState>()(
         setAccessToken(session.accessToken)
         set({ session, bootstrap, ...(changedUser ? { vpnRecovery: null } : {}) })
       },
-      setBootstrap: (bootstrap) => set({ bootstrap }),
       updateProfileSummary: (profile) =>
         set((state) => {
           if (!state.session) return state
@@ -95,7 +92,6 @@ export const useAppStore = create<AppState>()(
         set((state) => ({
           shortcuts: sanitizeShortcuts({ ...state.shortcuts, ...patch }),
         })),
-      resetShortcuts: () => set({ shortcuts: { ...DEFAULT_SHORTCUTS } }),
     }),
     {
       name: 'soha-app-preferences',

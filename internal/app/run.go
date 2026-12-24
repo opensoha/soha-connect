@@ -61,7 +61,7 @@ func Run(build Build) {
 		logging.Log.Warn("hosted allocator configuration ignored", "component", "startup", "event", "app.configuration.allocator_ignored", "error", allocatorErr, "error_type", logging.ErrorType(allocatorErr))
 	}
 	allocationContext, cancelAllocation := context.WithTimeout(context.Background(), appconfig.AllocationTimeout)
-	serverConfig := appconfig.InitialServer(allocationContext, config, presetURL, allocatorURL, nil)
+	serverConfig := appconfig.InitialServer(allocationContext, config, presetURL, allocatorURL)
 	cancelAllocation()
 	deviceID, err := appconfig.LoadOrCreateDeviceID(filepath.Join(filepath.Dir(configPath), "device-id"))
 	if err != nil {

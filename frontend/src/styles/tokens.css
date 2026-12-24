@@ -4,7 +4,6 @@
   --status-success-bg: color-mix(in srgb, var(--status-success) 10%, transparent);
   --status-warning-bg: color-mix(in srgb, var(--status-warning) 12%, transparent);
   --status-error-bg: color-mix(in srgb, var(--status-error) 10%, transparent);
-  --status-info-bg: var(--action-primary-muted);
   --radius-shell: 13px;
   --radius-card: 10px;
   --radius-control: 6px;
@@ -20,13 +19,10 @@
   --shadow-subtle: 0 1px 2px rgb(0 0 0 / 4%);
   --shadow-card: 0 1px 3px rgb(0 0 0 / 4%), 0 3px 10px rgb(0 0 0 / 2%);
   --shadow-floating: 0 10px 32px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%);
-  --app-bg: var(--wash);
   --surface: var(--surface-canvas);
   --surface-muted: var(--surface-elevated);
   --border: var(--border-subtle);
   --text: var(--text-primary);
-  --primary: var(--action-primary-bg);
-  --primary-muted: var(--action-primary-muted);
   --success: var(--status-success);
   --warning: var(--status-warning);
   --error: var(--status-error);
@@ -34,17 +30,9 @@
 
   /* Semantic --soha-* aliases consumed by Space Map & Portal extra styles */
   --soha-bg-canvas: var(--surface-canvas);
-  --soha-bg-surface: var(--surface-elevated);
-  --soha-bg-elevated: var(--surface-elevated);
-  --soha-bg-hover: var(--surface-subtle);
   --soha-border-subtle: var(--border-subtle);
   --soha-border-default: var(--border-strong);
-  --soha-border-strong: var(--border-strong);
-  --soha-text-primary: var(--text-primary);
   --soha-text-secondary: var(--text-secondary);
-  --soha-text-tertiary: var(--text-muted);
-  --soha-accent: var(--action-primary-bg);
-  --soha-accent-soft: var(--action-primary-muted);
 
   font-family: var(--font-sans);
   font-size: var(--text-size-body);

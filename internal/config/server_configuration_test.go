@@ -2,17 +2,12 @@ package config
 
 import (
 	"context"
-	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync/atomic"
 	"testing"
-
-	"github.com/opensoha/soha-connect/internal/privatefile/privatefiletest"
 )
 
 func TestLoadMachineServerPreset(t *testing.T) {
@@ -121,172 +116,26 @@ func TestResolveServerConfigurationPriority(t *testing.T) {
 	}
 }
 
-func TestResolveServerConfigurationUsesCachedHostedAliasWithoutNetwork(t *testing.T) {
-	var requests atomic.Int32
-	allocator := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		requests.Add(1)
-	}))
-	defer allocator.Close()
-	store := NewFileAllocationStore(t.TempDir())
-	if err := store.Save(AllocationState{Credential: "credential-abcdefghijklmnopqrstuvwxyz", Alias: "k7m2x9b4"}); err != nil {
-		t.Fatal(err)
-	}
-	config := ResolveServer(ServerInput{
-		AllocatorURL:       allocator.URL,
-		MachineAllocations: store,
-		AllocatorClient:    allocator.Client(),
-		DefaultURL:         DefaultServerURL,
-	})
-	if config.ServerURL != "https://k7m2x9b4.app.opensoha.com" || config.Source != SourceHosted ||
-		config.HostedAllocation == nil || config.HostedAllocation.Status != AllocationResolved {
-		t.Fatalf("hosted cached result = %#v", config)
-	}
-	if requests.Load() != 0 {
-		t.Fatalf("allocator requests = %d, want 0 for a cached alias", requests.Load())
-	}
-}
+func TestAllocateHostedAliasUsesIPCAndValidatesAlias(t *testing.T) {
+	prev := callHostedAlias
+	defer func() { callHostedAlias = prev }()
 
-func TestWriteProtectedMachineStateIsOwnerOnly(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nested", hostedAllocationStateFilename)
-	if err := writeProtectedFile(path, []byte("{\"credential\":\"first\"}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeProtectedFile(path, []byte("{\"credential\":\"second\"}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	privatefiletest.AssertOwnerOnly(t, path)
-	payload, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(payload) != "{\"credential\":\"second\"}\n" {
-		t.Fatalf("replaced machine state = %q", payload)
-	}
-}
-
-func TestAllocateHostedAliasFirstAllocationAndCache(t *testing.T) {
-	var requests atomic.Int32
-	var seenCredential string
-	allocator := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		requests.Add(1)
-		if request.Method != http.MethodPost || request.Header.Get("Content-Type") != "application/json" {
-			t.Fatalf("unexpected request: %s %v", request.Method, request.Header)
-		}
-		var payload hostedAllocationRequest
-		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
-			t.Fatal(err)
-		}
-		seenCredential = payload.DeviceAllocationCredential
-		_, _ = io.WriteString(writer, `{"alias":"k7m2x9b4"}`)
-	}))
-	defer allocator.Close()
-	store := NewFileAllocationStore(t.TempDir())
-
-	alias, status := AllocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
-	if alias != "k7m2x9b4" || status.Status != AllocationResolved {
-		t.Fatalf("allocation = %q, %#v", alias, status)
-	}
-	if !validAllocationCredential(seenCredential) {
-		t.Fatalf("credential sent = %q", seenCredential)
-	}
-	state, err := store.Load()
-	if err != nil || state.Credential != seenCredential || state.Alias != alias {
-		t.Fatalf("stored state = %#v, %v", state, err)
+	callHostedAlias = func(context.Context) (string, error) { return "k7m2x9b4", nil }
+	alias, status := AllocateHostedAlias(context.Background())
+	if alias != "k7m2x9b4" || status.Status != AllocationResolved || status.Alias != "k7m2x9b4" {
+		t.Fatalf("resolved allocation = %q, %#v", alias, status)
 	}
 
-	alias, status = AllocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
-	if alias != "k7m2x9b4" || status.Status != AllocationResolved {
-		t.Fatalf("cached allocation = %q, %#v", alias, status)
-	}
-	if requests.Load() != 1 {
-		t.Fatalf("allocator requests = %d, want 1", requests.Load())
-	}
-	privatefiletest.AssertOwnerOnly(t, filepath.Join(filepath.Dir(store.path), hostedAllocationStateFilename))
-}
-
-func TestAllocateHostedAliasRetriesWithSameCredentialAfterLostResponse(t *testing.T) {
-	store := NewFileAllocationStore(t.TempDir())
-	var requests atomic.Int32
-	var credentials []string
-	allocator := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		requests.Add(1)
-		var payload hostedAllocationRequest
-		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
-			t.Fatal(err)
-		}
-		credentials = append(credentials, payload.DeviceAllocationCredential)
-		if requests.Load() == 1 {
-			writer.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = io.WriteString(writer, `{"alias":"k7m2x9b4"}`)
-	}))
-	defer allocator.Close()
-
-	alias, status := AllocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
-	if alias != "" || status.Status != AllocationFailed || !status.Retryable {
-		t.Fatalf("first allocation = %q, %#v", alias, status)
-	}
-	state, err := store.Load()
-	if err != nil || !validAllocationCredential(state.Credential) || state.Alias != "" {
-		t.Fatalf("credential was not retained before retry: %#v, %v", state, err)
+	callHostedAlias = func(context.Context) (string, error) { return "INVALID!", nil }
+	alias, status = AllocateHostedAlias(context.Background())
+	if alias != "" || status.Status != AllocationFailed || status.Code != "machine_allocation_unavailable" || !status.Retryable {
+		t.Fatalf("invalid alias = %q, %#v", alias, status)
 	}
 
-	alias, status = AllocateHostedAlias(context.Background(), store, allocator.Client(), allocator.URL)
-	if alias != "k7m2x9b4" || status.Status != AllocationResolved {
-		t.Fatalf("retry allocation = %q, %#v", alias, status)
-	}
-	if len(credentials) != 2 || credentials[0] != credentials[1] {
-		t.Fatalf("credentials = %v, want the same machine credential on retry", credentials)
-	}
-}
-
-func TestAllocateHostedAliasRejectsInvalidResponses(t *testing.T) {
-	for name, handler := range map[string]http.HandlerFunc{
-		"invalid alias": func(writer http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(writer, `{"alias":"ABCDEFGH"}`)
-		},
-		"too short alias": func(writer http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(writer, `{"alias":"k7m2x9b"}`)
-		},
-		"unknown field": func(writer http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(writer, `{"alias":"k7m2x9b4","server":"https://evil.example.com"}`)
-		},
-		"redirect": func(writer http.ResponseWriter, _ *http.Request) {
-			http.Redirect(writer, &http.Request{}, "https://evil.example.com", http.StatusFound)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			allocator := httptest.NewTLSServer(handler)
-			defer allocator.Close()
-			client := allocator.Client()
-			client.CheckRedirect = func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			}
-			store := NewFileAllocationStore(t.TempDir())
-			alias, status := AllocateHostedAlias(context.Background(), store, client, allocator.URL)
-			if alias != "" || status.Status != AllocationFailed {
-				t.Fatalf("allocation = %q, %#v", alias, status)
-			}
-			state, err := store.Load()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if state.Alias != "" || !validAllocationCredential(state.Credential) {
-				t.Fatalf("invalid response was cached: %#v", state)
-			}
-		})
-	}
-}
-
-func TestAllocateHostedAliasRequiresMachineStatePort(t *testing.T) {
-	alias, status := AllocateHostedAlias(context.Background(), nil, nil, "https://allocator.example.com/allocate")
-	if alias != "" || status.Status != AllocationFailed || status.Code != "machine_allocation_unavailable" {
-		t.Fatalf("allocation without machine state = %q, %#v", alias, status)
-	}
-	alias, status = AllocateHostedAlias(context.Background(), UnavailableAllocationStore{}, nil, "https://allocator.example.com/allocate")
-	if alias != "" || status.Status != AllocationFailed || status.Code != "machine_allocation_unavailable" {
-		t.Fatalf("allocation with unavailable machine state = %q, %#v", alias, status)
+	callHostedAlias = func(context.Context) (string, error) { return "", errors.New("ipc unavailable") }
+	alias, status = AllocateHostedAlias(context.Background())
+	if alias != "" || status.Status != AllocationFailed || status.Code != "machine_allocation_unavailable" || !status.Retryable {
+		t.Fatalf("ipc failure = %q, %#v", alias, status)
 	}
 }
 
@@ -303,31 +152,19 @@ func TestValidHostedAlias(t *testing.T) {
 	}
 }
 
-func TestFileMachineAllocationStoreRejectsUnknownFields(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, hostedAllocationStateFilename)
-	if err := os.WriteFile(path, []byte(`{"credential":"abcdefghijklmnopqrstuvwxyz123456","alias":"k7m2x9b4","secret":"x"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	store := NewFileAllocationStore(dir)
-	if _, err := store.Load(); err == nil || !strings.Contains(err.Error(), "unknown field") {
-		t.Fatalf("unknown field error = %v", err)
-	}
-}
-
 func TestInitialServerConfigurationRestoresBlockedEnvironmentSession(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), "config.json"))
 	if err := store.Save("https://soha.example.com", true); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SOHA_SERVER_URL", "https://soha.example.com")
-	config := InitialServer(context.Background(), store, "", "", UnavailableAllocationStore{})
+	config := InitialServer(context.Background(), store, "", "")
 	if config.ServerURL != "https://soha.example.com" || !config.Locked || config.Source != "environment" || !config.CredentialsBlocked {
 		t.Fatalf("environment session state = %#v", config)
 	}
 
 	t.Setenv("SOHA_SERVER_URL", "https://other.example.com")
-	config = InitialServer(context.Background(), store, "", "", UnavailableAllocationStore{})
+	config = InitialServer(context.Background(), store, "", "")
 	if config.CredentialsBlocked {
 		t.Fatal("blocked state from another server was reused")
 	}

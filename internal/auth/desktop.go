@@ -57,17 +57,6 @@ type DesktopError struct {
 
 func (e *DesktopError) Error() string { return e.Code }
 
-func CreateAttempt(
-	ctx context.Context,
-	client *http.Client,
-	target *url.URL,
-	providerID string,
-	redirectURI string,
-	codeVerifier string,
-) (Attempt, *DesktopError) {
-	return CreateAttemptWithMeta(ctx, client, target, providerID, redirectURI, codeVerifier, DesktopClientMeta{})
-}
-
 func CreateAttemptWithMeta(
 	ctx context.Context,
 	client *http.Client,

@@ -23,8 +23,6 @@ vi.mock('@/api', async () => {
     getNetworkAdmissionChoices: vi.fn(),
     getProfile: vi.fn(),
     logoutServer: vi.fn().mockResolvedValue(undefined),
-    getLoginOptions: vi.fn().mockResolvedValue({ passwordEnabled: true }),
-    getAuthProviders: vi.fn().mockResolvedValue({ items: [] }),
   }
 })
 

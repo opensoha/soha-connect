@@ -53,13 +53,13 @@ func TestAppRuntimeProxyTypedBridgeAndFailureRedaction(t *testing.T) {
 		t.Fatal("disabled instance touched network service")
 		return endpointservice.ProxyWorkbench{}, nil
 	}
-	if _, err := runtimeAPI.ProxyStatus(context.Background()); err == nil {
+	if _, err := runtimeAPI.proxyCall(context.Background(), "proxy_status", nil, nil); err == nil {
 		t.Fatal("native method ignored disabled instance")
 	}
-	if _, err := runtimeAPI.ProxyAction(context.Background(), endpointservice.ProxyAction{Kind: "start"}); err == nil {
+	if _, err := runtimeAPI.proxyCall(context.Background(), "proxy_action", &endpointservice.ProxyAction{Kind: "start"}, nil); err == nil {
 		t.Fatal("native action ignored disabled instance")
 	}
-	if _, err := runtimeAPI.ProxyRules(context.Background(), api.NetworkProxyRulesInput{}); err == nil {
+	if _, err := runtimeAPI.proxyCall(context.Background(), "proxy_rules", nil, &api.NetworkProxyRulesInput{}); err == nil {
 		t.Fatal("native rules ignored disabled instance")
 	}
 }

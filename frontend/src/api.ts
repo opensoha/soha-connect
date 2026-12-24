@@ -7,15 +7,11 @@ import type {
 import type {
   Announcement,
   AnnouncementInbox,
-  AuthProvider,
   Bootstrap,
   EndpointDeviceRegistrationInput,
   IdentityApplication,
   LinkedIdentity,
-  LoginOptions,
   NasSessionObservation,
-  NetworkAccessGrantInput,
-  NetworkAccessGrantSecret,
   NetworkBootstrapOption,
   NetworkConnectionOption,
   NetworkConnectionOptions,
@@ -85,26 +81,6 @@ export function setSessionListener(
   sessionListener = listener;
 }
 
-export async function loginWithPassword(
-  login: string,
-  password: string,
-): Promise<Session> {
-  const generation = sessionGeneration;
-  const payload = await request(
-    "/auth/login",
-    {
-      method: "POST",
-      body: JSON.stringify({ login, password }),
-    },
-    false,
-    false,
-  );
-  assertCurrentSession(generation);
-  const session = parseAuthSession(payload);
-  setAccessToken(session.accessToken);
-  return session;
-}
-
 export async function loginWithProvider(
   providerId: string,
   signal: AbortSignal,
@@ -169,31 +145,6 @@ export async function restoreSession(): Promise<Session | null> {
   }
 }
 
-export async function getLoginOptions(): Promise<LoginOptions> {
-  const payload = await request("/auth/login-options", {}, false, false);
-  const data = envelopeData(payload);
-  if (
-    !isRecord(data) ||
-    !isRecord(data.verification) ||
-    typeof data.verification.sliderEnabled !== "boolean"
-  ) {
-    throw contractError();
-  }
-  return data as unknown as LoginOptions;
-}
-
-export async function getAuthProviders(): Promise<AuthProvider[]> {
-  const payload = await request("/auth/providers", {}, false, false);
-  if (!isRecord(payload)) throw contractError();
-  const providers = Array.isArray(payload.items)
-    ? payload.items
-    : Array.isArray(payload.data)
-      ? payload.data
-      : null;
-  if (!providers) throw contractError();
-  return providers.filter(isAuthProvider);
-}
-
 export async function getBootstrap(): Promise<Bootstrap> {
   return readBootstrap(true);
 }
@@ -231,10 +182,6 @@ export function registerEndpointDevice(
       body: JSON.stringify(input),
     },
   ).then(() => undefined);
-}
-
-export async function getNetworkConnectionOptions(deviceId: string): Promise<NetworkConnectionOption[]> {
-  return (await readNetworkConnectionOptions(deviceId, false)).items;
 }
 
 export function getNetworkAdmissionChoices(deviceId: string): Promise<NetworkConnectionOptions> {
@@ -334,28 +281,6 @@ export function markAnnouncementRead(id: string): Promise<void> {
     method: "POST",
     body: "{}",
   }).then(() => undefined);
-}
-
-export async function createNetworkAccessGrant(
-  input: NetworkAccessGrantInput,
-): Promise<NetworkAccessGrantSecret> {
-  const data = envelopeData(
-    await request("/network-access/access-grants", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  );
-  if (
-    !isRecord(data) ||
-    !isRecord(data.grant) ||
-    typeof data.grant.id !== "string" ||
-    typeof data.token !== "string" ||
-    data.token.length < 32 ||
-    data.token.length > 256
-  ) {
-    throw contractError();
-  }
-  return { grant: { id: data.grant.id }, token: data.token };
 }
 
 export async function getPortalBootstrap({ cache, signal }: Pick<RequestInit, "cache" | "signal"> = {}): Promise<PortalBootstrap> {
@@ -800,15 +725,6 @@ function normalizeIdentity(
 function envelopeData(payload: unknown): unknown {
   if (!isRecord(payload) || !("data" in payload)) throw contractError();
   return payload.data;
-}
-
-function isAuthProvider(value: unknown): value is AuthProvider {
-  return (
-    isRecord(value) &&
-    typeof value.type === "string" &&
-    typeof value.name === "string" &&
-    typeof value.enabled === "boolean"
-  );
 }
 
 function isPrincipal(value: unknown): value is Record<string, unknown> {

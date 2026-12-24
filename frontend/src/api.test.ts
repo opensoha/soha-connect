@@ -3,18 +3,15 @@ import {
   ApiError,
   buildWebPortalPathURL,
   changePassword,
-  createNetworkAccessGrant,
   createVPNIntent,
   vpnIntentValid,
   getBootstrap,
   getAnnouncementInbox,
   getNetworkAdmissionChoices,
-  getNetworkConnectionOptions,
   getPortalApplication,
   getPortalBootstrap,
   launchPortalApplication,
   loginWithProvider,
-  loginWithPassword,
   logoutServer,
   registerEndpointDevice,
   requestResponse,
@@ -163,31 +160,6 @@ describe('API transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  it('sends password login JSON through the Wails body header', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
-      data: {
-        user: principal,
-        tokens: {
-          accessToken: 'password-access',
-          refreshToken: 'http-only-refresh',
-          tokenType: 'Bearer',
-          expiresIn: 300,
-          expiresAt: '2026-08-20T00:00:00Z',
-        },
-      },
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(loginWithPassword('opensoha', 'secret-password')).resolves.toMatchObject({
-      accessToken: 'password-access',
-    })
-
-    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(path).toBe('/api/v1/auth/login')
-    expect(decodedRequestBody(init)).toBe('{"login":"opensoha","password":"secret-password"}')
-    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
-  })
-
   it('registers the local endpoint with the authenticated session', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ data: {} }))
     vi.stubGlobal('fetch', fetchMock)
@@ -253,9 +225,9 @@ describe('API transport', () => {
     vi.stubGlobal('fetch', fetchMock)
     setAccessToken('device-access')
 
-    await expect(getNetworkConnectionOptions('endpoint-mac-1')).resolves.toHaveLength(2)
+    await expect(getNetworkAdmissionChoices('endpoint-mac-1')).resolves.toMatchObject({ items: expect.any(Array) })
     const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(path).toBe('/api/v1/network-access/connection-options?deviceId=endpoint-mac-1')
+    expect(path).toBe('/api/v1/network-access/connection-options?deviceId=endpoint-mac-1&includeBootstrap=true&includeNasSession=true')
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer device-access')
   })
 
@@ -300,26 +272,28 @@ describe('API transport', () => {
     await expect(getNetworkAdmissionChoices('endpoint-mac-1')).rejects.toBeInstanceOf(ApiError)
   })
 
-  it('keeps password login JSON in the standard HTTP request body', async () => {
+  it('keeps profile update JSON in the standard HTTP request body', async () => {
     vi.stubGlobal('location', new URL('http://127.0.0.1:9245'))
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
       data: {
-        user: principal,
-        tokens: {
-          accessToken: 'password-access',
-          refreshToken: 'http-only-refresh',
-          tokenType: 'Bearer',
-          expiresIn: 300,
-          expiresAt: '2026-08-20T00:00:00Z',
-        },
+        userId: 'user-1',
+        username: 'admin',
+        displayName: 'Soha Admin',
+        email: 'admin@soha.local',
+        status: 'active',
+        roles: [],
+        teams: [],
+        projects: [],
+        tags: [],
+        identities: [],
       },
     }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await loginWithPassword('opensoha', 'secret-password')
+    await updateProfile({ displayName: 'Soha Admin', email: 'admin@soha.local' })
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(init.body).toBe('{"login":"opensoha","password":"secret-password"}')
+    expect(init.body).toBe('{"displayName":"Soha Admin","email":"admin@soha.local"}')
     expect(new Headers(init.headers).get(wailsRequestBodyHeader)).toBeNull()
   })
 
@@ -596,44 +570,6 @@ describe('API transport', () => {
 			.toBe('{"siteId":"site-1","networkSpaceId":"space-1","gatewayId":"gateway-b","mode":"internal_ztna","resourceIds":["resource-db"],"accessGrantId":"grant-1","accessGrantToken":"grant-token"}')
     expect(fetchMock.mock.calls[2]?.[0]).toBe('/app/v1/network/disconnect')
     expect(decodedRequestBody(fetchMock.mock.calls[2]?.[1] as RequestInit)).toBe('{}')
-  })
-
-  it('creates a short-lived network access grant through the authenticated management API', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
-      data: {
-        grant: {
-          id: 'grant-1',
-          subjectId: 'user-1',
-          deviceId: 'device-1',
-          siteId: 'site-1',
-          networkSpaceId: 'space-1',
-          mode: 'internal_ztna',
-          resourceIds: ['resource-db'],
-          policyVersion: 7,
-          status: 'issued',
-          createdBy: 'user-1',
-          createdAt: '2026-09-03T00:00:00Z',
-          expiresAt: '2026-09-03T00:05:00Z',
-        },
-        token: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-      },
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-    setAccessToken('access-token')
-
-    await expect(createNetworkAccessGrant({
-      deviceId: 'device-1',
-      siteId: 'site-1',
-      networkSpaceId: 'space-1',
-      mode: 'internal_ztna',
-      resourceIds: ['resource-db'],
-      ttlSeconds: 300,
-    })).resolves.toMatchObject({ token: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', grant: { id: 'grant-1' } })
-
-    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(path).toBe('/api/v1/network-access/access-grants')
-    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer access-token')
-    expect(decodedRequestBody(init)).toBe('{"deviceId":"device-1","siteId":"site-1","networkSpaceId":"space-1","mode":"internal_ztna","resourceIds":["resource-db"],"ttlSeconds":300}')
   })
 
   it('uses the authenticated profile, password, and logout contracts', async () => {

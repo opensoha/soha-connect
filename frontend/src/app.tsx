@@ -36,7 +36,6 @@ import { ConnectionPage, LoginPage } from '@/auth-pages'
 import {
   CommandPalette,
   type CommandScope,
-  GLOBAL_SEARCH_EVENT,
 } from '@/components/command-palette'
 import { useGlobalSearch } from '@/components/use-global-search'
 import { WindowControls, WindowDragStrip } from '@/components/window-controls'
@@ -542,17 +541,9 @@ function DesktopShellInner() {
         }
       }
     }
-    const onGlobalSearch = (event: Event) => {
-      const detail = (event as CustomEvent<{ scope?: CommandScope; query?: string }>).detail
-      setCommandScope(detail?.scope || 'all')
-      setCommandQuery(detail?.query ?? '')
-      setCommandOpen(true)
-    }
     window.addEventListener('keydown', onKeyDown)
-    window.addEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
     }
   }, [
     commandOpen,

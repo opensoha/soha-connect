@@ -7,12 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 	"unsafe"
@@ -131,48 +129,6 @@ func (system *WindowsSystem) Apply(ctx context.Context, plan TunnelPlan) (result
 		case <-ticker.C:
 		}
 	}
-}
-
-func resolveWindowsPeer(ctx context.Context, plan TunnelPlan) (netip.AddrPort, error) {
-	host, rawPort, err := net.SplitHostPort(plan.Peer.Endpoint)
-	if err != nil || !validEndpointHost(host) {
-		return netip.AddrPort{}, errors.New("invalid WireGuard endpoint host")
-	}
-	port, err := strconv.ParseUint(rawPort, 10, 16)
-	if err != nil || port == 0 {
-		return netip.AddrPort{}, errors.New("invalid WireGuard endpoint port")
-	}
-	var addresses []netip.Addr
-	if address, parseErr := netip.ParseAddr(host); parseErr == nil {
-		addresses = []netip.Addr{address}
-	} else {
-		addresses, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil {
-			return netip.AddrPort{}, fmt.Errorf("resolve WireGuard endpoint: %w", err)
-		}
-	}
-	return selectWindowsPeer(addresses, uint16(port), plan)
-}
-
-func selectWindowsPeer(addresses []netip.Addr, port uint16, plan TunnelPlan) (netip.AddrPort, error) {
-	prefixes := make([]netip.Prefix, 0, len(plan.Addresses)+len(plan.Routes))
-	for _, raw := range append(slices.Clone(plan.Addresses), plan.Routes...) {
-		prefix, err := netip.ParsePrefix(raw)
-		if err != nil {
-			return netip.AddrPort{}, err
-		}
-		prefixes = append(prefixes, prefix)
-	}
-	for _, candidate := range addresses {
-		address := candidate.Unmap()
-		if (!address.IsGlobalUnicast() && !address.IsLoopback()) || address.Zone() != "" {
-			continue
-		}
-		if !slices.ContainsFunc(prefixes, func(prefix netip.Prefix) bool { return prefix.Contains(address) }) {
-			return netip.AddrPortFrom(address, port), nil
-		}
-	}
-	return netip.AddrPort{}, errors.New("WireGuard endpoint does not resolve to an address outside the Soha tunnel")
 }
 
 func (system *WindowsSystem) Readback(ctx context.Context) (TunnelReadback, error) {
