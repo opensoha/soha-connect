@@ -239,7 +239,7 @@ func TestDesktopCallbackRendersBrandedHTMLAndDeepLink(t *testing.T) {
 	t.Run("applies theme, locale, and hex-validated custom colors", func(t *testing.T) {
 		callbacks := make(chan Callback, 1)
 		handler := NewCallbackHandler("/callback/random-path-token", "attempt-1", callbacks)
-		request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/callback/random-path-token?attempt=attempt-1&code=code-1&theme=dark&lang=en_US&bg=111111&sky=1677ff,4096ff,38bdf8", nil)
+		request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/callback/random-path-token?attempt=attempt-1&code=code-1&theme=dark&lang=en_US&bg=111111&border=334155&ink=f8fafc&primary=7c3aed&ph=a78bfa&radius=18&sky=1677ff,4096ff,38bdf8", nil)
 		request.RemoteAddr = "127.0.0.1:45123"
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
@@ -248,7 +248,17 @@ func TestDesktopCallbackRendersBrandedHTMLAndDeepLink(t *testing.T) {
 			t.Fatalf("status = %d, want 200", response.Code)
 		}
 		body := response.Body.String()
-		for _, want := range []string{`<html lang="en-US" data-theme="dark">`, "Sign-In Complete", "Open Soha Connect", "--soha-bg-wash:#111111;"} {
+		for _, want := range []string{
+			`<html lang="en-US" data-theme="dark">`,
+			"Sign-In Complete",
+			"Open Soha Connect",
+			"--soha-bg-wash:#111111;",
+			"--soha-border:#334155;",
+			"--soha-ink:#f8fafc;",
+			"--soha-primary:#7c3aed;",
+			"--soha-primary-hover:#a78bfa;",
+			"--soha-card-radius:21px;--soha-btn-radius:999px;",
+		} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("themed/en HTML missing %q", want)
 			}

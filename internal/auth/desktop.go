@@ -218,7 +218,13 @@ var allowedCallbackQueryKeys = map[string]struct{}{
 	"bg":      {},
 	"paper":   {},
 	"primary": {},
+	"ph":      {},
+	"border":  {},
+	"ink":     {},
+	"text":    {},
+	"muted":   {},
 	"sky":     {},
+	"radius":  {},
 }
 
 func NewCallbackHandler(path, attemptID string, callbacks chan<- Callback) http.Handler {
