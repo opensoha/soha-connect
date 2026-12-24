@@ -222,15 +222,6 @@ input {
   line-height: 1.5;
 }
 
-.login-logo {
-  display: block;
-  width: auto;
-  max-width: 184px;
-  height: 42px;
-  object-fit: contain;
-  object-position: center;
-}
-
 .login-server {
   display: flex;
   width: 100%;

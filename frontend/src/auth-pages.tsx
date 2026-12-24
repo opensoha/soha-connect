@@ -16,7 +16,6 @@ import {
   startDeviceLogin,
   type DeviceLoginStart,
 } from '@/api'
-import { applyBranding, resolveBranding } from '@/branding'
 import { WindowDragStrip } from '@/components/window-controls'
 import { useText } from '@/i18n'
 import {
@@ -322,9 +321,6 @@ export function LoginPage() {
     queryFn: getLoginOptions,
     enabled: !hostedUnassigned,
   })
-  const options = optionsQuery.data
-  const branding = resolveBranding(options?.branding, text.appName)
-
   const stopDevicePolling = () => {
     devicePollToken.current += 1
     if (devicePollTimer.current !== null) {
@@ -332,10 +328,6 @@ export function LoginPage() {
       devicePollTimer.current = null
     }
   }
-
-  useEffect(() => {
-    if (options?.branding) applyBranding(options.branding)
-  }, [options?.branding])
 
   useEffect(
     () => () => {
@@ -354,7 +346,6 @@ export function LoginPage() {
       const session = await loginWithSohaWeb(controller.signal)
       const bootstrap = await getBootstrap()
       commitSession(session, bootstrap)
-      applyBranding(bootstrap.branding)
       navigate('/home', { replace: true })
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -387,7 +378,6 @@ export function LoginPage() {
             setDeviceWaiting(null)
             const bootstrap = await getBootstrap()
             commitSession(result.session, bootstrap)
-            applyBranding(bootstrap.branding)
             navigate('/home', { replace: true })
             return
           }
@@ -491,18 +481,14 @@ export function LoginPage() {
       <main className="auth-main login-main">
         <section className="auth-panel login-panel">
           <div className="auth-brand-hero">
-            {branding.loginLogoUrl ? (
-              <img alt="" className="login-logo" src={branding.loginLogoUrl} />
-            ) : (
-              <div className="auth-brand-tile">
-                <img
-                  alt=""
-                  aria-hidden="true"
-                  className="auth-brand-tile__mark"
-                  src="/logo.svg"
-                />
-              </div>
-            )}
+            <div className="auth-brand-tile">
+              <img
+                alt=""
+                aria-hidden="true"
+                className="auth-brand-tile__mark"
+                src="/logo.svg"
+              />
+            </div>
           </div>
           <h1>
             {pkcePending
@@ -516,7 +502,7 @@ export function LoginPage() {
               ? text.sohaWebLoginHelp
               : deviceWaiting
                 ? text.deviceCodeHelp
-                : branding.slogan || text.loginDescription}
+                : text.loginDescription}
           </p>
           <div className={`login-server connection-indicator ${loginConnectionStatus}`}>
             <span className="login-server__endpoint">

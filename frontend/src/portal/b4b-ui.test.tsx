@@ -53,7 +53,6 @@ const testBootstrap: Bootstrap = {
   permissionSnapshot: {
     permissionKeys: ['identity.portal.view'],
   },
-  branding: {},
 }
 
 let container: HTMLDivElement

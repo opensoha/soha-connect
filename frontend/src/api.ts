@@ -9,7 +9,6 @@ import type {
   AnnouncementInbox,
   AuthProvider,
   Bootstrap,
-  Branding,
   EndpointDeviceRegistrationInput,
   IdentityApplication,
   LinkedIdentity,
@@ -216,7 +215,6 @@ async function readBootstrap(retryAfterRefresh: boolean): Promise<Bootstrap> {
     permissionSnapshot: {
       permissionKeys: stringArray(snapshot.permissionKeys),
     },
-    branding: isRecord(data.branding) ? (data.branding as Branding) : {},
   };
 }
 

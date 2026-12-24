@@ -73,16 +73,6 @@ export interface Session {
   user: Principal
 }
 
-export interface Branding {
-  appTitle?: string
-  sidebarTitle?: string
-  slogan?: string
-  loginLogoUrl?: string
-  expandedLogoUrl?: string
-  collapsedLogoUrl?: string
-  faviconUrl?: string
-}
-
 export interface PermissionSnapshot {
   permissionKeys: string[]
 }
@@ -91,7 +81,6 @@ export interface Bootstrap {
   user: Principal
   currentUser: Principal
   permissionSnapshot: PermissionSnapshot
-  branding: Branding
 }
 
 export interface LinkedIdentity {

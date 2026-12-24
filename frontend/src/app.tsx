@@ -32,7 +32,6 @@ import {
   restoreSession,
   setSessionListener,
 } from '@/api'
-import { applyBranding } from '@/branding'
 import { ConnectionPage, LoginPage } from '@/auth-pages'
 import {
   CommandPalette,
@@ -216,7 +215,6 @@ function StartupPage() {
         const bootstrap = await getBootstrap()
         if (!active) return
         commitSession(session, bootstrap)
-        applyBranding(bootstrap.branding)
         navigate('/home', { replace: true })
       } catch (error) {
         if (!active) return

@@ -87,7 +87,6 @@ const testBootstrap: Bootstrap = {
   permissionSnapshot: {
     permissionKeys: ['identity.portal.view', 'observe.ai.chat'],
   },
-  branding: {},
 }
 
 let container: HTMLDivElement

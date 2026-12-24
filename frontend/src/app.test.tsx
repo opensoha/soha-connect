@@ -225,7 +225,6 @@ vi.mock("@/api", async (importOriginal) => {
       user,
       currentUser: user,
       permissionSnapshot: { permissionKeys: [] },
-      branding: {},
     }),
     getAnnouncementInbox: vi
       .fn()
@@ -382,7 +381,6 @@ const bootstrap = {
   user: principal,
   currentUser: principal,
   permissionSnapshot: { permissionKeys: [] },
-  branding: {},
 };
 
 describe("desktop app", () => {
@@ -2574,7 +2572,6 @@ describe("desktop app", () => {
       permissionSnapshot: {
         permissionKeys: ["observe.ai.chat"],
       },
-      branding: {},
     });
 
     await renderAppToHome();
@@ -2616,7 +2613,6 @@ describe("desktop app", () => {
       permissionSnapshot: {
         permissionKeys: ["identity.portal.view", "observe.ai.chat"],
       },
-      branding: {},
     });
     vi.mocked(getPortalBootstrap).mockResolvedValue({
       principal: { ...principal, permissionKeys: [] },

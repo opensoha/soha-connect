@@ -373,14 +373,14 @@ func TestAppHostConnectionStates(t *testing.T) {
 			want: connectionOnline,
 		},
 		{
-			name: "online with large branding",
+			name: "online with large login options",
 			server: func(t *testing.T) string {
 				server := newHealthyServer(t, func(writer http.ResponseWriter, request *http.Request) bool {
 					if request.URL.Path != "/api/v1/auth/login-options" {
 						return false
 					}
-					_, _ = io.WriteString(writer, `{"data":{"branding":{"loginLogoUrl":"data:image/png;base64,`+
-						strings.Repeat("a", 128<<10)+`"},"verification":{"sliderEnabled":true}}}`)
+					_, _ = io.WriteString(writer, `{"data":{"notice":"`+
+						strings.Repeat("a", 128<<10)+`","verification":{"sliderEnabled":true}}}`)
 					return true
 				})
 				return server.URL
@@ -394,8 +394,8 @@ func TestAppHostConnectionStates(t *testing.T) {
 					if request.URL.Path != "/api/v1/auth/login-options" {
 						return false
 					}
-					_, _ = io.WriteString(writer, `{"data":{"branding":{"loginLogoUrl":"`+
-						strings.Repeat("a", connectionProbeMaxResponseSize)+`"},"verification":{"sliderEnabled":true}}}`)
+					_, _ = io.WriteString(writer, `{"data":{"notice":"`+
+						strings.Repeat("a", connectionProbeMaxResponseSize)+`","verification":{"sliderEnabled":true}}}`)
 					return true
 				})
 				return server.URL

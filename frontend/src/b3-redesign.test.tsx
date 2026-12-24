@@ -111,7 +111,6 @@ beforeEach(() => {
     user: testSession.user,
     currentUser: testSession.user,
     permissionSnapshot: { permissionKeys: ['identity.portal.view'] },
-    branding: {},
   }
   useAppStore.setState({
     host: testHost,

@@ -349,7 +349,6 @@ describe('API transport', () => {
             user: principal,
             currentUser: principal,
             permissionSnapshot: { permissionKeys: [] },
-            branding: {},
           },
         }))
       }
@@ -378,7 +377,7 @@ describe('API transport', () => {
     expect(refreshCalls).toBe(1)
     expect(listener).toHaveBeenCalledWith(
       { accessToken: 'new-token', user: { ...principal, permissionKeys: [] } },
-      { user: { ...principal, permissionKeys: [] }, currentUser: { ...principal, permissionKeys: [] }, permissionSnapshot: { permissionKeys: [] }, branding: {} },
+      { user: { ...principal, permissionKeys: [] }, currentUser: { ...principal, permissionKeys: [] }, permissionSnapshot: { permissionKeys: [] } },
     )
     expect(authorizations).toEqual([
       'Bearer old-token',
@@ -413,7 +412,7 @@ describe('API transport', () => {
         bootstrapCalls++
         expect(authorization).toBe('Bearer renewed-token')
         return Promise.resolve(jsonResponse({ data: {
-          user: principal, currentUser: principal, permissionSnapshot: { permissionKeys: [] }, branding: {},
+          user: principal, currentUser: principal, permissionSnapshot: { permissionKeys: [] },
         } }))
       }
       throw new Error(`unexpected request: ${path}`)
@@ -524,7 +523,6 @@ describe('API transport', () => {
             user: principal,
             currentUser: principal,
             permissionSnapshot: { permissionKeys: [] },
-            branding: {},
           },
         }))
       }
