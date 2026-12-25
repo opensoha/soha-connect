@@ -278,7 +278,8 @@ jobs:
           sudo dpkg --install "${debs[0]}"
           test -x /usr/local/bin/soha-app
           grep -Fxq 'Name=Soha Connect' /usr/share/applications/soha-app.desktop
-          grep -Fxq 'Exec=soha-app' /usr/share/applications/soha-app.desktop
+          grep -Fxq 'Exec=soha-app %u' /usr/share/applications/soha-app.desktop
+          grep -Fxq 'MimeType=x-scheme-handler/soha-connect;' /usr/share/applications/soha-app.desktop
           sudo grep -q '^soha-app (' /sys/kernel/security/apparmor/profiles
           set +e
           LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \

@@ -39,6 +39,9 @@ func TestConfigRequiresSeparateIngestIdentity(t *testing.T) {
 
 func TestConfigAllowsOnlyLoopbackMihomoControllerWithProtectedSecret(t *testing.T) {
 	directory := t.TempDir()
+	if err := secureStateDirectory(directory); err != nil {
+		t.Fatal(err)
+	}
 	config := Config{
 		Version: 1, RuntimeID: "endpoint-1", DeviceID: "device-1", AllowedUserSID: "S-1-5-21-1000",
 		ControlURL: "https://control.example.com", ControlCAFile: testRegularFile(t, directory, "control-ca.pem"),
