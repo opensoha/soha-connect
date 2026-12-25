@@ -65,7 +65,9 @@ func isSixHex(s string) bool {
 	}
 	for i := 0; i < 6; i++ {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+		default:
 			return false
 		}
 	}
@@ -297,7 +299,7 @@ func renderCallbackPage(variant callbackPageVariant, prefs callbackPagePrefs) st
 		if prefs.radius >= 18 {
 			btnRadius = 999
 		}
-		overrideVars.WriteString(fmt.Sprintf("--soha-card-radius:%dpx;--soha-btn-radius:%dpx;", cardRadius, btnRadius))
+		_, _ = fmt.Fprintf(&overrideVars, "--soha-card-radius:%dpx;--soha-btn-radius:%dpx;", cardRadius, btnRadius)
 	}
 	overrideCSS := ""
 	if overrideVars.Len() > 0 {

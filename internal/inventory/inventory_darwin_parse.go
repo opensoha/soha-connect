@@ -35,14 +35,6 @@ func parsePositiveInt(raw string) int {
 	return v
 }
 
-func parsePositiveInt64(raw string) int64 {
-	v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-	if err != nil || v <= 0 {
-		return 0
-	}
-	return v
-}
-
 type darwinNVMeData struct {
 	Items []darwinNVMeController `json:"SPNVMeDataType"`
 }

@@ -43,12 +43,17 @@ type fakeToggleWindow struct {
 	focusCnt int
 }
 
-func (w *fakeToggleWindow) IsVisible() bool            { return w.visible }
-func (w *fakeToggleWindow) IsFocused() bool            { return w.focused }
-func (w *fakeToggleWindow) Hide() application.Window   { w.hidden++; w.visible = false; w.focused = false; return nil }
-func (w *fakeToggleWindow) Restore()                   { w.restored++ }
-func (w *fakeToggleWindow) Show() application.Window   { w.shown++; w.visible = true; return nil }
-func (w *fakeToggleWindow) Focus()                     { w.focusCnt++; w.focused = true }
+func (w *fakeToggleWindow) IsVisible() bool { return w.visible }
+func (w *fakeToggleWindow) IsFocused() bool { return w.focused }
+func (w *fakeToggleWindow) Hide() application.Window {
+	w.hidden++
+	w.visible = false
+	w.focused = false
+	return nil
+}
+func (w *fakeToggleWindow) Restore()                 { w.restored++ }
+func (w *fakeToggleWindow) Show() application.Window { w.shown++; w.visible = true; return nil }
+func (w *fakeToggleWindow) Focus()                   { w.focusCnt++; w.focused = true }
 
 type fakeAppShower struct{ calls int }
 

@@ -5,6 +5,7 @@ package inventory
 import (
 	"context"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -66,6 +67,14 @@ func CollectLinkStatus() LinkStatus {
 
 func hasInternalBattery() bool {
 	return strings.Contains(systemValue("/usr/sbin/ioreg", "-r", "-c", "AppleSmartBattery", "-d", "1"), "AppleSmartBattery")
+}
+
+func parsePositiveInt64(raw string) int64 {
+	v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
 }
 
 func systemValue(path string, arguments ...string) string {
