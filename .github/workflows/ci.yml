@@ -618,8 +618,16 @@ jobs:
           terminate_process "${app_pid}"
           app_pid=''
 
-          hdiutil detach "${mount_dir}"
-          mounted=0
+          for attempt in {1..5}; do
+            if hdiutil detach "${mount_dir}"; then
+              mounted=0
+              break
+            fi
+            if [[ "${attempt}" -lt 5 ]]; then
+              sleep 2
+            fi
+          done
+          test "${mounted}" -eq 0
           rmdir "${mount_dir}"
           trap - EXIT
 
