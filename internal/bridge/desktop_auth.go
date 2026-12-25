@@ -161,6 +161,10 @@ func (h *Host) handleDesktopAuth(writer http.ResponseWriter, request *http.Reque
 			writeDesktopAuthError(writer, actionErr)
 			return
 		}
+		if request.Context().Err() != nil {
+			writeError(writer, http.StatusRequestTimeout, "desktop_auth_cancelled", "Desktop login was cancelled")
+			return
+		}
 		if !h.markAuthenticated(target, exchange.RefreshToken, exchange.Scope) {
 			writeError(writer, http.StatusConflict, "desktop_auth_server_changed", "Soha Server changed during desktop login")
 			return
@@ -243,13 +247,20 @@ func (h *Host) handleDeviceAuthStart(writer http.ResponseWriter, request *http.R
 		writeDesktopAuthError(writer, actionErr)
 		return
 	}
-	expiresAt := time.Now().Add(auth.DefaultTimeout)
-	if !attempt.ExpiresAt.IsZero() && attempt.ExpiresAt.After(time.Now()) {
-		expiresAt = attempt.ExpiresAt
-	} else if attempt.ExpiresIn > 0 {
-		expiresAt = time.Now().Add(time.Duration(attempt.ExpiresIn) * time.Second)
+	expiresAt := attempt.ExpiresAt
+	if expiresAt.IsZero() {
+		duration := auth.DefaultTimeout
+		if attempt.ExpiresIn > 0 {
+			duration = time.Duration(attempt.ExpiresIn) * time.Second
+		}
+		expiresAt = time.Now().Add(duration)
 	}
-	h.deviceAuthMu.Lock()
+	h.sessionMu.Lock()
+	if target != h.target.Load() || generation != h.nativeScope.Generation {
+		h.sessionMu.Unlock()
+		writeError(writer, http.StatusConflict, "desktop_auth_server_changed", "Soha Server changed during device login")
+		return
+	}
 	h.pendingDeviceGrant = &pendingDeviceGrant{
 		grantID:        attempt.GrantID,
 		deviceCode:     attempt.DeviceCode,
@@ -259,7 +270,7 @@ func (h *Host) handleDeviceAuthStart(writer http.ResponseWriter, request *http.R
 		generation:     generation,
 		expiresAt:      expiresAt,
 	}
-	h.deviceAuthMu.Unlock()
+	h.sessionMu.Unlock()
 
 	h.nativeMu.RLock()
 	openBrowser := h.openBrowserURL
@@ -288,23 +299,18 @@ func (h *Host) handleDeviceAuthPoll(writer http.ResponseWriter, request *http.Re
 		writeError(writer, http.StatusBadRequest, "invalid_request", "A device grantId is required")
 		return
 	}
-	h.deviceAuthMu.Lock()
+	h.sessionMu.Lock()
 	grant := h.pendingDeviceGrant
-	if grant == nil || grant.grantID != input.GrantID || (!grant.expiresAt.IsZero() && time.Now().After(grant.expiresAt)) {
-		if grant != nil && !grant.expiresAt.IsZero() && time.Now().After(grant.expiresAt) {
-			h.pendingDeviceGrant = nil
-		}
-		h.deviceAuthMu.Unlock()
+	if grant != nil && !grant.expiresAt.After(time.Now()) {
+		h.pendingDeviceGrant = nil
+		grant = nil
+	}
+	if grant == nil || grant.grantID != input.GrantID {
+		h.sessionMu.Unlock()
 		writeError(writer, http.StatusNotFound, "device_grant_not_found", "Unknown or expired device login request")
 		return
 	}
-	if grant.target != h.target.Load() {
-		h.pendingDeviceGrant = nil
-		h.deviceAuthMu.Unlock()
-		writeError(writer, http.StatusConflict, "desktop_auth_server_changed", "Soha Server changed during device login")
-		return
-	}
-	h.deviceAuthMu.Unlock()
+	h.sessionMu.Unlock()
 	result, actionErr := auth.PollDeviceToken(
 		request.Context(),
 		h.client,
@@ -327,11 +333,11 @@ func (h *Host) handleDeviceAuthPoll(writer http.ResponseWriter, request *http.Re
 			},
 		})
 	case "error":
-		h.deviceAuthMu.Lock()
-		if h.pendingDeviceGrant != nil && h.pendingDeviceGrant.grantID == input.GrantID {
+		h.sessionMu.Lock()
+		if h.pendingDeviceGrant == grant {
 			h.pendingDeviceGrant = nil
 		}
-		h.deviceAuthMu.Unlock()
+		h.sessionMu.Unlock()
 		writeJSON(writer, http.StatusOK, map[string]any{
 			"data": map[string]any{
 				"status":  "error",
@@ -340,26 +346,26 @@ func (h *Host) handleDeviceAuthPoll(writer http.ResponseWriter, request *http.Re
 			},
 		})
 	case "authenticated":
-		h.deviceAuthMu.Lock()
-		if h.pendingDeviceGrant != nil && h.pendingDeviceGrant.grantID == input.GrantID {
-			h.pendingDeviceGrant = nil
-		}
-		h.deviceAuthMu.Unlock()
 		exchange := result.Exchange
-		if !h.markAuthenticated(grant.target, exchange.RefreshToken, exchange.Scope) {
-			writeError(writer, http.StatusConflict, "desktop_auth_server_changed", "Soha Server changed during device login")
-			return
-		}
-		setDesktopCookies(writer.Header(), exchange.Cookies, auth.RequiresSecureCookies(grant.target))
-		if exchange.RequestID != "" {
-			writer.Header().Set("X-Request-ID", exchange.RequestID)
-		}
 		var sessionEnvelope struct {
 			Data json.RawMessage `json:"data"`
 		}
 		if json.Unmarshal(exchange.Body, &sessionEnvelope) != nil || len(sessionEnvelope.Data) == 0 {
 			writeError(writer, http.StatusBadGateway, "device_auth_contract_mismatch", "Invalid Soha Server device login response")
 			return
+		}
+		h.sessionMu.Lock()
+		authenticated := h.pendingDeviceGrant == grant && grant.expiresAt.After(time.Now()) &&
+			request.Context().Err() == nil && h.markAuthenticatedLocked(grant.target, exchange.RefreshToken, exchange.Scope)
+		h.sessionMu.Unlock()
+		if !authenticated {
+			writeError(writer, http.StatusNotFound, "device_grant_not_found", "Unknown or expired device login request")
+			return
+		}
+		h.publishNativeUIScope()
+		setDesktopCookies(writer.Header(), exchange.Cookies, auth.RequiresSecureCookies(grant.target))
+		if exchange.RequestID != "" {
+			writer.Header().Set("X-Request-ID", exchange.RequestID)
 		}
 		writeJSON(writer, http.StatusOK, map[string]any{
 			"data": map[string]any{
@@ -368,12 +374,6 @@ func (h *Host) handleDeviceAuthPoll(writer http.ResponseWriter, request *http.Re
 			},
 		})
 	}
-}
-
-func (h *Host) clearPendingDeviceGrant() {
-	h.deviceAuthMu.Lock()
-	h.pendingDeviceGrant = nil
-	h.deviceAuthMu.Unlock()
 }
 
 func (h *Host) handleDeviceAuthCancel(writer http.ResponseWriter, request *http.Request) {
@@ -385,17 +385,17 @@ func (h *Host) handleDeviceAuthCancel(writer http.ResponseWriter, request *http.
 		writeError(writer, http.StatusBadRequest, "invalid_request", "A device grantId is required")
 		return
 	}
-	h.deviceAuthMu.Lock()
+	h.sessionMu.Lock()
 	var grant *pendingDeviceGrant
 	if h.pendingDeviceGrant != nil && h.pendingDeviceGrant.grantID == input.GrantID {
 		grant = h.pendingDeviceGrant
 		h.pendingDeviceGrant = nil
 	}
-	h.deviceAuthMu.Unlock()
+	h.sessionMu.Unlock()
 	if grant != nil {
 		auth.CancelDeviceAuthorization(request.Context(), h.client, grant.target, grant.deviceCode, grant.codeVerifier)
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{
-		"data": map[string]any{"ok": true},
+		"data": map[string]any{"ok": grant != nil},
 	})
 }

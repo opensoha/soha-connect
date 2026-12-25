@@ -6,6 +6,7 @@ SetCompressor /SOLID lzma
 !define INFO_PRODUCTNAME "Soha Connect"
 !define UNINST_KEY_NAME "OpenSohaSoha"
 !define SOHA_INSTALL_DIR "$PROGRAMFILES64\OpenSoha\Soha"
+!define SOHA_PROTOCOL_KEY "Software\Classes\soha-connect"
 !include "wails_tools.nsh"
 
 !ifndef ARG_SOHA_PAYLOAD
@@ -207,7 +208,11 @@ service_ready:
     ${EndIf}
 shortcuts_ready:
     !insertmacro wails.associateFiles
-    !insertmacro wails.associateCustomProtocols
+    SetRegView 64
+    WriteRegStr HKLM "${SOHA_PROTOCOL_KEY}" "" "URL:Soha Connect"
+    WriteRegStr HKLM "${SOHA_PROTOCOL_KEY}" "URL Protocol" ""
+    WriteRegStr HKLM "${SOHA_PROTOCOL_KEY}\DefaultIcon" "" '"$Active\${PRODUCT_EXECUTABLE}",0'
+    WriteRegStr HKLM "${SOHA_PROTOCOL_KEY}\shell\open\command" "" '"$Active\${PRODUCT_EXECUTABLE}" "%1"'
 
     !insertmacro wails.writeUninstaller
     SetRegView 64
@@ -233,7 +238,8 @@ service_removed:
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
 
     !insertmacro wails.unassociateFiles
-    !insertmacro wails.unassociateCustomProtocols
+    SetRegView 64
+    DeleteRegKey HKLM "${SOHA_PROTOCOL_KEY}"
 
     !insertmacro wails.deleteUninstaller
     Delete "$INSTDIR\soha-app-installer.exe"

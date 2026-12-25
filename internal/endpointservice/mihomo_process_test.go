@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -84,6 +85,60 @@ func TestOwnedMihomoLifecycle(t *testing.T) {
 	if err := p.start(context.Background(), "", healthy); err != nil {
 		t.Fatalf("crash repair: %v", err)
 	}
+}
+
+func TestOwnedMihomoPublishesExitAfterCleanup(t *testing.T) {
+	directory := t.TempDir()
+	launchDirectory, err := os.MkdirTemp(directory, "launch-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerPath := filepath.Join(directory, "owner.lock")
+	releaseOwner, err := lockMihomoProcess(ownerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	process := &mihomoProcess{
+		cmd:    &exec.Cmd{},
+		kill:   func() error { return nil },
+		done:   make(chan struct{}),
+		status: MihomoProcessStatus{State: "stopping", PID: 42},
+	}
+	assertCleaning := func() {
+		t.Helper()
+		if process.mu.TryLock() {
+			process.mu.Unlock()
+			t.Error("process operations are unblocked during cleanup")
+		}
+		if process.cmd == nil || process.kill == nil || process.status.State != "stopping" {
+			t.Errorf("exit published during cleanup: %#v", process.status)
+		}
+		select {
+		case <-process.done:
+			t.Error("cleanup reported as complete before releasing ownership")
+		default:
+		}
+	}
+	process.finishExit(launchDirectory, assertCleaning, func() {
+		assertCleaning()
+		if _, err := os.Stat(launchDirectory); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("launch directory remains at owner release: %v", err)
+		}
+		releaseOwner()
+	})
+	if process.cmd != nil || process.kill != nil || process.status.State != "stopped" || process.status.PID != 0 {
+		t.Errorf("exit was not published after cleanup: %#v", process.status)
+	}
+	select {
+	case <-process.done:
+	default:
+		t.Error("cleanup completion was not published")
+	}
+	release, err := lockMihomoProcess(ownerPath)
+	if err != nil {
+		t.Fatalf("next owner could not start after cleanup: %v", err)
+	}
+	release()
 }
 
 func TestOwnedMihomoRejectsUnsafeStart(t *testing.T) {

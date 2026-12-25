@@ -44,7 +44,11 @@ func Download(ctx context.Context, client *http.Client, downloadDir string, item
 		}
 	}()
 
-	partialPath := filepath.Join(directory, artifact.FileName+".part")
+	partialName := ".download.part"
+	if strings.EqualFold(strings.TrimRight(artifact.FileName, " ."), partialName) {
+		partialName = ".download.tmp"
+	}
+	partialPath := filepath.Join(directory, partialName)
 	file, err := os.OpenFile(partialPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err

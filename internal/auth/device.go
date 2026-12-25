@@ -143,7 +143,18 @@ func PollDeviceToken(
 		}
 		return DevicePollResult{Status: "authenticated", Exchange: &exchange}, nil
 	}
-	if response.StatusCode == http.StatusConflict || response.StatusCode == http.StatusTooManyRequests {
+	body, _ := readDesktopAuthBody(response.Body)
+	var errEnv struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &errEnv) != nil {
+		errEnv.Error.Code = ""
+	}
+	errorCode := errEnv.Error.Code
+	if response.StatusCode == http.StatusConflict && errorCode == "authorization_pending" ||
+		response.StatusCode == http.StatusTooManyRequests && (errorCode == "slow_down" || errorCode == "rate_limited") {
 		retryAfter := 2
 		if raw := response.Header.Get("Retry-After"); raw != "" {
 			if parsed, convErr := strconv.Atoi(raw); convErr == nil && parsed > 0 {
@@ -152,31 +163,22 @@ func PollDeviceToken(
 		}
 		return DevicePollResult{Status: "pending", RetryAfter: retryAfter}, nil
 	}
-	body, _ := readDesktopAuthBody(response.Body)
-	var errEnv struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	code := "device_auth_failed"
 	message := "Device authorization failed or expired"
-	if json.Unmarshal(body, &errEnv) == nil {
-		switch errEnv.Error.Code {
-		case "expired_token":
-			code = "expired_token"
-			message = "Device authorization expired; please start again"
-		case "device_authorization_denied":
-			code = "device_authorization_denied"
-			message = "Device authorization was denied"
-		case "device_authorization_cancelled":
-			code = "device_authorization_cancelled"
-			message = "Device authorization was cancelled"
-		}
+	switch errorCode {
+	case "expired_token":
+		message = "Device authorization expired; please start again"
+	case "device_authorization_denied":
+		message = "Device authorization was denied"
+	case "device_authorization_cancelled":
+		message = "Device authorization was cancelled"
+	case "device_authorization_closed", "device_already_claimed":
+		message = "Device authorization is closed; please start again"
+	default:
+		errorCode = "device_auth_failed"
 	}
 	return DevicePollResult{
 		Status:       "error",
-		ErrorCode:    code,
+		ErrorCode:    errorCode,
 		ErrorMessage: message,
 	}, nil
 }

@@ -90,7 +90,7 @@ export async function loginWithProvider(
     await startDesktopAuth(providerId, signal),
   );
   assertCurrentSession(generation);
-  setAccessToken(session.accessToken);
+  if (signal.aborted) throw new DOMException("Login canceled", "AbortError");
   return session;
 }
 
@@ -117,7 +117,6 @@ export async function pollDeviceLogin(grantId: string): Promise<DeviceLoginPoll>
   }
   const session = parseAuthSessionData(result.session);
   assertCurrentSession(generation);
-  setAccessToken(session.accessToken);
   return { status: "authenticated", session };
 }
 
@@ -145,12 +144,17 @@ export async function restoreSession(): Promise<Session | null> {
   }
 }
 
-export async function getBootstrap(): Promise<Bootstrap> {
-  return readBootstrap(true);
+type LoginBootstrapRequest = { accessToken: string; signal: AbortSignal };
+
+export async function getBootstrap(login?: LoginBootstrapRequest): Promise<Bootstrap> {
+  return readBootstrap(!login, login);
 }
 
-async function readBootstrap(retryAfterRefresh: boolean): Promise<Bootstrap> {
-  const payload = await request("/auth/bootstrap", {}, true, retryAfterRefresh);
+async function readBootstrap(retryAfterRefresh: boolean, login?: LoginBootstrapRequest): Promise<Bootstrap> {
+  const init = login
+    ? { headers: { Authorization: `Bearer ${login.accessToken}` }, signal: login.signal }
+    : {};
+  const payload = await request("/auth/bootstrap", init, !login, retryAfterRefresh);
   const data = envelopeData(payload);
   if (
     !isRecord(data) ||

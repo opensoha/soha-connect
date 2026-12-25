@@ -95,7 +95,6 @@ type Host struct {
 	credentialsBlocked   atomic.Bool
 	credentialKeyring    keyring.Keyring
 	desktopAuthMu        sync.Mutex
-	deviceAuthMu         sync.Mutex
 	pendingDeviceGrant   *pendingDeviceGrant
 	endpointOnboardingMu sync.Mutex
 	networkDisabled      bool
@@ -961,15 +960,21 @@ func proxyRejectionEvent(request *http.Request, statusCode int) string {
 
 func (h *Host) markAuthenticated(requestTarget *url.URL, refreshToken string, scope auth.ResponseScope) bool {
 	h.sessionMu.Lock()
+	authenticated := h.markAuthenticatedLocked(requestTarget, refreshToken, scope)
+	h.sessionMu.Unlock()
+	if authenticated {
+		h.publishNativeUIScope()
+	}
+	return authenticated
+}
+
+func (h *Host) markAuthenticatedLocked(requestTarget *url.URL, refreshToken string, scope auth.ResponseScope) bool {
 	if requestTarget == nil || requestTarget != h.target.Load() || scope.Generation != h.nativeScope.Generation {
-		h.sessionMu.Unlock()
 		return false
 	}
 	h.persistAuthenticatedLocked(requestTarget, refreshToken)
 	h.advanceNativeUIScopeGenerationLocked()
 	h.setAuthenticatedNativeUIScopeLocked(requestTarget, scope)
-	h.sessionMu.Unlock()
-	h.publishNativeUIScope()
 	return true
 }
 

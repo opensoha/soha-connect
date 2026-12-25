@@ -268,7 +268,7 @@ func validateSoftwareArtifact(artifact Artifact) error {
 	if !validSoftwareID(artifact.Platform) || !validSoftwareID(artifact.Arch) || artifact.Size <= 0 || artifact.Size > maxSoftwarePackageSize {
 		return errors.New("invalid target or size")
 	}
-	if artifact.FileName == "" || len(artifact.FileName) > 250 || artifact.FileName == "." || artifact.FileName == ".." || filepath.Base(artifact.FileName) != artifact.FileName || strings.Contains(artifact.FileName, "\\") {
+	if artifact.FileName == "" || len(artifact.FileName) > 255 || artifact.FileName == "." || artifact.FileName == ".." || filepath.Base(artifact.FileName) != artifact.FileName || strings.Contains(artifact.FileName, "\\") {
 		return errors.New("invalid file name")
 	}
 	digest, err := hex.DecodeString(artifact.SHA256)

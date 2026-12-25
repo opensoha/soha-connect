@@ -29,8 +29,12 @@
               <Shortcut Id="SohaStartShortcut" Directory="ProgramMenuFolder" Name="Soha Connect" Advertise="yes"
                         Arguments="launch" WorkingDirectory="SohaMSIPayload" />
             </File>
+            <RegistryValue Root="HKLM" Key="Software\Classes\soha-connect" Type="string" Value="URL:Soha Connect" />
+            <RegistryValue Root="HKLM" Key="Software\Classes\soha-connect" Name="URL Protocol" Type="string" Value="" />
+            <RegistryValue Root="HKLM" Key="Software\Classes\soha-connect\DefaultIcon" Type="string" Value='"[#SohaApp]",0' />
+            <RegistryValue Root="HKLM" Key="Software\Classes\soha-connect\shell\open\command" Type="string" Value='"[#SohaHelper]" launch' />
           </Component>
-          <Component Id="SohaExecutable"><File Source="$(var.PayloadDir)\soha-app.exe" KeyPath="yes" /></Component>
+          <Component Id="SohaExecutable"><File Id="SohaApp" Source="$(var.PayloadDir)\soha-app.exe" KeyPath="yes" /></Component>
           <Component Id="SohaService"><File Source="$(var.PayloadDir)\soha-app-service.exe" KeyPath="yes" /></Component>
           <Component Id="Wintun"><File Source="$(var.PayloadDir)\wintun.dll" KeyPath="yes" /></Component>
           <Component Id="PinnedComponents"><File Source="$(var.PayloadDir)\network-components.json" KeyPath="yes" /></Component>

@@ -32,6 +32,7 @@ import {
   markAnnouncementRead,
   registerEndpointDevice,
   restoreSession,
+  setAccessToken,
   setSessionListener,
   updateProfile,
 } from "@/api";
@@ -650,6 +651,39 @@ describe("desktop app", () => {
     expect(useAppStore.getState().session?.accessToken).toBe("device-token");
   });
 
+  it("keeps the new session when a canceled login finishes bootstrap late", async () => {
+    vi.mocked(restoreSession).mockResolvedValueOnce(null);
+    vi.mocked(loginWithSohaWeb).mockResolvedValueOnce({ accessToken: "old-token", user: principal });
+    let finishOldBootstrap!: (value: Awaited<ReturnType<typeof getBootstrap>>) => void;
+    vi.mocked(getBootstrap).mockImplementationOnce(
+      () => new Promise((resolve) => { finishOldBootstrap = resolve; }),
+    );
+    vi.mocked(startDeviceLogin).mockResolvedValueOnce({
+      grantId: "grant-new",
+      userCode: "654321",
+      verificationUri: "https://soha.example.com/auth/device#handle=h&client=soha-connect",
+      expiresIn: 600,
+      interval: 1,
+    });
+    vi.mocked(pollDeviceLogin).mockResolvedValueOnce({
+      status: "authenticated",
+      session: { accessToken: "new-token", user: principal },
+    });
+    const queryClient = await renderApp();
+    await waitForLoginQueries(queryClient);
+    await act(async () => findButton(container, "使用 Soha 登录")?.click());
+    await waitForUI(() => expect(getBootstrap).toHaveBeenCalledOnce());
+    const oldAttempt = vi.mocked(getBootstrap).mock.calls[0][0];
+    expect(oldAttempt?.accessToken).toBe("old-token");
+
+    await act(async () => findButton(container, "改用 6 位授权码")?.click());
+    expect(oldAttempt?.signal.aborted).toBe(true);
+    await waitForUI(() => expect(container.textContent).toContain("首页"));
+    await act(async () => finishOldBootstrap(bootstrap));
+    expect(setAccessToken).toHaveBeenLastCalledWith("new-token");
+    expect(useAppStore.getState().session?.accessToken).toBe("new-token");
+  });
+
   it("cancels a pending device code login and notifies host", async () => {
     vi.mocked(restoreSession).mockResolvedValueOnce(null);
     vi.mocked(startDeviceLogin).mockResolvedValueOnce({
@@ -670,6 +704,47 @@ describe("desktop app", () => {
     await waitForUI(() => expect(findButton(container, "使用 Soha 登录")).not.toBeNull());
     expect(cancelDeviceLogin).toHaveBeenCalledWith("grant-cancel");
     expect(useAppStore.getState().session).toBeNull();
+  });
+
+  it.each([true, false])("waits for the host's device cancellation result (ok: %s)", async (ok) => {
+    vi.mocked(restoreSession).mockResolvedValueOnce(null);
+    vi.mocked(startDeviceLogin).mockResolvedValueOnce({
+      grantId: "grant-racing-cancel",
+      userCode: "112233",
+      verificationUri: "https://soha.example.com/auth/device#handle=h&client=soha-connect",
+      expiresIn: 600,
+      interval: 1,
+    });
+    let finishPoll!: (result: Awaited<ReturnType<typeof pollDeviceLogin>>) => void;
+    vi.mocked(pollDeviceLogin).mockImplementationOnce(
+      () => new Promise((resolve) => { finishPoll = resolve; }),
+    );
+    let finishCancellation!: (result: { ok: boolean }) => void;
+    vi.mocked(cancelDeviceLogin).mockImplementationOnce(
+      () => new Promise((resolve) => { finishCancellation = resolve; }),
+    );
+    const queryClient = await renderApp();
+    await waitForLoginQueries(queryClient);
+    await act(async () => findButton(container, "使用 6 位授权码登录")?.click());
+    await waitForUI(() => expect(pollDeviceLogin).toHaveBeenCalledWith("grant-racing-cancel"));
+
+    await act(async () => findButton(container, "取消")?.click());
+    expect(cancelDeviceLogin).toHaveBeenCalledWith("grant-racing-cancel");
+    await act(async () => finishPoll({
+      status: "authenticated",
+      session: { accessToken: "device-token", user: principal },
+    }));
+    expect(getBootstrap).not.toHaveBeenCalled();
+
+    await act(async () => finishCancellation({ ok }));
+    if (ok) {
+      await waitForUI(() => expect(container.textContent).not.toContain("112233"));
+      expect(getBootstrap).not.toHaveBeenCalled();
+      expect(useAppStore.getState().session).toBeNull();
+    } else {
+      await waitForUI(() => expect(container.textContent).toContain("首页"));
+      expect(useAppStore.getState().session?.accessToken).toBe("device-token");
+    }
   });
 
   it("treats an unreachable default Server as unconfigured", async () => {
@@ -2053,6 +2128,61 @@ describe("desktop app", () => {
       await waitForUI(() => expect(queryClient.getQueryData(key)).toEqual({ state: "recovery_required" }));
       await act(async () => vi.advanceTimersByTime(15_000));
       await waitForUI(() => expect(queryClient.getQueryData(key)).toEqual({ state: "enrolled" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps syncing an enrolled device and retries a failed hardware report", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      vi.mocked(endpointOnboarding).mockResolvedValue({ state: "enrolled" });
+      const queryClient = await renderAppToHome();
+      await waitForUI(() => expect(endpointOnboarding).toHaveBeenCalledOnce());
+
+      const collectedAt = "2026-09-03T10:00:00Z";
+      const reportedFacts = { ...hostState.app.reportedFacts!, collectedAt };
+      const failure = new ApiError(503, "unavailable", "Hardware report failed");
+      vi.mocked(registerEndpointDevice)
+        .mockRejectedValueOnce(failure)
+        .mockRejectedValueOnce(failure);
+      await act(async () => {
+        useAppStore.getState().setHost({ ...hostState, app: { ...hostState.app, reportedFacts } });
+      });
+
+      const key = ["endpoint-device-registration", hostState.serverUrl, hostState.app.deviceId, principal.userId];
+      await waitForUI(() => expect(queryClient.getQueryState(key)?.status).toBe("error"));
+      expect(vi.mocked(registerEndpointDevice)).toHaveBeenCalledTimes(3);
+
+      await act(async () => vi.advanceTimersByTime(15_000));
+      await waitForUI(() => expect(endpointOnboarding).toHaveBeenCalledTimes(2));
+
+      await act(async () => vi.advanceTimersByTime(60_000));
+      await waitForUI(() => expect(queryClient.getQueryData(key)).toEqual({ collectedAt }));
+      expect(registerEndpointDevice).toHaveBeenLastCalledWith(
+        hostState.app.deviceId,
+        expect.objectContaining({ reportedFacts }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a failed first registration before starting onboarding", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const failure = new ApiError(503, "unavailable", "Registration failed");
+      vi.mocked(registerEndpointDevice)
+        .mockRejectedValueOnce(failure)
+        .mockRejectedValueOnce(failure);
+      const queryClient = await renderAppToHome();
+      const key = ["endpoint-device-registration", hostState.serverUrl, hostState.app.deviceId, principal.userId];
+      await waitForUI(() => expect(queryClient.getQueryState(key)?.status).toBe("error"));
+      expect(endpointOnboarding).not.toHaveBeenCalled();
+
+      await act(async () => vi.advanceTimersByTime(60_000));
+      await waitForUI(() => expect(endpointOnboarding).toHaveBeenCalledOnce());
+      expect(registerEndpointDevice).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }

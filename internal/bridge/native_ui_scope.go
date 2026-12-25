@@ -36,6 +36,7 @@ func authRequestGeneration(request *http.Request) uint64 {
 // sessionMu owns scope and the credential generation as one authentication state.
 func (h *Host) advanceNativeUIScopeGenerationLocked() {
 	h.nativeScope.Generation++
+	h.pendingDeviceGrant = nil
 	if h.cancelSoftwareInstall != nil {
 		h.cancelSoftwareInstall()
 		h.cancelSoftwareInstall = nil
@@ -81,7 +82,6 @@ func (h *Host) ReleaseNativeUIScope() error {
 
 // The runtime may perform IPC: never call it while holding any host lock.
 func (h *Host) publishNativeUIScope() {
-	h.clearPendingDeviceGrant()
 	scope := h.NativeUIScopeSnapshot()
 	h.nativeMu.RLock()
 	sink, ok := h.runtimeAPI.(nativeUIScopeSink)

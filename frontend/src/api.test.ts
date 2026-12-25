@@ -13,6 +13,7 @@ import {
   launchPortalApplication,
   loginWithProvider,
   logoutServer,
+  pollDeviceLogin,
   registerEndpointDevice,
   requestResponse,
   setAccessToken,
@@ -105,6 +106,50 @@ describe('API transport', () => {
     complete(jsonResponse({ data: { user: principal, currentUser: principal } }, status))
     await result
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['pkce', 'device'] as const)('isolates the %s login exchange and a canceled bootstrap from the active token', async (method) => {
+    const login = { user: principal, tokens: { accessToken: 'attempt-token' } }
+    const bootstrap = { user: principal, currentUser: principal }
+    let complete!: (response: Response) => void
+    const fetchMock = vi.fn((path: string, init: RequestInit) => {
+      const bearer = new Headers(init.headers).get('Authorization')
+      switch (path) {
+        case '/app/v1/auth/desktop/start':
+          return Promise.resolve(jsonResponse({ data: login }))
+        case '/app/v1/auth/device/poll':
+          return Promise.resolve(jsonResponse({ data: { status: 'authenticated', session: login } }))
+        case '/api/v1/auth/bootstrap':
+          if (bearer === 'Bearer attempt-token') {
+            return new Promise<Response>((resolve) => { complete = resolve })
+          }
+          return Promise.resolve(jsonResponse({ data: bootstrap }))
+        default:
+          throw new Error(`Unexpected request: ${path}`)
+      }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    setAccessToken('active-token')
+    const controller = new AbortController()
+    const result = method === 'pkce'
+      ? await loginWithProvider('soha', controller.signal)
+      : await pollDeviceLogin('grant-1').then((poll) => {
+          if (poll.status !== 'authenticated') throw new Error('Device poll was not authenticated')
+          return poll.session
+        })
+    await getBootstrap()
+    expect(new Headers(fetchMock.mock.calls[1][1].headers).get('Authorization')).toBe('Bearer active-token')
+
+    const pending = getBootstrap({ accessToken: result.accessToken, signal: controller.signal })
+    const canceled = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(new Headers(fetchMock.mock.calls[2][1].headers).get('Authorization')).toBe('Bearer attempt-token')
+    controller.abort()
+    expect(fetchMock.mock.calls[2][1].signal?.aborted).toBe(true)
+    setAccessToken('new-token')
+    complete(jsonResponse({ error: { code: 'unauthorized', message: 'Unauthorized' } }, 401))
+    await canceled
+    await getBootstrap()
+    expect(new Headers(fetchMock.mock.calls[3][1].headers).get('Authorization')).toBe('Bearer new-token')
   })
 
   it('cancels an already-open stream when the server session changes', async () => {

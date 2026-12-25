@@ -12,7 +12,6 @@ import {
   getBootstrap,
   loginWithSohaWeb,
   pollDeviceLogin,
-  setAccessToken,
   startDeviceLogin,
   type DeviceLoginStart,
 } from '@/api'
@@ -307,6 +306,8 @@ export function LoginPage() {
   const [deviceStarting, setDeviceStarting] = useState(false)
   const [retryingConnection, setRetryingConnection] = useState(false)
   const pkceController = useRef<AbortController | null>(null)
+  const deviceBootstrapController = useRef<AbortController | null>(null)
+  const deviceCancellation = useRef<Promise<void> | null>(null)
   const devicePollTimer = useRef<number | null>(null)
   const devicePollToken = useRef(0)
   const activeDeviceGrantRef = useRef<string | null>(null)
@@ -321,6 +322,8 @@ export function LoginPage() {
     host.hostedAllocation?.status !== 'resolved'
   const stopDevicePolling = () => {
     devicePollToken.current += 1
+    deviceBootstrapController.current?.abort()
+    deviceBootstrapController.current = null
     if (devicePollTimer.current !== null) {
       window.clearTimeout(devicePollTimer.current)
       devicePollTimer.current = null
@@ -333,7 +336,7 @@ export function LoginPage() {
       mountedRef.current = false
       pkceController.current?.abort()
       stopDevicePolling()
-      if (activeDeviceGrantRef.current) {
+      if (activeDeviceGrantRef.current && !deviceCancellation.current) {
         const grantId = activeDeviceGrantRef.current
         activeDeviceGrantRef.current = null
         void cancelDeviceLogin(grantId).catch(() => undefined)
@@ -346,25 +349,14 @@ export function LoginPage() {
     const controller = new AbortController()
     pkceController.current = controller
     setPkcePending(true)
-    let tokenInstalled = false
     try {
       const session = await loginWithSohaWeb(controller.signal)
-      tokenInstalled = true
-      if (!mountedRef.current || controller.signal.aborted) {
-        setAccessToken(null)
-        return
-      }
-      const bootstrap = await getBootstrap()
-      if (!mountedRef.current || controller.signal.aborted) {
-        setAccessToken(null)
-        return
-      }
+      if (!mountedRef.current || controller.signal.aborted) return
+      const bootstrap = await getBootstrap({ accessToken: session.accessToken, signal: controller.signal })
+      if (!mountedRef.current || controller.signal.aborted) return
       commitSession(session, bootstrap)
       navigate('/home', { replace: true })
     } catch (error) {
-      if (tokenInstalled) {
-        setAccessToken(null)
-      }
       if (mountedRef.current && !controller.signal.aborted) {
         message.error(readableError(error, text))
       }
@@ -388,40 +380,44 @@ export function LoginPage() {
     if (!mountedRef.current || devicePollToken.current !== token) return
     devicePollTimer.current = window.setTimeout(() => {
       void (async () => {
+        if (deviceCancellation.current) await deviceCancellation.current
         if (!mountedRef.current || devicePollToken.current !== token) return
         try {
-          const result = await pollDeviceLogin(grant.grantId)
+          const result = await pollDeviceLogin(grant.grantId).finally(() => deviceCancellation.current)
           if (!mountedRef.current || devicePollToken.current !== token) return
           if (result.status === 'authenticated') {
             activeDeviceGrantRef.current = null
+            setDeviceStarting(true)
+            const controller = new AbortController()
+            deviceBootstrapController.current = controller
+            const bootstrap = await getBootstrap({ accessToken: result.session.accessToken, signal: controller.signal })
+            if (!mountedRef.current || devicePollToken.current !== token) return
+            deviceBootstrapController.current = null
             stopDevicePolling()
+            setDeviceStarting(false)
             setDeviceWaiting(null)
-            try {
-              const bootstrap = await getBootstrap()
-              if (!mountedRef.current) {
-                setAccessToken(null)
-                return
-              }
-              commitSession(result.session, bootstrap)
-              navigate('/home', { replace: true })
-            } catch (bootstrapError) {
-              setAccessToken(null)
-              if (mountedRef.current) {
-                message.error(readableError(bootstrapError, text))
-              }
-            }
+            commitSession(result.session, bootstrap)
+            navigate('/home', { replace: true })
             return
           }
           if (result.status === 'error') {
             activeDeviceGrantRef.current = null
             stopDevicePolling()
             setDeviceWaiting(null)
-            const errMsg =
-              result.code === 'expired_token'
-                ? text.deviceCodeExpired
-                : result.code === 'device_authorization_denied'
-                  ? text.deviceCodeDenied
-                  : result.message || text.loginFailed
+            let errMsg = result.message || text.loginFailed
+            switch (result.code) {
+              case 'expired_token':
+                errMsg = text.deviceCodeExpired
+                break
+              case 'device_authorization_denied':
+                errMsg = text.deviceCodeDenied
+                break
+              case 'device_authorization_cancelled':
+              case 'device_authorization_closed':
+              case 'device_already_claimed':
+                errMsg = text.deviceCodeClosed
+                break
+            }
             message.error(errMsg)
             return
           }
@@ -431,6 +427,7 @@ export function LoginPage() {
           if (!mountedRef.current || devicePollToken.current !== token) return
           activeDeviceGrantRef.current = null
           stopDevicePolling()
+          setDeviceStarting(false)
           setDeviceWaiting(null)
           message.error(readableError(error, text))
         }
@@ -468,13 +465,24 @@ export function LoginPage() {
   }
 
   const cancelDeviceCodeLogin = () => {
-    const current = deviceWaiting
-    activeDeviceGrantRef.current = null
-    stopDevicePolling()
-    setDeviceWaiting(null)
-    if (current) {
-      void cancelDeviceLogin(current.grantId).catch(() => undefined)
-    }
+    const grantId = activeDeviceGrantRef.current
+    if (!grantId || deviceCancellation.current) return
+    setDeviceStarting(true)
+    const cancellation = cancelDeviceLogin(grantId)
+      .then(({ ok }) => {
+        if (!ok || !mountedRef.current || activeDeviceGrantRef.current !== grantId) return
+        activeDeviceGrantRef.current = null
+        stopDevicePolling()
+        setDeviceWaiting(null)
+      })
+      .catch((error) => {
+        if (mountedRef.current) message.error(readableError(error, text))
+      })
+      .finally(() => {
+        deviceCancellation.current = null
+        if (mountedRef.current) setDeviceStarting(false)
+      })
+    deviceCancellation.current = cancellation
   }
 
   const copyVerificationLink = async () => {
@@ -653,7 +661,7 @@ export function LoginPage() {
                 >
                   {text.reopenBrowser}
                 </Button>
-                <Button onClick={cancelDeviceCodeLogin} size="small" type="text">
+                <Button disabled={deviceStarting} onClick={cancelDeviceCodeLogin} size="small" type="text">
                   {text.cancel}
                 </Button>
               </div>

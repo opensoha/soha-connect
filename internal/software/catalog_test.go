@@ -84,7 +84,7 @@ func TestValidateCatalogRejectsParentDirAndOversizedFileName(t *testing.T) {
 			SHA256: strings.Repeat("a", 64), Size: 10,
 		}},
 	}
-	for _, name := range []string{"..", ".", strings.Repeat("a", 251)} {
+	for _, name := range []string{"..", ".", "../tool.exe", `dir\tool.exe`, strings.Repeat("a", 256)} {
 		item := base
 		item.Artifacts = append([]Artifact(nil), base.Artifacts...)
 		item.Artifacts[0].FileName = name

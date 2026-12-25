@@ -347,20 +347,7 @@ func (p *mihomoProcess) start(ctx context.Context, payload string, health func(c
 	go func() {
 		_ = cmd.Wait()
 		close(exited)
-		p.mu.Lock()
-		p.cmd = nil
-		p.kill = nil
-		if p.status.State == "stopping" {
-			p.status.State = "stopped"
-		} else {
-			p.status.State = "exited"
-		}
-		p.status.PID = 0
-		p.mu.Unlock()
-		releaseProcess()
-		_ = os.RemoveAll(directory)
-		release()
-		close(done)
+		p.finishExit(directory, releaseProcess, release)
 	}()
 	healthCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -396,6 +383,23 @@ func (p *mihomoProcess) start(ctx context.Context, payload string, health func(c
 		case <-ticker.C:
 		}
 	}
+}
+
+func (p *mihomoProcess) finishExit(directory string, releaseProcess, releaseOwner func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	releaseProcess()
+	_ = os.RemoveAll(directory)
+	releaseOwner()
+	p.cmd = nil
+	p.kill = nil
+	if p.status.State == "stopping" {
+		p.status.State = "stopped"
+	} else {
+		p.status.State = "exited"
+	}
+	p.status.PID = 0
+	close(p.done)
 }
 
 func (p *mihomoProcess) stop(ctx context.Context) error {

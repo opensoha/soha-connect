@@ -353,6 +353,11 @@ function DesktopShellInner() {
   const workspace = useRef<HTMLElement>(null)
   const user = bootstrap?.currentUser || session?.user
   const name = displayName(user) || text.account
+  const serverUrl = host?.serverUrl
+  const deviceId = host?.app.deviceId
+  const userId = session?.user.userId
+  const reportedFacts = host?.app.reportedFacts
+  const collectedAt = reportedFacts?.collectedAt
 
   const updateQuery = useQuery({
     queryKey: ['update-status'],
@@ -365,25 +370,20 @@ function DesktopShellInner() {
     host?.app.platform ?? '',
   )
   const deviceRegistration = useQuery({
-    queryKey: [
-      'endpoint-device-registration',
-      host?.serverUrl,
-      host?.app.deviceId,
-      session?.user.userId,
-      host?.app.reportedFacts?.collectedAt,
-    ],
+    queryKey: ['endpoint-device-registration', serverUrl, deviceId, userId],
     queryFn: async ({ signal }) => {
-      const deviceId = host!.app.deviceId!
-      const hostname = host!.app.hostname || ''
+      const app = host!.app
+      const registrationDeviceId = app.deviceId!
+      const hostname = app.hostname || ''
       const registration = {
-        name: hostname || `${host!.app.name} ${host!.app.platform}`,
+        name: hostname || `${app.name} ${app.platform}`,
         ...(hostname ? { hostname } : {}),
-        platform: host!.app.platform,
-        ...(host!.app.deviceType ? { deviceType: host!.app.deviceType } : {}),
-        ...(host!.app.reportedFacts ? { reportedFacts: host!.app.reportedFacts } : {}),
+        platform: app.platform,
+        ...(app.deviceType ? { deviceType: app.deviceType } : {}),
+        ...(reportedFacts ? { reportedFacts } : {}),
       }
       try {
-        await registerEndpointDevice(deviceId, registration)
+        await registerEndpointDevice(registrationDeviceId, registration)
       } catch (error) {
         if (
           !nativeOnboardingSupported ||
@@ -395,25 +395,32 @@ function DesktopShellInner() {
         }
         const handoff = await endpointOnboarding('handoff', session.accessToken, signal)
         if (handoff.state !== 'working') throw error
-        await registerEndpointDevice(deviceId, registration)
+        await registerEndpointDevice(registrationDeviceId, registration)
       }
-      return deviceId
+      return { collectedAt }
     },
-    enabled: Boolean(host?.app.deviceId && session?.user.userId),
+    enabled: Boolean(deviceId && userId),
     staleTime: Infinity,
     retry: 1,
+    refetchInterval: ({ state }) =>
+      state.status === 'error' || (state.data && state.data.collectedAt !== collectedAt)
+        ? 60_000
+        : false,
+    refetchIntervalInBackground: true,
   })
-  const enrollmentKey = [
-    'endpoint-onboarding',
-    host?.serverUrl,
-    host?.app.deviceId,
-    session?.user.userId,
-  ]
+  const { data: registeredDevice, refetch: refetchRegistration } = deviceRegistration
+  useEffect(() => {
+    if (registeredDevice && registeredDevice.collectedAt !== collectedAt) {
+      void refetchRegistration({ cancelRefetch: false })
+    }
+  }, [collectedAt, refetchRegistration, registeredDevice])
+
+  const enrollmentKey = ['endpoint-onboarding', serverUrl, deviceId, userId]
   const onboarding = useQuery({
     queryKey: enrollmentKey,
     queryFn: ({ signal }) => endpointOnboarding('sync', session!.accessToken, signal),
     enabled:
-      nativeOnboardingSupported && deviceRegistration.isSuccess && Boolean(session?.accessToken),
+      nativeOnboardingSupported && Boolean(registeredDevice && session?.accessToken),
     retry: false,
     refetchInterval: (query) =>
       ['removed', 'expired', 'rejected', 'conflict', 'revoked'].includes(
@@ -474,19 +481,29 @@ function DesktopShellInner() {
   }, [refreshConnection])
 
   useEffect(() => {
-    if (!host?.app.deviceId || !session?.user.userId) return
+    if (!deviceId || !userId) return
+    let active = true
     const timer = window.setInterval(() => {
       void getHostState()
         .then((next) => {
-          const current = useAppStore.getState().host
-          if (next.app.reportedFacts?.collectedAt !== current?.app.reportedFacts?.collectedAt) {
+          if (!active || next.serverUrl !== serverUrl || next.app.deviceId !== deviceId) return
+          const { host: current, session: currentSession } = useAppStore.getState()
+          if (
+            current?.serverUrl === serverUrl &&
+            current?.app.deviceId === deviceId &&
+            currentSession?.user.userId === userId &&
+            next.app.reportedFacts?.collectedAt !== current.app.reportedFacts?.collectedAt
+          ) {
             setHost(next)
           }
         })
         .catch(() => undefined)
     }, 15 * 60_000)
-    return () => window.clearInterval(timer)
-  }, [host?.app.deviceId, session?.user.userId, setHost])
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [deviceId, serverUrl, setHost, userId])
 
   useEffect(() => {
     workspace.current?.focus()
