@@ -35,5 +35,5 @@ func startMihomoCommand(cmd *exec.Cmd) (func() error, func(), error) {
 		}
 		return err
 	}
-	return kill, func() { _ = kill() }, nil
+	return kill, func() {}, nil
 }

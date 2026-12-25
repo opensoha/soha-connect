@@ -35,7 +35,7 @@ func New(opts Options) (*Host, error) {
 	}
 	host.credentialsBlocked.Store(opts.Server.CredentialsBlocked)
 	host.networkDisabled = opts.NetworkDisabled
-	host.setServerResolution(opts.Server.PresetURL, opts.Server.HostedAllocatorURL, opts.Server.MachineAllocations, opts.Server.HostedAllocation)
+	host.setServerResolution(opts.Server.PresetURL, opts.Server.HostedAllocatorURL, opts.Server.HostedAllocation)
 
 	catalogPath := strings.TrimSpace(os.Getenv("SOHA_APP_SOFTWARE_CATALOG"))
 	var catalog software.Catalog
@@ -86,4 +86,8 @@ func (host *Host) BindDesktop(ctx context.Context, openFile func(string) error, 
 func (host *Host) BindWindow(controls desktop.WindowControls, update func(desktop.TrayState)) {
 	host.windowControls = controls
 	host.setTrayStateUpdate(update)
+}
+
+func (host *Host) BindGlobalShortcut(controller *desktop.GlobalShortcutController) {
+	host.setGlobalShortcut(controller)
 }

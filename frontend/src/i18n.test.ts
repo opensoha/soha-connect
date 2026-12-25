@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { networkEn, networkZh } from "@/i18n/network-i18n";
 import { portalExtraEn, portalExtraZh } from "@/i18n/portal-extra-i18n";
-import { spaceEn, spaceZh } from "@/i18n/space-i18n";
 
 type Dictionary = Readonly<Record<string, string>>;
 
@@ -51,14 +50,6 @@ describe("network text dictionary", () => {
   it("pairs every Chinese key with one non-empty English string", () => {
     expect(Object.keys(networkZh).length).toBeGreaterThan(100);
     expectSameNonEmptyStrings(networkZh, networkEn);
-  });
-});
-
-describe("space text dictionary", () => {
-  it("pairs every Chinese key with one non-empty English string and preserves activity copy", () => {
-    expect(Object.keys(spaceZh).length).toBeGreaterThan(40);
-    expectSameNonEmptyStrings(spaceZh, spaceEn);
-    expect(spaceZh.activityActive).toBe("最近 5 分钟在 Soha 活跃");
   });
 });
 

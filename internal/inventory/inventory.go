@@ -1,6 +1,9 @@
 package inventory
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net"
 	"net/netip"
 	"runtime"
@@ -20,6 +23,40 @@ type DeviceFacts struct {
 	AgentVersion      string                     `json:"agentVersion"`
 	CollectedAt       time.Time                  `json:"collectedAt"`
 	NetworkInterfaces []EndpointNetworkInterface `json:"networkInterfaces"`
+	HardwareProfile   *HardwareProfile           `json:"hardwareProfile,omitempty"`
+	FactsFingerprint  string                     `json:"factsFingerprint,omitempty"`
+}
+
+type HardwareProfile struct {
+	HardwareUUID  string         `json:"hardwareUuid,omitempty"`
+	CPUModel      string         `json:"cpuModel,omitempty"`
+	CPUCores      int            `json:"cpuCores,omitempty"`
+	MemoryBytes   int64          `json:"memoryBytes,omitempty"`
+	MemoryModules []MemoryModule `json:"memoryModules,omitempty"`
+	Disks         []DiskInfo     `json:"disks,omitempty"`
+	Displays      []DisplayInfo  `json:"displays,omitempty"`
+}
+
+type MemoryModule struct {
+	Slot         string `json:"slot,omitempty"`
+	SizeBytes    int64  `json:"sizeBytes"`
+	Manufacturer string `json:"manufacturer,omitempty"`
+	SerialNumber string `json:"serialNumber,omitempty"`
+}
+
+type DiskInfo struct {
+	Model        string `json:"model,omitempty"`
+	SizeBytes    int64  `json:"sizeBytes"`
+	SerialNumber string `json:"serialNumber,omitempty"`
+	BusType      string `json:"busType,omitempty"`
+}
+
+type DisplayInfo struct {
+	Manufacturer string `json:"manufacturer,omitempty"`
+	Model        string `json:"model,omitempty"`
+	SerialNumber string `json:"serialNumber,omitempty"`
+	IsInternal   bool   `json:"isInternal"`
+	YearOfMfg    int    `json:"yearOfMfg,omitempty"`
 }
 
 type EndpointNetworkInterface struct {
@@ -82,7 +119,210 @@ func Collect(appVersion string, collectedAt time.Time) (string, DeviceFacts) {
 	facts.AgentVersion = appVersion
 	facts.CollectedAt = collectedAt.UTC()
 	facts.NetworkInterfaces = collectNetworkInterfaces()
+	sanitizeDeviceFacts(&facts)
+	facts.FactsFingerprint = ComputeFactsFingerprint(facts)
 	return deviceType, facts
+}
+
+var dummySerialValues = map[string]struct{}{
+	"to be filled by o.e.m.": {},
+	"default string":         {},
+	"system serial number":   {},
+	"not specified":          {},
+	"none":                   {},
+	"n/a":                    {},
+	"123456789":              {},
+}
+
+func IsDummySerial(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	if _, dummy := dummySerialValues[lower]; dummy {
+		return true
+	}
+	compact := strings.ReplaceAll(lower, "-", "")
+	if compact == "" {
+		return true
+	}
+	allZero := true
+	allF := true
+	for i := 0; i < len(compact); i++ {
+		c := compact[i]
+		if c != '0' {
+			allZero = false
+		}
+		if c != 'f' {
+			allF = false
+		}
+		if !allZero && !allF {
+			return false
+		}
+	}
+	return true
+}
+
+func SanitizeSerialNumber(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if IsDummySerial(trimmed) {
+		return ""
+	}
+	return trimmed
+}
+
+func sanitizeDeviceFacts(facts *DeviceFacts) {
+	facts.SerialNumber = SanitizeSerialNumber(facts.SerialNumber)
+	if facts.HardwareProfile == nil {
+		return
+	}
+	facts.HardwareProfile.HardwareUUID = SanitizeSerialNumber(facts.HardwareProfile.HardwareUUID)
+	for i := range facts.HardwareProfile.MemoryModules {
+		facts.HardwareProfile.MemoryModules[i].SerialNumber = SanitizeSerialNumber(facts.HardwareProfile.MemoryModules[i].SerialNumber)
+	}
+	for i := range facts.HardwareProfile.Disks {
+		facts.HardwareProfile.Disks[i].SerialNumber = SanitizeSerialNumber(facts.HardwareProfile.Disks[i].SerialNumber)
+	}
+	for i := range facts.HardwareProfile.Displays {
+		facts.HardwareProfile.Displays[i].SerialNumber = SanitizeSerialNumber(facts.HardwareProfile.Displays[i].SerialNumber)
+	}
+}
+
+type canonicalFacts struct {
+	OSName            string              `json:"osName,omitempty"`
+	OSVersion         string              `json:"osVersion,omitempty"`
+	OSBuild           string              `json:"osBuild,omitempty"`
+	Architecture      string              `json:"architecture"`
+	Manufacturer      string              `json:"manufacturer,omitempty"`
+	Model             string              `json:"model,omitempty"`
+	SerialNumber      string              `json:"serialNumber,omitempty"`
+	AgentVersion      string              `json:"agentVersion"`
+	NetworkInterfaces []canonicalNetIface `json:"networkInterfaces"`
+	HardwareProfile   *HardwareProfile    `json:"hardwareProfile,omitempty"`
+}
+
+type canonicalNetIface struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName,omitempty"`
+	Kind        string `json:"kind"`
+	MACAddress  string `json:"macAddress,omitempty"`
+}
+
+// ComputeFactsFingerprint returns a deterministic lowercase hex SHA-256 over
+// canonicalized device facts excluding volatile fields (CollectedAt, IP
+// addresses, DNS servers, link status, and FactsFingerprint itself).
+func ComputeFactsFingerprint(facts DeviceFacts) string {
+	ifaces := make([]canonicalNetIface, 0, len(facts.NetworkInterfaces))
+	for _, item := range facts.NetworkInterfaces {
+		ifaces = append(ifaces, canonicalNetIface{
+			Name:        item.Name,
+			DisplayName: item.DisplayName,
+			Kind:        item.Kind,
+			MACAddress:  strings.ToLower(strings.TrimSpace(item.MACAddress)),
+		})
+	}
+	sort.Slice(ifaces, func(i, j int) bool {
+		if ifaces[i].Name != ifaces[j].Name {
+			return ifaces[i].Name < ifaces[j].Name
+		}
+		if ifaces[i].MACAddress != ifaces[j].MACAddress {
+			return ifaces[i].MACAddress < ifaces[j].MACAddress
+		}
+		return ifaces[i].Kind < ifaces[j].Kind
+	})
+
+	var profile *HardwareProfile
+	if facts.HardwareProfile != nil {
+		p := HardwareProfile{
+			HardwareUUID: SanitizeSerialNumber(facts.HardwareProfile.HardwareUUID),
+			CPUModel:     strings.TrimSpace(facts.HardwareProfile.CPUModel),
+			CPUCores:     facts.HardwareProfile.CPUCores,
+			MemoryBytes:  facts.HardwareProfile.MemoryBytes,
+		}
+		if len(facts.HardwareProfile.MemoryModules) > 0 {
+			mods := make([]MemoryModule, len(facts.HardwareProfile.MemoryModules))
+			copy(mods, facts.HardwareProfile.MemoryModules)
+			for i := range mods {
+				mods[i].SerialNumber = SanitizeSerialNumber(mods[i].SerialNumber)
+			}
+			sort.Slice(mods, func(i, j int) bool {
+				if mods[i].Slot != mods[j].Slot {
+					return mods[i].Slot < mods[j].Slot
+				}
+				if mods[i].SerialNumber != mods[j].SerialNumber {
+					return mods[i].SerialNumber < mods[j].SerialNumber
+				}
+				return mods[i].SizeBytes < mods[j].SizeBytes
+			})
+			p.MemoryModules = mods
+		}
+		if len(facts.HardwareProfile.Disks) > 0 {
+			disks := make([]DiskInfo, len(facts.HardwareProfile.Disks))
+			copy(disks, facts.HardwareProfile.Disks)
+			for i := range disks {
+				disks[i].SerialNumber = SanitizeSerialNumber(disks[i].SerialNumber)
+			}
+			sort.Slice(disks, func(i, j int) bool {
+				if disks[i].Model != disks[j].Model {
+					return disks[i].Model < disks[j].Model
+				}
+				if disks[i].SerialNumber != disks[j].SerialNumber {
+					return disks[i].SerialNumber < disks[j].SerialNumber
+				}
+				return disks[i].SizeBytes < disks[j].SizeBytes
+			})
+			p.Disks = disks
+		}
+		if len(facts.HardwareProfile.Displays) > 0 {
+			displays := make([]DisplayInfo, len(facts.HardwareProfile.Displays))
+			copy(displays, facts.HardwareProfile.Displays)
+			for i := range displays {
+				displays[i].SerialNumber = SanitizeSerialNumber(displays[i].SerialNumber)
+			}
+			sort.Slice(displays, func(i, j int) bool {
+				if displays[i].Manufacturer != displays[j].Manufacturer {
+					return displays[i].Manufacturer < displays[j].Manufacturer
+				}
+				if displays[i].Model != displays[j].Model {
+					return displays[i].Model < displays[j].Model
+				}
+				if displays[i].SerialNumber != displays[j].SerialNumber {
+					return displays[i].SerialNumber < displays[j].SerialNumber
+				}
+				if displays[i].IsInternal != displays[j].IsInternal {
+					return !displays[i].IsInternal && displays[j].IsInternal
+				}
+				return displays[i].YearOfMfg < displays[j].YearOfMfg
+			})
+			p.Displays = displays
+		}
+		profile = &p
+	}
+
+	canonical := canonicalFacts{
+		OSName:            facts.OSName,
+		OSVersion:         facts.OSVersion,
+		OSBuild:           facts.OSBuild,
+		Architecture:      facts.Architecture,
+		Manufacturer:      facts.Manufacturer,
+		Model:             facts.Model,
+		SerialNumber:      SanitizeSerialNumber(facts.SerialNumber),
+		AgentVersion:      facts.AgentVersion,
+		NetworkInterfaces: ifaces,
+		HardwareProfile:   profile,
+	}
+	payload, err := json.Marshal(canonical)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
+func (p *HardwareProfile) isEmpty() bool {
+	return p == nil || (p.HardwareUUID == "" && p.CPUModel == "" && p.CPUCores == 0 &&
+		p.MemoryBytes == 0 && len(p.MemoryModules) == 0 && len(p.Disks) == 0 && len(p.Displays) == 0)
 }
 
 func collectNetworkInterfaces() []EndpointNetworkInterface {

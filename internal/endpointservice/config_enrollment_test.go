@@ -29,6 +29,9 @@ func TestConfigPublicKeyEnrollmentMTLS(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	directory := t.TempDir()
+	if err := secureStateDirectory(directory); err != nil {
+		t.Fatal(err)
+	}
 	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)

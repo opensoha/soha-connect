@@ -2,23 +2,8 @@ package endpointservice
 
 import (
 	"net/netip"
-	"strings"
 	"testing"
 )
-
-func TestRenderWireGuardConfigUsesOnlySplitTunnelFields(t *testing.T) {
-	t.Parallel()
-	plan := TunnelPlan{PrivateKey: "private-key", PublicKey: "public-key", Addresses: []string{"100.96.0.2/32"}, MTU: 1380, Peer: TunnelPeer{PublicKey: "peer-key", Endpoint: "vpn.example.com:51820", AllowedIPs: []string{"10.20.0.0/24"}, PersistentKeepaliveSeconds: 25}, Routes: []string{"10.20.0.0/24"}, DNSServers: []string{"10.20.0.53"}}
-	config := string(renderWireGuardConfig(plan))
-	for _, expected := range []string{"PrivateKey = private-key", "Address = 100.96.0.2/32", "DNS = 10.20.0.53", "MTU = 1380", "PublicKey = peer-key", "AllowedIPs = 10.20.0.0/24", "Endpoint = vpn.example.com:51820", "PersistentKeepalive = 25"} {
-		if !strings.Contains(config, expected) {
-			t.Fatalf("config missing %q:\n%s", expected, config)
-		}
-	}
-	if strings.Contains(config, "0.0.0.0/0") || strings.Contains(config, "PreUp") || strings.Contains(config, "PostUp") {
-		t.Fatalf("unsafe config:\n%s", config)
-	}
-}
 
 func TestVerifyRouteSetRejectsUnexpectedUnicastRoute(t *testing.T) {
 	t.Parallel()

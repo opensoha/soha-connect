@@ -53,7 +53,6 @@ const testBootstrap: Bootstrap = {
   permissionSnapshot: {
     permissionKeys: ['identity.portal.view'],
   },
-  branding: {},
 }
 
 let container: HTMLDivElement
@@ -94,7 +93,6 @@ beforeEach(() => {
     bootstrap: testBootstrap,
     locale: 'zh_CN',
     themeMode: 'light',
-    portalCardSize: 'standard',
   })
 })
 

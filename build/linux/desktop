@@ -2,12 +2,10 @@
 Version=1.0
 Name=Soha Connect
 Comment=Soha Connect desktop client for connecting to a Soha Server
-# The Exec line includes %u to pass the URL to the application
-Exec=/usr/local/bin/soha-app %u
+Exec=soha-app %u
 Terminal=false
 Type=Application
 Icon=soha-app
 Categories=Utility;
 StartupWMClass=soha-app
-
- 
+MimeType=x-scheme-handler/soha-connect;

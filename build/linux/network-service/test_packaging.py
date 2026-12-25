@@ -417,6 +417,16 @@ class PackagingTests(unittest.TestCase):
                                         env={**os.environ, "SOHA_CROSS_TARGET": target})
                 self.assertEqual(result.returncode == 0, target == "all" or platform == "linux")
 
+    def test_desktop_entry_is_staged_for_packages_with_login_protocol(self):
+        linux = Path(__file__).parents[1]
+        taskfile = (linux / "Taskfile.yml").read_text()
+        entry = (linux / "desktop").read_text().splitlines()
+        self.assertIn('cp linux/desktop "linux/{{.APP_NAME}}.desktop"', taskfile)
+        self.assertIn("DESKTOP_FILE: '../{{.APP_NAME}}.desktop'", taskfile)
+        self.assertIn('src: "./build/linux/soha-app.desktop"', (linux / "nfpm/nfpm.yaml").read_text())
+        self.assertIn("Exec=soha-app %u", entry)
+        self.assertIn("MimeType=x-scheme-handler/soha-connect;", entry)
+
     def test_ipc_rejects_non_root_or_wrong_process_before_send(self):
         for uid, pid in ((1000, 123), (0, 456)):
             connection = mock.MagicMock()

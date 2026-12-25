@@ -8,9 +8,7 @@ import {
   type CommandScopeTab,
 } from '@/components/command-palette'
 import { useText } from '@/i18n'
-import { useSpaceText } from '@/i18n/space-i18n'
 import { listSoftware } from '@/native/host'
-import type { useSpacePeopleIndex } from '@/space/use-space-people-index'
 import { useAppStore } from '@/store'
 
 function useDebouncedSearchValue(raw: string, delayMs: number): string {
@@ -39,24 +37,19 @@ export function useGlobalSearch({
   activeScope,
   query,
   canAccessPortal,
-  spacePeople,
   navigate,
-  openSpaceMapInBrowser,
 }: {
   open: boolean
   activeScope: CommandScope
   query: string
   canAccessPortal: boolean
-  spacePeople: ReturnType<typeof useSpacePeopleIndex>
   navigate: (to: string) => void
-  openSpaceMapInBrowser: () => void
 }): {
   items: CommandPaletteItem[]
   scopes: CommandScopeTab[]
   loading: boolean
 } {
   const text = useText()
-  const spaceText = useSpaceText()
   const session = useAppStore((state) => state.session)
   const themeMode = useAppStore((state) => state.themeMode)
   const locale = useAppStore((state) => state.locale)
@@ -84,10 +77,16 @@ export function useGlobalSearch({
   })
 
   const loading = Boolean(
-    open &&
-      (portalQuery.isFetching ||
-        softwareQuery.isFetching ||
-        spacePeople.isLoading),
+    open && (portalQuery.isFetching || softwareQuery.isFetching),
+  )
+
+  const portalApps = useMemo(
+    () => (canAccessPortal ? portalQuery.data?.applications || [] : []),
+    [canAccessPortal, portalQuery.data?.applications],
+  )
+  const packages = useMemo(
+    () => softwareQuery.data?.items || [],
+    [softwareQuery.data?.items],
   )
 
   const allItems = useMemo<CommandPaletteItem[]>(() => {
@@ -96,7 +95,6 @@ export function useGlobalSearch({
 
     // 1. Apps
     if (canAccessPortal) {
-      const portalApps = portalQuery.data?.applications || []
       portalApps.slice(0, isAllDefaultView ? 4 : portalApps.length).forEach((app) => {
         items.push({
           id: `portal-app-${app.id}`,
@@ -112,31 +110,7 @@ export function useGlobalSearch({
       })
     }
 
-    // 2. People & Seats (full cross-floor directory, no 24-person cap)
-    if (canAccessPortal) {
-      const matchedPeople = trimmed
-        ? spacePeople.search(trimmed, 24)
-        : spacePeople.entries.slice(0, isAllDefaultView ? 5 : 24)
-      for (const entry of matchedPeople) {
-        items.push({
-          id: `space-person-${entry.userId}`,
-          scope: 'people',
-          group: text.searchScopePeople,
-          label: entry.displayName,
-          subtitle: `${entry.floorName} · ${entry.seatLabel}`,
-          badge: entry.activity === 'active' ? spaceText.activityActive : undefined,
-          keywords: [entry.displayName, entry.seatLabel, entry.floorName, entry.userId],
-          icon: <ConnectIcon name="user" />,
-          onSelect: () =>
-            navigate(
-              `/space?floorId=${encodeURIComponent(entry.floorId)}&seatId=${encodeURIComponent(entry.seatId)}`,
-            ),
-        })
-      }
-    }
-
-    // 3. Software Store
-    const packages = softwareQuery.data?.items || []
+    // 2. Software Store
     packages.slice(0, isAllDefaultView ? 4 : packages.length).forEach((pkg) => {
       items.push({
         id: `software-pkg-${pkg.id}`,
@@ -151,7 +125,7 @@ export function useGlobalSearch({
       })
     })
 
-    // 4. Commands & Quick Navigation
+    // 3. Commands & Quick Navigation
     items.push({
       id: 'nav-home',
       scope: 'commands',
@@ -162,31 +136,14 @@ export function useGlobalSearch({
       icon: <ConnectIcon name="home" />,
       onSelect: () => navigate('/home'),
     })
-    if (canAccessPortal) {
-      items.push(
-        {
-          id: 'nav-space',
-          scope: 'commands',
-          group: text.commandPaletteGroupNavigate,
-          label: text.navSpace,
-          subtitle: spaceText.subtitle,
-          keywords: ['space', 'office', 'map', '办公区', '办公空间', '空间', '找人', '工位'],
-          icon: <ConnectIcon name="map" />,
-          onSelect: () => navigate('/space'),
-        },
-        {
-          id: 'action-space-3d-browser',
-          scope: 'commands',
-          group: text.commandPaletteGroupActions,
-          label: spaceText.open3DInBrowser,
-          keywords: ['3d', 'space', 'floor', 'editor', '楼层'],
-          icon: <ConnectIcon name="map" />,
-          onSelect: openSpaceMapInBrowser,
-        },
-      )
-    }
 
-    const toggleToDark = themeMode === 'light'
+    const isDark =
+      themeMode === 'dark' ||
+      (themeMode === 'system' &&
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches)
+    const toggleToDark = !isDark
     items.push(
       {
         id: 'nav-network',
@@ -326,42 +283,52 @@ export function useGlobalSearch({
     canAccessPortal,
     locale,
     navigate,
-    openSpaceMapInBrowser,
-    portalQuery.data?.applications,
+    packages,
+    portalApps,
     setLocale,
     setThemeMode,
-    softwareQuery.data?.items,
-    spacePeople,
-    spaceText.activityActive,
-    spaceText.open3DInBrowser,
-    spaceText.subtitle,
     text,
     themeMode,
     trimmed,
   ])
 
   const scopes = useMemo<CommandScopeTab[]>(() => {
-    const counts: Partial<Record<Exclude<CommandScope, 'all'>, number>> = {}
     const normalized = trimmed.toLowerCase()
-    for (const item of allItems) {
-      if (!item.scope) continue
-      if (normalized) {
-        const hay = [item.label, item.subtitle ?? '', item.badge ?? '', ...(item.keywords ?? [])]
-          .join(' ')
-          .toLowerCase()
-        if (!hay.includes(normalized)) continue
-      }
-      counts[item.scope] = (counts[item.scope] || 0) + 1
-    }
+    const matches = (parts: string[]) =>
+      !normalized || parts.join(' ').toLowerCase().includes(normalized)
+    const appsCount = portalApps.filter((app) =>
+      matches([
+        app.name,
+        app.description || app.category || app.providerType || '',
+        app.favorite ? text.portalFavorites : text.portalApplications,
+        app.slug,
+        app.category || '',
+        app.providerType || '',
+        ...(app.tags || []),
+      ]),
+    ).length
+    const softwareCount = packages.filter((pkg) =>
+      matches([
+        pkg.name,
+        `${pkg.publisher} · v${pkg.version} · ${formatCompactSize(pkg.size)}`,
+        pkg.category || text.software,
+        pkg.publisher,
+        pkg.description || '',
+        pkg.version,
+      ]),
+    ).length
+    const commandsCount = allItems.filter((item) => {
+      if (item.scope !== 'commands') return false
+      return matches([item.label, item.subtitle ?? '', item.badge ?? '', ...(item.keywords ?? [])])
+    }).length
     const tabs: CommandScopeTab[] = [{ id: 'all', label: text.searchScopeAll }]
     if (canAccessPortal) {
-      tabs.push({ id: 'apps', label: text.searchScopeApps, count: counts.apps })
-      tabs.push({ id: 'people', label: text.searchScopePeople, count: counts.people })
+      tabs.push({ id: 'apps', label: text.searchScopeApps, count: appsCount })
     }
-    tabs.push({ id: 'software', label: text.searchScopeSoftware, count: counts.software })
-    tabs.push({ id: 'commands', label: text.searchScopeCommands, count: counts.commands })
+    tabs.push({ id: 'software', label: text.searchScopeSoftware, count: softwareCount })
+    tabs.push({ id: 'commands', label: text.searchScopeCommands, count: commandsCount })
     return tabs
-  }, [allItems, canAccessPortal, text, trimmed])
+  }, [allItems, canAccessPortal, packages, portalApps, text, trimmed])
 
   return { items: allItems, scopes, loading }
 }

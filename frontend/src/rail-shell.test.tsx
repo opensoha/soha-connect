@@ -18,12 +18,11 @@ vi.mock('@/api', async () => {
     restoreSession: vi.fn(),
     getAnnouncementInbox: vi.fn(),
     getPortalBootstrap: vi.fn(),
+    setPortalFavorite: vi.fn(),
     registerEndpointDevice: vi.fn(),
     getNetworkAdmissionChoices: vi.fn(),
     getProfile: vi.fn(),
     logoutServer: vi.fn().mockResolvedValue(undefined),
-    getLoginOptions: vi.fn().mockResolvedValue({ passwordEnabled: true }),
-    getAuthProviders: vi.fn().mockResolvedValue({ items: [] }),
   }
 })
 
@@ -35,6 +34,8 @@ vi.mock('@/native/host', async () => {
     checkServer: vi.fn(),
     getUpdateStatus: vi.fn(),
     updateHostTrayState: vi.fn().mockResolvedValue({ status: 'updated' }),
+    getHostGlobalShortcut: vi.fn().mockResolvedValue({ accelerator: 'CmdOrCtrl+Alt+S', registered: true, supported: true }),
+    setHostGlobalShortcut: vi.fn().mockResolvedValue({ accelerator: 'CmdOrCtrl+Alt+S', registered: true, supported: true }),
     getWindowState: vi.fn().mockResolvedValue({ maximized: false, customControls: true, platform: 'windows' }),
     minimizeMainWindow: vi.fn().mockResolvedValue({ status: 'minimized' }),
     toggleMaximizeMainWindow: vi.fn().mockResolvedValue({ status: 'ok', maximized: true }),
@@ -84,7 +85,6 @@ const testBootstrap: Bootstrap = {
   permissionSnapshot: {
     permissionKeys: ['identity.portal.view', 'observe.ai.chat'],
   },
-  branding: {},
 }
 
 let container: HTMLDivElement
@@ -126,7 +126,6 @@ beforeEach(() => {
     bootstrap: testBootstrap,
     locale: 'zh_CN',
     themeMode: 'light',
-    portalCardSize: 'standard',
   })
   vi.mocked(api.getAnnouncementInbox).mockResolvedValue({ items: [], unreadCount: 0 })
   vi.mocked(api.getPortalBootstrap).mockResolvedValue({
@@ -203,7 +202,6 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
     // Exact grouped order without standalone Portal item and zero "A与B" labels
     expect(navLabels).toEqual([
       '首页',
-      '办公区',
       '网络',
       'VPN',
       '代理',
@@ -214,17 +212,35 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
     expect(navLabels).not.toContain('门户')
     expect(navLabels.every((label) => !label?.includes('与'))).toBe(true)
 
+    const middle = container.querySelector('.rail-middle')
+    expect(middle?.querySelector('.rail-search-btn')).toBeNull()
+    expect(middle?.querySelector('a')?.getAttribute('href')).toBe('/home')
+
     const railSearch = container.querySelector<HTMLButtonElement>('.rail-search-btn')
     expect(railSearch).toBeTruthy()
-    expect(container.querySelectorAll('.rail-divider').length).toBeGreaterThanOrEqual(2)
+    expect(container.querySelectorAll('.rail-divider').length).toBe(0)
     expect(container.querySelector('.rail-brand img')?.getAttribute('src')).toBe('/logo.svg')
 
-    // Footer contains ONLY connection pill and profile avatar
+    // Footer contains search trigger, announcement bell, connection pill, and profile avatar in order
     const footer = container.querySelector('.rail-footer')
+    expect(footer?.querySelector('.rail-search-btn')).toBeTruthy()
+    expect(footer?.querySelector('.rail-bell-btn')).toBeTruthy()
     expect(footer?.querySelector('.rail-status-btn .rail-status-label')).toBeTruthy()
     expect(footer?.querySelector('a[href="/profile"]')).toBeTruthy()
     expect(footer?.querySelector('a[href="/settings"]')).toBeNull()
     expect(footer?.querySelector('button[aria-label="退出登录"]')).toBeNull()
+    const footerControls = Array.from(
+      footer?.querySelectorAll('.rail-search-btn, .rail-bell-btn, .rail-status-btn, a[href="/profile"]') ?? [],
+    ).map((el) =>
+      el.classList.contains('rail-search-btn')
+        ? 'search'
+        : el.classList.contains('rail-bell-btn')
+          ? 'bell'
+          : el.classList.contains('rail-status-btn')
+            ? 'status'
+            : 'profile',
+    )
+    expect(footerControls).toEqual(['search', 'bell', 'status', 'profile'])
 
     const chromeBar = container.querySelector('.window-chrome-bar')
     const shellBody = container.querySelector('.shell-body')
@@ -241,12 +257,17 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
 
+    await vi.waitFor(() => expect(container.querySelector('.connect-overview')).toBeTruthy())
+    expect(container.querySelector('.connect-overview-hero')).toBeNull()
+    expect(container.textContent).not.toContain('连接总览')
+    expect(container.querySelectorAll('.connect-overview-card')).toHaveLength(4)
+    expect(container.textContent).toContain('打开 Soha 门户')
     await vi.waitFor(() => expect(container.textContent).toContain('常用收藏'))
     expect(container.textContent).toContain('Soha Console')
     expect(container.textContent).not.toContain('新建对话')
     expect(container.querySelector('.home-quick-pills')).toBeNull()
-    const announcements = container.querySelector('.home-announcements-bar')
-    expect(announcements?.nextElementSibling?.classList.contains('portal-workbench')).toBe(true)
+    expect(container.querySelector('.home-announcements-bar')).toBeNull()
+    expect(container.querySelector('.portal-workbench')).toBeNull()
     expect(container.textContent).not.toContain('新员工引导')
 
     expect(navLabels).not.toContain('Heya')
@@ -254,6 +275,76 @@ describe('FeiLian/iOA Rail Shell, Split Security, OS Window Controls', () => {
 
     // On macOS, no custom right-hand window control buttons are rendered
     expect(container.querySelector('.window-controls')).toBeNull()
+  })
+
+  it('shows compact available apps below pinned favorites with category filtering and favorite toggle', async () => {
+    const consoleApp = {
+      id: 'app-console',
+      name: 'Soha Console',
+      slug: 'soha-console',
+      description: 'Internal platform',
+      category: 'DevOps',
+      providerType: 'oidc',
+      status: 'active',
+      favorite: true,
+    }
+    const grafanaApp = {
+      id: 'app-grafana',
+      name: 'Grafana',
+      slug: 'grafana',
+      description: 'Metrics dashboard',
+      category: 'Observability',
+      providerType: 'oidc',
+      status: 'active',
+      favorite: false,
+    }
+    vi.mocked(api.getPortalBootstrap).mockResolvedValue({
+      principal: { ...testSession.user, permissionKeys: ['identity.portal.view'] },
+      categories: ['DevOps', 'Observability'],
+      applications: [consoleApp, grafanaApp] as never,
+      favorites: [consoleApp] as never,
+      recent: [],
+      security: {
+        principal: { ...testSession.user, permissionKeys: ['identity.portal.view'] },
+        mfaEnabled: false,
+        linkedSources: [],
+        activeSession: 1,
+      },
+    })
+    vi.mocked(api.setPortalFavorite).mockResolvedValue(undefined as never)
+
+    renderDesktop(['/home'])
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('section[aria-label="常用收藏"]')).toBeTruthy()
+      expect(container.querySelector('section[aria-label="可用应用"]')).toBeTruthy()
+    })
+
+    const favoritesSection = container.querySelector('section[aria-label="常用收藏"]')!
+    const appsSection = container.querySelector('section[aria-label="可用应用"]')!
+    expect(favoritesSection.querySelectorAll('.connect-shortcut-item')).toHaveLength(1)
+    expect(appsSection.querySelectorAll('.connect-shortcut-item')).toHaveLength(2)
+
+    // Filter available apps by Observability category
+    const obsPill = Array.from(
+      appsSection.querySelectorAll<HTMLButtonElement>('.connect-category-pill'),
+    ).find((btn) => btn.textContent === 'Observability')
+    expect(obsPill).toBeTruthy()
+    await act(async () => obsPill!.click())
+
+    expect(appsSection.querySelectorAll('.connect-shortcut-item')).toHaveLength(1)
+    expect(appsSection.textContent).toContain('Grafana')
+    expect(appsSection.textContent).not.toContain('Soha Console')
+
+    // Toggle favorite on Grafana
+    const favBtn = appsSection.querySelector<HTMLButtonElement>(
+      'button[aria-label="收藏 Grafana"]',
+    )
+    expect(favBtn).toBeTruthy()
+    await act(async () => favBtn!.click())
+    await vi.waitFor(() =>
+      expect(api.setPortalFavorite).toHaveBeenCalledWith('app-grafana', true),
+    )
   })
 
   it.each(['/assistant', '/chat', '/companion', '/inbox'])('returns to the catalog from removed route %s', async (path) => {

@@ -15,6 +15,7 @@ import type {
 } from "@/types";
 
 vi.mock("@/native/host", () => ({
+  setHostAuthRetry: vi.fn(),
   runNetworkDoctor: vi.fn(),
   healNetworkDoctor: vi.fn(),
   exportNetworkDoctor: vi.fn(),

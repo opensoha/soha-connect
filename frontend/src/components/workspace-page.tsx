@@ -4,7 +4,6 @@ export function WorkspacePage({
   title,
   description,
   extra,
-  layout = 'standard',
   hideHeader = false,
   className,
   children,
@@ -12,20 +11,10 @@ export function WorkspacePage({
   title: string
   description?: string
   extra?: ReactNode
-  layout?: 'standard' | 'canvas'
   hideHeader?: boolean
   className?: string
   children: ReactNode
 }) {
-  if (layout === 'canvas') {
-    return (
-      <div className={`page workspace-page workspace-page-canvas${className ? ` ${className}` : ''}`}>
-        <h1 className="visually-hidden">{title}</h1>
-        <div className="workspace-canvas-body">{children}</div>
-      </div>
-    )
-  }
-
   return (
     <div className={`page workspace-page workspace-page-standard${className ? ` ${className}` : ''}`}>
       <h1 className="visually-hidden">{title}</h1>

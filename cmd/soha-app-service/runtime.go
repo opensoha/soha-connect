@@ -88,6 +88,9 @@ func newEndpointRuntimeFromConfig(config endpointservice.Config, version string,
 	}
 	if native != nil {
 		if err = native.ConfigureNativeInterception(config, uiPresence, controlHTTP); err != nil {
+			if !native.LocalProxyInterception().CleanupPending {
+				return nil, fmt.Errorf("configure native interception: %w", err)
+			}
 			logger.Warn("native recovery pending", "event", "endpoint_native.recovery.pending")
 		}
 	}
@@ -245,8 +248,13 @@ func ensureEnrollment(config endpointservice.Config, wireGuardPublicKey, deviceP
 func (runtime *endpointRuntime) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var monitorDone chan struct{}
 	if runtime.native != nil {
-		go runtime.native.RunInterceptionMonitor(runCtx)
+		monitorDone = make(chan struct{})
+		go func() {
+			defer close(monitorDone)
+			runtime.native.RunInterceptionMonitor(runCtx)
+		}()
 	}
 	errorsChannel := make(chan error, 2)
 	go func() { errorsChannel <- runtime.manager.Run(runCtx) }()
@@ -269,6 +277,13 @@ func (runtime *endpointRuntime) Run(ctx context.Context) error {
 			result = errors.Join(result, err)
 		case <-shutdown.C:
 			return errors.Join(result, errors.New("endpoint service shutdown timed out"))
+		}
+	}
+	if monitorDone != nil {
+		select {
+		case <-monitorDone:
+		case <-shutdown.C:
+			return errors.Join(result, errors.New("endpoint service interception monitor shutdown timed out"))
 		}
 	}
 	return result

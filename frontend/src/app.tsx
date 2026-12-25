@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { AnnouncementBell } from '@/components/announcement-bell'
 import { ConnectIcon } from '@/components/connect-icon'
 import { Alert, App, Avatar, Badge, Button, Popover, Result, Spin, Tooltip } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -24,7 +25,6 @@ import {
 } from 'react-router-dom'
 import {
   ApiError,
-  buildWebSpaceURL,
   getBootstrap,
   invalidateServerRequests,
   logoutServer,
@@ -32,12 +32,10 @@ import {
   restoreSession,
   setSessionListener,
 } from '@/api'
-import { applyBranding } from '@/branding'
 import { ConnectionPage, LoginPage } from '@/auth-pages'
 import {
   CommandPalette,
   type CommandScope,
-  GLOBAL_SEARCH_EVENT,
 } from '@/components/command-palette'
 import { useGlobalSearch } from '@/components/use-global-search'
 import { WindowControls, WindowDragStrip } from '@/components/window-controls'
@@ -52,9 +50,18 @@ import {
   getUpdateStatus,
   installUpdate,
   openBrowserURL,
+  setHostGlobalShortcut,
   toggleMaximizeMainWindow,
   updateHostTrayState,
 } from '@/native/host'
+import {
+  formatAccelerator,
+  isEditableTarget,
+  isShortcutRecorderActive,
+  matchesAccelerator,
+  matchQuickNavDigit,
+  RAIL_QUICK_NAV_PATHS,
+} from '@/shortcuts'
 import {
   NetworkPage,
   ProfilePage,
@@ -66,14 +73,12 @@ import {
   connectionMessage,
 } from '@/pages'
 import { PortalApplicationPage } from '@/portal-pages'
-import { SpacePage } from '@/space/space-page'
-import { useSpaceActivityBeacon } from '@/space/use-space-activity-beacon'
-import { useSpacePeopleIndex } from '@/space/use-space-people-index'
 import { useAppStore } from '@/store'
 import { avatarURL, displayName } from '@/types'
 
 export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {}) {
   const text = useText()
+  const hostReady = useAppStore((state) => Boolean(state.host))
   const mobile = useAppStore((state) => isMobilePlatform(state.host?.app.platform))
   return (
     <ErrorBoundary
@@ -83,7 +88,12 @@ export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {
     >
       <MemoryRouter initialEntries={initialEntries}>
         <SessionBridge />
-        {!mobile ? <TrayStateSync /> : null}
+        {hostReady && !mobile ? (
+          <>
+            <TrayStateSync />
+            <GlobalShortcutSync />
+          </>
+        ) : null}
         <Routes>
           <Route path="/" element={<StartupPage />} />
           <Route path="/connect" element={<ConnectionPage />} />
@@ -91,7 +101,6 @@ export function DesktopApp({ initialEntries }: { initialEntries?: string[] } = {
           <Route element={<AuthGuard />}>
             <Route element={mobile ? <MobileShell /> : <DesktopShell />}>
               <Route path="/home" element={<HomePage />} />
-              <Route path="/space" element={mobile ? <Navigate to="/home" replace /> : <SpacePage />} />
               <Route path="/portal" element={<PortalRedirect />} />
               <Route
                 path="/portal/applications/:applicationId"
@@ -141,6 +150,19 @@ function TrayStateSync() {
       serverLabel,
     }).catch(() => undefined)
   }, [connectionStatus, locale, serverLabel])
+
+  return null
+}
+
+function GlobalShortcutSync() {
+  const toggleWindow = useAppStore((state) => state.shortcuts.toggleWindow)
+  const syncedRef = useRef(false)
+
+  useEffect(() => {
+    if (syncedRef.current) return
+    syncedRef.current = true
+    void setHostGlobalShortcut(toggleWindow).catch(() => undefined)
+  }, [toggleWindow])
 
   return null
 }
@@ -196,7 +218,6 @@ function StartupPage() {
         const bootstrap = await getBootstrap()
         if (!active) return
         commitSession(session, bootstrap)
-        applyBranding(bootstrap.branding)
         navigate('/home', { replace: true })
       } catch (error) {
         if (!active) return
@@ -318,6 +339,8 @@ function DesktopShellInner() {
   const connection = useAppStore((state) => state.connection)
   const session = useAppStore((state) => state.session)
   const bootstrap = useAppStore((state) => state.bootstrap)
+  const shortcuts = useAppStore((state) => state.shortcuts)
+  const setHost = useAppStore((state) => state.setHost)
   const setConnection = useAppStore((state) => state.setConnection)
   const clearSession = useAppStore((state) => state.clearSession)
   const [checkingConnection, setCheckingConnection] = useState(false)
@@ -330,6 +353,11 @@ function DesktopShellInner() {
   const workspace = useRef<HTMLElement>(null)
   const user = bootstrap?.currentUser || session?.user
   const name = displayName(user) || text.account
+  const serverUrl = host?.serverUrl
+  const deviceId = host?.app.deviceId
+  const userId = session?.user.userId
+  const reportedFacts = host?.app.reportedFacts
+  const collectedAt = reportedFacts?.collectedAt
 
   const updateQuery = useQuery({
     queryKey: ['update-status'],
@@ -342,24 +370,20 @@ function DesktopShellInner() {
     host?.app.platform ?? '',
   )
   const deviceRegistration = useQuery({
-    queryKey: [
-      'endpoint-device-registration',
-      host?.serverUrl,
-      host?.app.deviceId,
-      session?.user.userId,
-    ],
+    queryKey: ['endpoint-device-registration', serverUrl, deviceId, userId],
     queryFn: async ({ signal }) => {
-      const deviceId = host!.app.deviceId!
-      const hostname = host!.app.hostname || ''
+      const app = host!.app
+      const registrationDeviceId = app.deviceId!
+      const hostname = app.hostname || ''
       const registration = {
-        name: hostname || `${host!.app.name} ${host!.app.platform}`,
+        name: hostname || `${app.name} ${app.platform}`,
         ...(hostname ? { hostname } : {}),
-        platform: host!.app.platform,
-        ...(host!.app.deviceType ? { deviceType: host!.app.deviceType } : {}),
-        ...(host!.app.reportedFacts ? { reportedFacts: host!.app.reportedFacts } : {}),
+        platform: app.platform,
+        ...(app.deviceType ? { deviceType: app.deviceType } : {}),
+        ...(reportedFacts ? { reportedFacts } : {}),
       }
       try {
-        await registerEndpointDevice(deviceId, registration)
+        await registerEndpointDevice(registrationDeviceId, registration)
       } catch (error) {
         if (
           !nativeOnboardingSupported ||
@@ -371,25 +395,32 @@ function DesktopShellInner() {
         }
         const handoff = await endpointOnboarding('handoff', session.accessToken, signal)
         if (handoff.state !== 'working') throw error
-        await registerEndpointDevice(deviceId, registration)
+        await registerEndpointDevice(registrationDeviceId, registration)
       }
-      return deviceId
+      return { collectedAt }
     },
-    enabled: Boolean(host?.app.deviceId && session?.user.userId),
+    enabled: Boolean(deviceId && userId),
     staleTime: Infinity,
     retry: 1,
+    refetchInterval: ({ state }) =>
+      state.status === 'error' || (state.data && state.data.collectedAt !== collectedAt)
+        ? 60_000
+        : false,
+    refetchIntervalInBackground: true,
   })
-  const enrollmentKey = [
-    'endpoint-onboarding',
-    host?.serverUrl,
-    host?.app.deviceId,
-    session?.user.userId,
-  ]
+  const { data: registeredDevice, refetch: refetchRegistration } = deviceRegistration
+  useEffect(() => {
+    if (registeredDevice && registeredDevice.collectedAt !== collectedAt) {
+      void refetchRegistration({ cancelRefetch: false })
+    }
+  }, [collectedAt, refetchRegistration, registeredDevice])
+
+  const enrollmentKey = ['endpoint-onboarding', serverUrl, deviceId, userId]
   const onboarding = useQuery({
     queryKey: enrollmentKey,
     queryFn: ({ signal }) => endpointOnboarding('sync', session!.accessToken, signal),
     enabled:
-      nativeOnboardingSupported && deviceRegistration.isSuccess && Boolean(session?.accessToken),
+      nativeOnboardingSupported && Boolean(registeredDevice && session?.accessToken),
     retry: false,
     refetchInterval: (query) =>
       ['removed', 'expired', 'rejected', 'conflict', 'revoked'].includes(
@@ -450,57 +481,97 @@ function DesktopShellInner() {
   }, [refreshConnection])
 
   useEffect(() => {
+    if (!deviceId || !userId) return
+    let active = true
+    const timer = window.setInterval(() => {
+      void getHostState()
+        .then((next) => {
+          if (!active || next.serverUrl !== serverUrl || next.app.deviceId !== deviceId) return
+          const { host: current, session: currentSession } = useAppStore.getState()
+          if (
+            current?.serverUrl === serverUrl &&
+            current?.app.deviceId === deviceId &&
+            currentSession?.user.userId === userId &&
+            next.app.reportedFacts?.collectedAt !== current.app.reportedFacts?.collectedAt
+          ) {
+            setHost(next)
+          }
+        })
+        .catch(() => undefined)
+    }, 15 * 60_000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [deviceId, serverUrl, setHost, userId])
+
+  useEffect(() => {
     workspace.current?.focus()
   }, [location.pathname])
 
   const routeDefaultScope = useCallback((pathname: string): CommandScope => {
     if (pathname.startsWith('/home') || pathname.startsWith('/portal')) return 'apps'
     if (pathname.startsWith('/software')) return 'software'
-    if (pathname.startsWith('/space')) return 'people'
     return 'all'
   }, [])
 
+  const isMac = host?.app.platform === 'darwin'
+  const isCustomFrame = host?.app.platform === 'windows' || host?.app.platform === 'linux'
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) return
-      const key = event.key.toLowerCase()
-      if (key === 'k') {
+      if (event.isComposing || isShortcutRecorderActive()) return
+      if (
+        shortcuts.commandPalette &&
+        matchesAccelerator(event, shortcuts.commandPalette, isMac)
+      ) {
         event.preventDefault()
-        setCommandOpen((open) => {
-          if (!open) {
-            setCommandScope('all')
-            setCommandQuery('')
-          }
-          return !open
-        })
+        if (!commandOpen) {
+          setCommandScope('all')
+          setCommandQuery('')
+          setCommandOpen(true)
+        } else {
+          setCommandOpen(false)
+        }
         return
       }
-      if (key === 'f') {
-        const active = document.activeElement as HTMLElement | null
-        const inEditable = Boolean(
-          active &&
-          (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable),
-        )
-        if (inEditable) return
+      if (
+        shortcuts.contextSearch &&
+        matchesAccelerator(event, shortcuts.contextSearch, isMac)
+      ) {
+        if (isEditableTarget(document.activeElement)) return
         event.preventDefault()
         setCommandScope(routeDefaultScope(location.pathname))
         setCommandQuery('')
         setCommandOpen(true)
+        return
+      }
+      if (
+        shortcuts.quickNavDigits &&
+        !commandOpen &&
+        !isEditableTarget(document.activeElement)
+      ) {
+        const navIndex = matchQuickNavDigit(event, isMac)
+        if (navIndex !== null && RAIL_QUICK_NAV_PATHS[navIndex]) {
+          event.preventDefault()
+          navigate(RAIL_QUICK_NAV_PATHS[navIndex])
+        }
       }
     }
-    const onGlobalSearch = (event: Event) => {
-      const detail = (event as CustomEvent<{ scope?: CommandScope; query?: string }>).detail
-      setCommandScope(detail?.scope || 'all')
-      setCommandQuery(detail?.query ?? '')
-      setCommandOpen(true)
-    }
     window.addEventListener('keydown', onKeyDown)
-    window.addEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener(GLOBAL_SEARCH_EVENT, onGlobalSearch)
     }
-  }, [location.pathname, routeDefaultScope])
+  }, [
+    commandOpen,
+    isMac,
+    location.pathname,
+    navigate,
+    routeDefaultScope,
+    shortcuts.commandPalette,
+    shortcuts.contextSearch,
+    shortcuts.quickNavDigits,
+  ])
 
   const logout = async () => {
     useAppStore.getState().setVPNRecovery(null)
@@ -525,22 +596,6 @@ function DesktopShellInner() {
 
   const permissionKeys = bootstrap?.permissionSnapshot.permissionKeys ?? []
   const canAccessPortal = permissionKeys.includes('identity.portal.view')
-  useSpaceActivityBeacon(Boolean(session && canAccessPortal))
-  const spacePeople = useSpacePeopleIndex(Boolean(session && canAccessPortal && commandOpen))
-
-  const openSpaceMapInBrowser = useCallback(() => {
-    const serverURL = host?.serverUrl || ''
-    if (!serverURL) {
-      message.error(text.spaceMapOpenFailed)
-      return
-    }
-    try {
-      const spaceURL = buildWebSpaceURL(serverURL)
-      void openBrowserURL(spaceURL).catch(() => message.error(text.spaceMapOpenFailed))
-    } catch {
-      message.error(text.spaceMapOpenFailed)
-    }
-  }, [host?.serverUrl, message, text.spaceMapOpenFailed])
 
   const triggerUpdateAction = () => {
     if (!availableUpdate) return
@@ -563,9 +618,6 @@ function DesktopShellInner() {
 
   const workNavigation: PrimaryNavEntry[] = [
     { path: '/home', label: text.home, icon: <ConnectIcon name="home" /> },
-    ...(canAccessPortal
-      ? [{ path: '/space', label: text.navSpace, icon: <ConnectIcon name="map" /> }]
-      : []),
   ]
 
   const endpointNavigation: PrimaryNavEntry[] = [
@@ -594,9 +646,7 @@ function DesktopShellInner() {
     activeScope: commandScope,
     query: commandQuery,
     canAccessPortal,
-    spacePeople,
     navigate,
-    openSpaceMapInBrowser,
   })
 
   const connectionCopy = connection
@@ -607,8 +657,8 @@ function DesktopShellInner() {
     availableUpdate?.availableVersion &&
     dismissedUpdateVersion !== availableUpdate.availableVersion,
   )
-  const isMac = host?.app.platform === 'darwin'
-  const isCustomFrame = host?.app.platform === 'windows' || host?.app.platform === 'linux'
+  const paletteShortcutLabel = formatAccelerator(shortcuts.commandPalette, isMac)
+  const primaryNavigation = [...workNavigation, ...endpointNavigation]
 
   const connectionPopoverContent = (
     <div className="connection-popover">
@@ -666,9 +716,42 @@ function DesktopShellInner() {
             <img src="/logo.svg" alt="" width="32" height="32" />
           </NavLink>
           <div className="rail-middle">
+            <nav aria-label={text.desktopNavigation} className="rail-nav">
+              {primaryNavigation.map((item, index) => {
+                const digitShortcut = shortcuts.quickNavDigits
+                  ? formatAccelerator(`CmdOrCtrl+${index + 1}`, isMac)
+                  : ''
+                const tooltipTitle = digitShortcut
+                  ? `${item.label} (${digitShortcut})`
+                  : item.label
+                return (
+                  <Tooltip key={item.path} placement="right" title={tooltipTitle}>
+                    <NavLink
+                      className={({ isActive }) =>
+                        `nav-item rail-nav-item${isActive ? ' active' : ''}`
+                      }
+                      aria-label={item.label}
+                      to={item.path}
+                    >
+                      <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
+                      <span className="nav-item-label rail-nav-label visually-hidden">
+                        {item.label}
+                      </span>
+                    </NavLink>
+                  </Tooltip>
+                )
+              })}
+            </nav>
+          </div>
+
+          <div className="rail-footer">
             <Tooltip
               placement="right"
-              title={`${text.commandPaletteTrigger} (${isMac ? '⌘K' : 'Ctrl+K'})`}
+              title={
+                paletteShortcutLabel
+                  ? `${text.commandPaletteTrigger} (${paletteShortcutLabel})`
+                  : text.commandPaletteTrigger
+              }
             >
               <button
                 aria-label={text.commandPaletteTrigger}
@@ -684,53 +767,11 @@ function DesktopShellInner() {
                   <ConnectIcon name="search" />
                 </span>
                 <span className="rail-search-kbd visually-hidden">
-                  {isMac ? '⌘K' : text.railSearchLabel}
+                  {paletteShortcutLabel || text.railSearchLabel}
                 </span>
               </button>
             </Tooltip>
-
-            <div aria-hidden="true" className="rail-divider" />
-
-            <nav aria-label={text.desktopNavigation} className="rail-nav">
-              {workNavigation.map((item) => (
-                <Tooltip key={item.path} placement="right" title={item.label}>
-                  <NavLink
-                    className={({ isActive }) =>
-                      `nav-item rail-nav-item${isActive ? ' active' : ''}`
-                    }
-                    aria-label={item.label}
-                    to={item.path}
-                  >
-                    <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
-                    <span className="nav-item-label rail-nav-label visually-hidden">
-                      {item.label}
-                    </span>
-                  </NavLink>
-                </Tooltip>
-              ))}
-
-              <div aria-hidden="true" className="rail-divider" />
-
-              {endpointNavigation.map((item) => (
-                <Tooltip key={item.path} placement="right" title={item.label}>
-                  <NavLink
-                    className={({ isActive }) =>
-                      `nav-item rail-nav-item${isActive ? ' active' : ''}`
-                    }
-                    aria-label={item.label}
-                    to={item.path}
-                  >
-                    <span className="nav-item-icon rail-nav-icon">{item.icon}</span>
-                    <span className="nav-item-label rail-nav-label visually-hidden">
-                      {item.label}
-                    </span>
-                  </NavLink>
-                </Tooltip>
-              ))}
-            </nav>
-          </div>
-
-          <div className="rail-footer">
+            <AnnouncementBell placement="rightBottom" />
             <div className="connection-controls rail-connection-controls">
               <Popover
                 content={connectionPopoverContent}

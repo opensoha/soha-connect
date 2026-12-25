@@ -13,12 +13,10 @@ import (
 func (h *Host) setServerResolution(
 	presetURL string,
 	allocatorURL string,
-	machineAllocations appconfig.AllocationStore,
 	status *appconfig.AllocationStatus,
 ) {
 	h.presetURL = presetURL
 	h.hostedAllocatorURL = allocatorURL
-	h.machineAllocations = machineAllocations
 	h.hostedMu.Lock()
 	h.hostedAllocation = status
 	h.hostedMu.Unlock()
@@ -98,11 +96,10 @@ func (h *Host) handleConnectionReset(writer http.ResponseWriter, request *http.R
 	ctx, cancel := context.WithTimeout(request.Context(), appconfig.AllocationTimeout)
 	defer cancel()
 	resolved := appconfig.ResolveServer(appconfig.ServerInput{
-		PresetURL:          h.presetURL,
-		AllocatorURL:       h.hostedAllocatorURL,
-		MachineAllocations: h.machineAllocations,
-		Context:            ctx,
-		DefaultURL:         appconfig.DefaultServerURL,
+		PresetURL:    h.presetURL,
+		AllocatorURL: h.hostedAllocatorURL,
+		Context:      ctx,
+		DefaultURL:   appconfig.DefaultServerURL,
 	})
 	target, err := url.Parse(resolved.ServerURL)
 	if err != nil {
@@ -191,7 +188,7 @@ func (h *Host) handleHostedAllocationRetry(writer http.ResponseWriter, request *
 	}
 	ctx, cancel := context.WithTimeout(request.Context(), appconfig.AllocationTimeout)
 	defer cancel()
-	alias, status := appconfig.AllocateHostedAlias(ctx, h.machineAllocations, nil, h.hostedAllocatorURL)
+	alias, status := appconfig.AllocateHostedAlias(ctx)
 	if status.Status != appconfig.AllocationResolved {
 		h.setHostedAllocation(&status)
 		writeData(writer, http.StatusOK, h.currentState())

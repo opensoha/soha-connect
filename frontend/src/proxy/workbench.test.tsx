@@ -8,6 +8,7 @@ import type { ProxyWorkbench } from '@/types'
 import { ProxyWorkbenchPanel } from './workbench'
 
 vi.mock('@/native/host', () => ({
+  setHostAuthRetry: vi.fn(),
   proxyAction: vi.fn(),
   proxyRules: vi.fn(),
   proxyStatus: vi.fn(),

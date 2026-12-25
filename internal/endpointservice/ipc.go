@@ -70,13 +70,6 @@ type IPCError struct {
 
 func (err *IPCError) Error() string { return err.Message }
 
-func ServeIPC(ctx context.Context, listener net.Listener, manager *Manager, logger *slog.Logger) error {
-	if listener == nil || manager == nil || logger == nil {
-		return errors.New("IPC server dependencies are invalid")
-	}
-	return serveIPC(ctx, listener, manager, logger)
-}
-
 // ServeBootstrapIPC only reports readiness before the machine has an enrollment.
 func ServeBootstrapIPC(ctx context.Context, listener net.Listener, logger *slog.Logger) error {
 	return serveIPC(ctx, listener, nil, logger)

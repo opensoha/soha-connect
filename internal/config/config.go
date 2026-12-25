@@ -20,7 +20,7 @@ import (
 
 const (
 	configVersion    = 1
-	DefaultServerURL = "http://127.0.0.1:8080"
+	DefaultServerURL = "https://cloud.opensoha.com"
 )
 
 type StoredConfig struct {

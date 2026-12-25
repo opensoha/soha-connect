@@ -1,13 +1,8 @@
-import type { EndpointChannelReceipt } from '@opensoha/contracts/gen/ts/sohaapi'
 import type {
-  AuthProvider as ContractAuthProvider,
   IdentityApplication as ContractIdentityApplication,
-  LoginOptions as ContractLoginOptions,
   Principal as ContractPrincipal,
 } from '@opensoha/contracts/gen/ts/sohaapi'
 
-export type AuthProvider = ContractAuthProvider
-export type LoginOptions = ContractLoginOptions
 export type Principal = ContractPrincipal
 
 // ponytail: remove this compatibility layer when @opensoha/contracts >= 0.1.16 is published.
@@ -73,16 +68,6 @@ export interface Session {
   user: Principal
 }
 
-export interface Branding {
-  appTitle?: string
-  sidebarTitle?: string
-  slogan?: string
-  loginLogoUrl?: string
-  expandedLogoUrl?: string
-  collapsedLogoUrl?: string
-  faviconUrl?: string
-}
-
 export interface PermissionSnapshot {
   permissionKeys: string[]
 }
@@ -91,7 +76,6 @@ export interface Bootstrap {
   user: Principal
   currentUser: Principal
   permissionSnapshot: PermissionSnapshot
-  branding: Branding
 }
 
 export interface LinkedIdentity {
@@ -225,21 +209,6 @@ export interface HostState {
 }
 
 export type NetworkAccessMode = 'internal_ztna' | 'external_vpn' | 'external_vpn_ztna' | 'external_direct_ztna'
-export type NetworkAccessGrantMode = Exclude<NetworkAccessMode, 'external_vpn'>
-
-export interface NetworkAccessGrantInput {
-  deviceId: string
-  siteId: string
-  networkSpaceId: string
-  mode: NetworkAccessGrantMode
-  resourceIds: string[]
-  ttlSeconds?: number
-}
-
-export interface NetworkAccessGrantSecret {
-  grant: { id: string }
-  token: string
-}
 
 export type NetworkAccessMedium = 'wifi' | 'wired'
 
@@ -348,7 +317,6 @@ export interface LegacyNetworkConnectInput {
 
 export interface NetworkServiceStatus {
   demo?: NetworkLinkStatus['demo']
- channelControls?: { policyVersion: number; policyFresh: boolean; controlReachable: boolean; lastObservedAt: string; channels: EndpointChannelReceipt[]; diagnostic: string }
 
   presenceState?: 'healthy' | 'unhealthy' | 'unavailable'
   presenceLastReceivedAt?: string
@@ -391,11 +359,6 @@ export interface NetworkServiceStatus {
   diagnostic?: string
 }
 
-export interface MihomoAppInput {
-	subscriptionUrl?: string
-	selectedProxy?: string
-}
-
 export interface MihomoAppStatus {
 	mode: 'app_subscription'
 	profileId: string
@@ -422,6 +385,7 @@ export interface SoftwarePackage {
   installedVersion?: string
   updateAvailable?: boolean
   id: string
+  softwareId?: string
   name: string
   description?: string
   publisher: string

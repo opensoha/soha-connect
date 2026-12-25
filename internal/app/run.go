@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/opensoha/soha-connect/internal/bridge"
@@ -17,6 +18,7 @@ import (
 	"github.com/opensoha/soha-connect/internal/inventory"
 	"github.com/opensoha/soha-connect/internal/logging"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 type Build struct {
@@ -59,7 +61,7 @@ func Run(build Build) {
 		logging.Log.Warn("hosted allocator configuration ignored", "component", "startup", "event", "app.configuration.allocator_ignored", "error", allocatorErr, "error_type", logging.ErrorType(allocatorErr))
 	}
 	allocationContext, cancelAllocation := context.WithTimeout(context.Background(), appconfig.AllocationTimeout)
-	serverConfig := appconfig.InitialServer(allocationContext, config, presetURL, allocatorURL, nil)
+	serverConfig := appconfig.InitialServer(allocationContext, config, presetURL, allocatorURL)
 	cancelAllocation()
 	deviceID, err := appconfig.LoadOrCreateDeviceID(filepath.Join(filepath.Dir(configPath), "device-id"))
 	if err != nil {
@@ -99,7 +101,7 @@ func Run(build Build) {
 		logging.Log.Error("server configuration invalid", "component", "startup", "event", "app.server.configuration_invalid", "error", err, "error_type", logging.ErrorType(err))
 		os.Exit(1)
 	}
-	var window *application.WebviewWindow
+	var window atomic.Pointer[application.WebviewWindow]
 	options := application.Options{
 		Name:        instance.title,
 		Description: "Soha Connect endpoint client",
@@ -117,14 +119,27 @@ func Run(build Build) {
 			UniqueID: instance.id,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				logging.Log.Info("second application instance received", "component", "runtime", "event", "app.second_instance.received")
-				if window == nil {
+				w := window.Load()
+				if w == nil {
 					return
 				}
-				desktop.ActivateMainWindow(window)
+				desktop.ActivateMainWindow(w)
 			},
 		}
 	}
 	app := application.New(options)
+	if !mobile {
+		app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(_ *application.ApplicationEvent) {
+			logging.Log.Info("application opened with url", "component", "runtime", "event", "app.url.received")
+			w := window.Load()
+			if w == nil {
+				return
+			}
+			application.InvokeAsync(func() {
+				desktop.ActivateMainWindow(w)
+			})
+		})
+	}
 	host.SetOpenBrowserURL(platformOpenBrowser(app))
 	if !mobile {
 		host.BindDesktop(app.Context(), app.Browser.OpenFile, app.Updater, build.UpdateMode, build.UpdatePublicKey)
@@ -135,10 +150,15 @@ func Run(build Build) {
 			return app.Browser.OpenFile(logDirectory)
 		})
 	}
-	window = desktop.NewWindow(app, instance.title, mobile)
+	mainWindow := desktop.NewWindow(app, instance.title, mobile)
+	window.Store(mainWindow)
 	if !mobile {
-		tray := desktop.ConfigureTray(app, window, build.TrayIcon)
-		host.BindWindow(desktop.NewWindowControls(window), tray.Update)
+		tray := desktop.ConfigureTray(app, mainWindow, build.TrayIcon)
+		host.BindWindow(desktop.NewWindowControls(mainWindow), tray.Update)
+		// Defer initial shortcut registration until the frontend runs after app.Run()
+		// so Wails does not silently swallow pre-start conflicts inside m.pending.
+		globalShortcut := desktop.ConfigureGlobalShortcut(app, mainWindow, "")
+		host.BindGlobalShortcut(globalShortcut)
 	}
 	if !instance.networkDisabled {
 		app.OnShutdown(func() {
@@ -148,6 +168,20 @@ func Run(build Build) {
 		})
 		go endpointservice.RunNativeUIPresenceWithScope(app.Context(), host.NativeUIScopeSnapshot)
 	}
+
+	reporter := newInventoryReporter(inventoryReporterOptions{
+		Collect: func(now time.Time) (string, inventory.DeviceFacts) {
+			return inventory.Collect(appVersion, now)
+		},
+		Report: func(_ context.Context, report inventoryReport) error {
+			host.UpdateReportedFacts(report.DeviceType, report.Facts)
+			return nil
+		},
+		ReportInterval: defaultInventoryReportInterval,
+		CheckInterval:  defaultInventoryCheckInterval,
+	})
+	reporter.seed(reportedFacts, reportedFacts.CollectedAt)
+	go reporter.run(app.Context())
 
 	if err := app.Run(); err != nil {
 		logging.Log.Error("application runtime stopped with an error", "component", "runtime", "event", "app.runtime.failed", "error", err, "error_type", logging.ErrorType(err))

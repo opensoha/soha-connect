@@ -62,7 +62,18 @@ func Signer(path string) (Identity, error) {
 		_ = windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, &trust)
 	}()
 	if err := windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, &trust); err != nil {
-		return Identity{}, fmt.Errorf("verify Authenticode trust: %w", err)
+		if isOfflineRevocationError(err) {
+			trust.StateAction = windows.WTD_STATEACTION_CLOSE
+			_ = windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, &trust)
+			trust.StateData = 0
+			trust.StateAction = windows.WTD_STATEACTION_VERIFY
+			trust.ProvFlags |= windows.WTD_CACHE_ONLY_URL_RETRIEVAL
+			if cacheErr := windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, &trust); cacheErr != nil {
+				return Identity{}, fmt.Errorf("verify Authenticode trust: %w", cacheErr)
+			}
+		} else {
+			return Identity{}, fmt.Errorf("verify Authenticode trust: %w", err)
+		}
 	}
 	certificate, err := verifiedLeaf(trust.StateData)
 	if err != nil {
@@ -72,6 +83,23 @@ func Signer(path string) (Identity, error) {
 		SubjectSHA256: sha256.Sum256(certificate.RawSubject),
 		KeySHA256:     sha256.Sum256(certificate.RawSubjectPublicKeyInfo),
 	}, nil
+}
+
+func isOfflineRevocationError(err error) bool {
+	var errno windows.Errno
+	if !errors.As(err, &errno) {
+		return false
+	}
+	// Fall back to cache-only revocation checks only when offline/unreachable;
+	// never bypass explicit CERT_E_REVOKED (0x800B010C).
+	switch uint32(errno) {
+	case 0x80092012, // CRYPT_E_NO_REVOCATION_CHECK
+		0x80092013, // CRYPT_E_REVOCATION_OFFLINE
+		0x800B010E: // CERT_E_REVOCATION_FAILURE
+		return true
+	default:
+		return false
+	}
 }
 
 func verifiedLeaf(state windows.Handle) (*x509.Certificate, error) {

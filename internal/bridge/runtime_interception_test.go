@@ -54,7 +54,7 @@ func TestAppRuntimeInterceptionBridgeUsesTypedIntentAndRedactsErrors(t *testing.
 		t.Fatal("disabled instance called native service")
 		return endpointservice.InterceptionStatus{}, nil
 	}
-	if _, err := r.GetLocalProxyInterception(); err == nil {
+	if _, err := r.localInterception(context.Background(), nil); err == nil {
 		t.Fatal("disabled host export succeeded")
 	}
 }

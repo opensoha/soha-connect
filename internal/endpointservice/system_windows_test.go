@@ -3,7 +3,6 @@
 package endpointservice
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -75,31 +74,6 @@ func TestWindowsAdapterReadbackBindsActualGUIDLUIDAndIPMTU(t *testing.T) {
 	ip.InterfaceLUID++
 	if _, err := adapter.readIPMTU(&ip, 15, 1360); err == nil {
 		t.Fatal("IP MTU readback from a different interface was accepted")
-	}
-}
-
-func TestWindowsPeerResolutionAndUnderlay(t *testing.T) {
-	t.Parallel()
-	plan := TunnelPlan{
-		Peer:   TunnelPeer{Endpoint: "[2001:db8::11]:51820"},
-		Routes: []string{"10.40.0.0/16"},
-	}
-	peer, err := resolveWindowsPeer(context.Background(), plan)
-	if err != nil || peer != netip.MustParseAddrPort("[2001:db8::11]:51820") {
-		t.Fatalf("literal endpoint = %v, %v", peer, err)
-	}
-	plan.Peer.Endpoint = "localhost:51820"
-	peer, err = resolveWindowsPeer(context.Background(), plan)
-	if err != nil || !peer.Addr().IsLoopback() || peer.Port() != 51820 {
-		t.Fatalf("resolved hostname endpoint = %v, %v", peer, err)
-	}
-	candidates := []netip.Addr{netip.MustParseAddr("10.40.7.7"), netip.MustParseAddr("2001:db8::11")}
-	peer, err = selectWindowsPeer(candidates, 51820, plan)
-	if err != nil || peer != netip.MustParseAddrPort("[2001:db8::11]:51820") {
-		t.Fatalf("endpoint selected despite tunnel recursion = %v, %v", peer, err)
-	}
-	if _, err := selectWindowsPeer(candidates[:1], 51820, plan); err == nil {
-		t.Fatal("expected tunnel recursion to reject the resolved endpoint")
 	}
 }
 

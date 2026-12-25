@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"reflect"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -249,8 +248,7 @@ func TestPack03MultiPeerPlanAndReadbackCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := plan.Readback()
-	if len(state.Peers) != 2 || state.Peer.PublicKey != "" || state.Peers[1].Endpoint != "[2001:db8::2]:51820" ||
-		strings.Count(string(renderWireGuardConfig(plan)), "[Peer]") != 2 {
+	if len(state.Peers) != 2 || state.Peer.PublicKey != "" || state.Peers[1].Endpoint != "[2001:db8::2]:51820" {
 		t.Fatalf("unexpected multipath plan: %+v", state)
 	}
 	d.WireGuard.Peers[1].AllowedIPs = []string{"10.20.0.0/24"}

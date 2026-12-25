@@ -10,7 +10,7 @@ import (
 )
 
 func collectPlatformFacts() (string, DeviceFacts) {
-	return "unknown", DeviceFacts{OSName: "linux"}
+	return collectLinuxFacts("/")
 }
 
 func CollectLinkStatus() LinkStatus {

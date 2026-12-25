@@ -17,6 +17,12 @@ import (
 const temporaryNameAttempts = 10000
 
 func createTemp(dir, pattern string, _ fs.FileMode) (*os.File, error) {
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	if strings.ContainsAny(pattern, `/\`) {
+		return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(dir, pattern), Err: errors.New("pattern contains path separator")}
+	}
 	for range temporaryNameAttempts {
 		name := pattern
 		if index := strings.LastIndex(name, "*"); index >= 0 {

@@ -17,7 +17,6 @@ export function Page({
   title,
   description,
   extra,
-  layout = 'standard',
   hideHeader = false,
   className,
   children,
@@ -25,7 +24,6 @@ export function Page({
   title: string
   description?: string
   extra?: ReactNode
-  layout?: 'standard' | 'canvas'
   hideHeader?: boolean
   className?: string
   children: ReactNode
@@ -36,7 +34,6 @@ export function Page({
       description={description}
       extra={extra}
       hideHeader={hideHeader}
-      layout={layout}
       title={title}
     >
       {children}

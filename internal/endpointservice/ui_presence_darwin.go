@@ -5,7 +5,8 @@ package endpointservice
 /*
 #cgo LDFLAGS: -framework Security -framework CoreFoundation
 #include <stdlib.h>
-int soha_verify_ui_code(int pid, const char *path, const char *requirement);
+int soha_verify_ui_code_path(const char *path, const char *requirement);
+int soha_verify_ui_code_audit(const unsigned int *words, const char *requirement, const char *expected_path, const char *expected_bundle);
 */
 import "C"
 
@@ -13,10 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"strings"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"github.com/opensoha/soha-connect/internal/appidentity"
 )
 
 func parseDarwinCodeRequirement(identity string) (string, error) {
@@ -63,31 +65,30 @@ func NewUIProcessPresence(config Config) (*UIProcessPresence, error) {
 	if err != nil || config.AllowedUserUID == nil {
 		return nil, errors.New("macOS UI presence requires a valid code identity and desktop UID")
 	}
-	if err := verifyDarwinUICode(0, config.UIExecutable, requirement); err != nil {
+	resolvedExecutable, err := filepath.EvalSymlinks(config.UIExecutable)
+	if err != nil {
+		return nil, errors.New("macOS UI executable path cannot be resolved")
+	}
+	if err := verifyDarwinUICodePath(resolvedExecutable, requirement); err != nil {
 		return nil, err
 	}
+	bundlePath := ""
+	if strings.HasSuffix(resolvedExecutable, appidentity.MacUI) {
+		bundlePath = strings.TrimSuffix(resolvedExecutable, appidentity.MacUI)
+	}
 	return &UIProcessPresence{verify: func(connection net.Conn) error {
-		peer, ok := connection.(*net.UnixConn)
-		if !ok {
-			return errors.New("UI presence requires a native Unix socket")
-		}
-		uid, err := darwinPeerUID(peer)
-		if err != nil || uid != *config.AllowedUserUID {
+		token, err := darwinNativePeer(connection)
+		if err != nil || token[0] != *config.AllowedUserUID || token[1] != *config.AllowedUserUID || token[3] != *config.AllowedUserUID || token[5] == 0 {
 			return errors.New("UI process does not match the enrolled desktop user")
 		}
-		raw, err := peer.SyscallConn()
-		if err != nil {
+		if err := verifyDarwinUICodeAudit(token, requirement, resolvedExecutable, bundlePath); err != nil {
 			return err
 		}
-		pid := 0
-		var socketErr error
-		if err := raw.Control(func(fd uintptr) { pid, socketErr = unix.GetsockoptInt(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERPID) }); err != nil {
-			return err
+		after, err := darwinNativePeer(connection)
+		if err != nil || after != token {
+			return errors.New("UI process changed during code verification")
 		}
-		if socketErr != nil || pid < 1 {
-			return errors.New("UI process has no authenticated peer PID")
-		}
-		return verifyDarwinUICode(pid, "", requirement)
+		return nil
 	}, verifyAdmission: func(connection net.Conn) error {
 		token, err := darwinNativePeer(connection)
 		if err != nil || token[0] != *config.AllowedUserUID || token[6] == 0 {
@@ -97,11 +98,24 @@ func NewUIProcessPresence(config Config) (*UIProcessPresence, error) {
 	}}, nil
 }
 
-func verifyDarwinUICode(pid int, path, requirement string) error {
+func verifyDarwinUICodePath(path, requirement string) error {
 	cPath, cRequirement := C.CString(path), C.CString(requirement)
 	defer C.free(unsafe.Pointer(cPath))
 	defer C.free(unsafe.Pointer(cRequirement))
-	if status := C.soha_verify_ui_code(C.int(pid), cPath, cRequirement); status != 0 {
+	if status := C.soha_verify_ui_code_path(cPath, cRequirement); status != 0 {
+		return fmt.Errorf("UI code does not match the administrator-pinned code identity (OSStatus %d)", int(status))
+	}
+	return nil
+}
+
+func verifyDarwinUICodeAudit(token [8]uint32, requirement, expectedPath, expectedBundle string) error {
+	cRequirement := C.CString(requirement)
+	cPath := C.CString(expectedPath)
+	cBundle := C.CString(expectedBundle)
+	defer C.free(unsafe.Pointer(cRequirement))
+	defer C.free(unsafe.Pointer(cPath))
+	defer C.free(unsafe.Pointer(cBundle))
+	if status := C.soha_verify_ui_code_audit((*C.uint)(unsafe.Pointer(&token[0])), cRequirement, cPath, cBundle); status != 0 {
 		return fmt.Errorf("UI code does not match the administrator-pinned code identity (OSStatus %d)", int(status))
 	}
 	return nil

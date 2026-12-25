@@ -16,6 +16,19 @@
 		<string>Soha Connect</string>
 		<key>CFBundlePackageType</key>
 		<string>APPL</string>
+		<key>CFBundleURLTypes</key>
+		<array>
+			<dict>
+				<key>CFBundleTypeRole</key>
+				<string>Viewer</string>
+				<key>CFBundleURLName</key>
+				<string>com.opensoha.app</string>
+				<key>CFBundleURLSchemes</key>
+				<array>
+					<string>soha-connect</string>
+				</array>
+			</dict>
+		</array>
 		<key>CFBundleShortVersionString</key>
 		<string>0.2.0</string>
 		<key>CFBundleVersion</key>

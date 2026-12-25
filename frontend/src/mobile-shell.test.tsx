@@ -62,7 +62,6 @@ describe('mobile app capabilities', () => {
         user: session.user,
         currentUser: session.user,
         permissionSnapshot: { permissionKeys: [] },
-        branding: {},
       },
       locale: 'en_US',
     })

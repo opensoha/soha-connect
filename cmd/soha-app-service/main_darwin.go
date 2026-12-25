@@ -192,7 +192,11 @@ func runDarwinManaged(legacyConfig string) error {
 
 // Resolve only Apple's /var alias; reject symlinks and writable parents below it.
 func validateDarwinPath(path string) error {
-	if !filepath.IsAbs(path) || filepath.Clean(filepath.Dir(path)) != endpointservice.DarwinStateDirectory {
+	if !filepath.IsAbs(path) {
+		return errors.New("macOS service files must be in its protected state directory")
+	}
+	path = filepath.Clean(path)
+	if filepath.Dir(path) != endpointservice.DarwinStateDirectory {
 		return errors.New("macOS service files must be in its protected state directory")
 	}
 	actual := "/private" + path

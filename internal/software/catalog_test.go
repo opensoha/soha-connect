@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -51,5 +52,44 @@ func TestInstalledSoftwareRejectsConflictingPackageIdentities(t *testing.T) {
 	installed.excludeAmbiguousPackages([]compatibleSoftware{first, other})
 	if installed[key] != "" {
 		t.Fatal("different software ids matched the same uninstall entry")
+	}
+}
+
+func TestPackagesPreservesSoftwareID(t *testing.T) {
+	items := []Item{{
+		ID:         "b9ae9bd3-4679-4c11-9698-51e4adee45e9",
+		SoftwareID: "chrome",
+		Name:       "Google Chrome",
+		Publisher:  "Google LLC",
+		Version:    "134.0.6998.89",
+		Artifacts: []Artifact{{
+			Platform: runtime.GOOS,
+			Arch:     runtime.GOARCH,
+			URL:      "https://example.com/chrome.dmg",
+			FileName: "chrome.dmg",
+			Size:     6144,
+		}},
+	}}
+	pkgs := Packages(t.Context(), items, nil)
+	if len(pkgs) != 1 || pkgs[0].SoftwareID != "chrome" {
+		t.Fatalf("expected SoftwareID=chrome, got %#v", pkgs)
+	}
+}
+
+func TestValidateCatalogRejectsParentDirAndOversizedFileName(t *testing.T) {
+	base := Item{
+		ID: "pkg-1", Name: "Tool", Publisher: "OpenSoha", Version: "1.0.0",
+		Artifacts: []Artifact{{
+			Platform: "darwin", Arch: "arm64", URL: "https://example.com/pkg",
+			SHA256: strings.Repeat("a", 64), Size: 10,
+		}},
+	}
+	for _, name := range []string{"..", ".", "../tool.exe", `dir\tool.exe`, strings.Repeat("a", 256)} {
+		item := base
+		item.Artifacts = append([]Artifact(nil), base.Artifacts...)
+		item.Artifacts[0].FileName = name
+		if err := ValidateCatalog([]Item{item}); err == nil {
+			t.Fatalf("expected fileName %q to be rejected", name)
+		}
 	}
 }

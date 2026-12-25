@@ -152,6 +152,14 @@ func (catalog *ServerCatalog) List(ctx context.Context, authorization string) ([
 	return nil, errors.New("server software catalog exceeds page limit")
 }
 
+type UpstreamStatusError struct {
+	StatusCode int
+}
+
+func (e *UpstreamStatusError) Error() string {
+	return fmt.Sprintf("load server software catalog: unexpected status %d", e.StatusCode)
+}
+
 func (catalog *ServerCatalog) listPage(ctx context.Context, authorization, cursor string) ([]Item, string, error) {
 	endpoint := catalog.resolve("/api/v1/software/packages")
 	query := endpoint.Query()
@@ -175,7 +183,7 @@ func (catalog *ServerCatalog) listPage(ctx context.Context, authorization, curso
 	}
 	defer cleanup.Close(response.Body)
 	if response.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("load server software catalog: unexpected status %d", response.StatusCode)
+		return nil, "", &UpstreamStatusError{StatusCode: response.StatusCode}
 	}
 	var document struct {
 		Items      []ServerPackage `json:"items"`
@@ -260,7 +268,7 @@ func validateSoftwareArtifact(artifact Artifact) error {
 	if !validSoftwareID(artifact.Platform) || !validSoftwareID(artifact.Arch) || artifact.Size <= 0 || artifact.Size > maxSoftwarePackageSize {
 		return errors.New("invalid target or size")
 	}
-	if artifact.FileName == "" || len(artifact.FileName) > 255 || artifact.FileName == "." || filepath.Base(artifact.FileName) != artifact.FileName || strings.Contains(artifact.FileName, "\\") {
+	if artifact.FileName == "" || len(artifact.FileName) > 255 || artifact.FileName == "." || artifact.FileName == ".." || filepath.Base(artifact.FileName) != artifact.FileName || strings.Contains(artifact.FileName, "\\") {
 		return errors.New("invalid file name")
 	}
 	digest, err := hex.DecodeString(artifact.SHA256)

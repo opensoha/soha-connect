@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 
 	appconfig "github.com/opensoha/soha-connect/internal/config"
@@ -56,7 +55,7 @@ func TestConnectionResetUsesMachinePresetAndDeletesUserOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setServerResolution("https://preset.example.com", "", appconfig.UnavailableAllocationStore{}, nil)
+	host.setServerResolution("https://preset.example.com", "", nil)
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, newJSONRequest(http.MethodPost, hostPrefix+"/connections/reset", `{}`))
 	if response.Code != http.StatusOK {
@@ -71,42 +70,12 @@ func TestConnectionResetUsesMachinePresetAndDeletesUserOverride(t *testing.T) {
 	}
 }
 
-func TestHostedAllocationRetryUsesCachedAliasWithoutNetwork(t *testing.T) {
-	var requests atomic.Int32
-	allocator := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		requests.Add(1)
-	}))
-	defer allocator.Close()
-	store := appconfig.NewFileAllocationStore(t.TempDir())
-	if err := store.Save(appconfig.AllocationState{Credential: "abcdefghijklmnopqrstuvwxyz123456", Alias: "k7m2x9b4"}); err != nil {
-		t.Fatal(err)
-	}
-	host, err := newTestAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, nil, false, appconfig.SourceHosted, AppInfo{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	host.setServerResolution("", allocator.URL, store, &appconfig.AllocationStatus{Status: appconfig.AllocationFailed, Code: "machine_allocation_unavailable", Retryable: true})
-	response := httptest.NewRecorder()
-	host.ServeHTTP(response, newJSONRequest(http.MethodPost, hostPrefix+"/hosted-allocation/retry", `{}`))
-	if response.Code != http.StatusOK {
-		t.Fatalf("retry status = %d body=%s", response.Code, response.Body.String())
-	}
-	state := decodeHostState(t, response)
-	if state.ServerURL != "https://k7m2x9b4.app.opensoha.com" || state.ConfigurationSource != appconfig.SourceHosted ||
-		state.HostedAllocation == nil || state.HostedAllocation.Status != appconfig.AllocationResolved {
-		t.Fatalf("state = %#v", state)
-	}
-	if requests.Load() != 0 {
-		t.Fatalf("allocator requests = %d, want 0 for cached alias", requests.Load())
-	}
-}
-
 func TestHostedAllocationRetryFailureKeepsCurrentTarget(t *testing.T) {
 	host, err := newTestAppHost(http.NotFoundHandler(), appconfig.DefaultServerURL, nil, false, appconfig.SourceHosted, AppInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setServerResolution("", "https://allocator.example.com/allocate", appconfig.UnavailableAllocationStore{}, &appconfig.AllocationStatus{Status: appconfig.AllocationFailed})
+	host.setServerResolution("", "https://allocator.example.com/allocate", &appconfig.AllocationStatus{Status: appconfig.AllocationFailed})
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, newJSONRequest(http.MethodPost, hostPrefix+"/hosted-allocation/retry", `{}`))
 	if response.Code != http.StatusOK {
@@ -125,7 +94,7 @@ func TestHostedAllocationRetryRejectedWhenUserServerIsActive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setServerResolution("", "https://allocator.example.com/allocate", appconfig.UnavailableAllocationStore{}, nil)
+	host.setServerResolution("", "https://allocator.example.com/allocate", nil)
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, newJSONRequest(http.MethodPost, hostPrefix+"/hosted-allocation/retry", `{}`))
 	if response.Code != http.StatusConflict {

@@ -5,7 +5,6 @@ import { ConnectIcon } from '@/components/connect-icon'
 export type CommandScope =
   | 'all'
   | 'apps'
-  | 'people'
   | 'software'
   | 'commands'
 
@@ -26,13 +25,6 @@ export interface CommandPaletteItem {
   icon?: ReactNode
   shortcut?: string
   onSelect: () => void
-}
-
-export const GLOBAL_SEARCH_EVENT = 'soha-open-global-search'
-
-export function openGlobalSearch(options?: { scope?: CommandScope; query?: string }) {
-  if (typeof window === 'undefined') return
-  window.dispatchEvent(new CustomEvent(GLOBAL_SEARCH_EVENT, { detail: options ?? {} }))
 }
 
 export function CommandPalette({

@@ -412,6 +412,19 @@ func (s *LinuxEAPSystem) Cleanup(ctx context.Context, c EAPCleanup) error {
 			return err
 		}
 	}
+	for _, artifact := range c.Artifacts {
+		if filepath.Dir(filepath.Clean(artifact.Path)) != s.directory || !strings.HasSuffix(artifact.Path, ".ca.pem") {
+			continue
+		}
+		if err := linuxEAPProtected(artifact.Path, false); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := os.Remove(artifact.Path); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (s *LinuxEAPSystem) RecoverArtifacts(context.Context, []EAPArtifact) error { return nil }

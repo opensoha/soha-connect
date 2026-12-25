@@ -1,7 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applyBranding, resolveBranding } from '@/branding'
 import { CommandPalette, type CommandPaletteItem } from '@/components/command-palette'
 import { useAppStore } from '@/store'
 import { applyPalette, buildAntdTheme, DARK_PALETTE, LIGHT_PALETTE } from '@/theme'
@@ -19,7 +18,6 @@ describe('Task150 B1 redesign primitives', () => {
       bootstrap: null,
       themeMode: 'system',
       locale: 'zh_CN',
-      portalCardSize: 'standard',
     })
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -45,37 +43,6 @@ describe('Task150 B1 redesign primitives', () => {
       expect(root.style.getPropertyValue('--surface-canvas')).toBe(config.token?.colorBgContainer)
       expect(root.style.getPropertyValue('--font-sans')).toBe(config.token?.fontFamily)
     }
-  })
-
-  it('uses Soha Connect as the default title and preserves organization branding', () => {
-    const previous = document.title
-    try {
-      applyBranding({})
-      expect(document.title).toBe('Soha Connect')
-      expect(resolveBranding().sidebarTitle).toBe('Soha Connect')
-      applyBranding({ appTitle: 'Acme Workspace' })
-      expect(document.title).toBe('Acme Workspace')
-    } finally {
-      document.title = previous
-    }
-  })
-
-  it('resolves Branding fields safely and drops unsafe image schemes', () => {
-    const resolved = resolveBranding({
-      appTitle: 'Acme Workspace',
-      sidebarTitle: 'Acme',
-      slogan: 'Fast internal tools',
-      loginLogoUrl: 'https://cdn.acme.example/login.svg',
-      expandedLogoUrl: 'javascript:alert(1)',
-      collapsedLogoUrl: '/assets/mini.svg',
-    })
-
-    expect(resolved.appTitle).toBe('Acme Workspace')
-    expect(resolved.sidebarTitle).toBe('Acme')
-    expect(resolved.slogan).toBe('Fast internal tools')
-    expect(resolved.loginLogoUrl).toBe('https://cdn.acme.example/login.svg')
-    expect(resolved.expandedLogoUrl).toBeNull()
-    expect(resolved.collapsedLogoUrl).toBe('/assets/mini.svg')
   })
 
   it('filters and executes commands via keyboard in CommandPalette', async () => {

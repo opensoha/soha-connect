@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -346,5 +348,212 @@ func TestProxiedDesktopExchangeUsesNativeRefresh(t *testing.T) {
 	}
 	if value, err := ring.Get(auth.KeyringService, upstream.URL); err != nil || value != "rotated" {
 		t.Fatal("refresh credential did not rotate")
+	}
+}
+
+func TestAppHostDeviceCodeFallbackFlow(t *testing.T) {
+	polls := 0
+	var createdClientID string
+	var createdChallenge string
+	var cancelled bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/cli/device-authorizations":
+			var body struct {
+				ClientID      string `json:"clientId"`
+				CodeChallenge string `json:"codeChallenge"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			createdClientID = body.ClientID
+			createdChallenge = body.CodeChallenge
+			_, _ = io.WriteString(w, `{"data":{"grantId":"grant-1","deviceCode":"dev-1","userCode":"123456","verificationUri":"`+upstreamURL(r)+`/auth/device#handle=abc&client=soha-connect","expiresIn":600,"interval":1}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/cli/device-token":
+			polls++
+			if polls == 1 {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"error":{"code":"authorization_pending","message":"authorization_pending"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"data":{"user":{"userId":"user-dev","userName":"Dev","email":"dev@example.com"},"tokens":{"accessToken":"access-dev","refreshToken":"refresh-dev","sessionId":"sess-dev","tokenType":"Bearer"}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/cli/device-authorizations/cancel":
+			cancelled = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	ring := authtest.NewKeyring()
+	host, err := newAppHost(http.NotFoundHandler(), upstream.URL, nil, false, "test", AppInfo{Hostname: "mac-test", Version: "0.2.0"}, ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var openedURI string
+	host.SetOpenBrowserURL(func(rawURL string) error {
+		openedURI = rawURL
+		return nil
+	})
+
+	startRec := httptest.NewRecorder()
+	host.ServeHTTP(startRec, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/start", `{}`))
+	if startRec.Code != http.StatusOK || createdClientID != "soha-connect" || createdChallenge == "" {
+		t.Fatalf("device start code=%d client=%q body=%s", startRec.Code, createdClientID, startRec.Body.String())
+	}
+	if !strings.Contains(openedURI, "client=soha-connect") || strings.Contains(startRec.Body.String(), "dev-1") {
+		t.Fatalf("unexpected device start response: uri=%q body=%s", openedURI, startRec.Body.String())
+	}
+
+	poll1 := httptest.NewRecorder()
+	host.ServeHTTP(poll1, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/poll", `{"grantId":"grant-1"}`))
+	if poll1.Code != http.StatusOK || !strings.Contains(poll1.Body.String(), `"status":"pending"`) {
+		t.Fatalf("poll1 code=%d body=%s", poll1.Code, poll1.Body.String())
+	}
+
+	poll2 := httptest.NewRecorder()
+	host.ServeHTTP(poll2, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/poll", `{"grantId":"grant-1"}`))
+	if poll2.Code != http.StatusOK || !strings.Contains(poll2.Body.String(), `"status":"authenticated"`) || strings.Contains(poll2.Body.String(), "refresh-dev") {
+		t.Fatalf("poll2 code=%d body=%s", poll2.Code, poll2.Body.String())
+	}
+	if !host.NativeUIScopeSnapshot().Authenticated || host.NativeUIScopeSnapshot().UserID != "user-dev" {
+		t.Fatalf("host not authenticated after device poll: %+v", host.NativeUIScopeSnapshot())
+	}
+
+	// Cancel path
+	start2 := httptest.NewRecorder()
+	host.ServeHTTP(start2, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/start", `{}`))
+	if start2.Code != http.StatusOK {
+		t.Fatalf("start2 code=%d", start2.Code)
+	}
+	cancelRec := httptest.NewRecorder()
+	host.ServeHTTP(cancelRec, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/cancel", `{"grantId":"grant-1"}`))
+	if cancelRec.Code != http.StatusOK || !cancelled {
+		t.Fatalf("cancel code=%d cancelled=%v", cancelRec.Code, cancelled)
+	}
+}
+
+type waitingDeviceAuthScopeSink struct {
+	http.Handler
+	started chan<- struct{}
+	release <-chan struct{}
+}
+
+func (s waitingDeviceAuthScopeSink) setNativeUIScope(ctx context.Context, _ nativeUIScope) error {
+	close(s.started)
+	select {
+	case <-s.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestAppHostDevicePollRespectsGrantChanges(t *testing.T) {
+	for _, change := range []string{"cancelled", "replaced", "expired", "committed"} {
+		t.Run(change, func(t *testing.T) {
+			pollStarted := make(chan struct{})
+			pollReleased := make(chan struct{})
+			releasePoll := sync.OnceFunc(func() { close(pollReleased) })
+			var upstreamCanceled atomic.Bool
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/auth/cli/device-authorizations":
+					_, _ = io.WriteString(w, `{"data":{"grantId":"grant-1","deviceCode":"dev-1","userCode":"123456","verificationUri":"`+upstreamURL(r)+`/auth/device","expiresIn":600,"interval":1}}`)
+				case "/api/v1/auth/cli/device-token":
+					if change != "committed" {
+						close(pollStarted)
+						<-pollReleased
+					}
+					_, _ = io.WriteString(w, `{"data":{"user":{"userId":"user-dev","userName":"Dev","email":"dev@example.com"},"tokens":{"accessToken":"access-dev","refreshToken":"refresh-dev","sessionId":"sess-dev","tokenType":"Bearer"}}}`)
+				case "/api/v1/auth/cli/device-authorizations/cancel":
+					upstreamCanceled.Store(true)
+					w.WriteHeader(http.StatusOK)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer upstream.Close()
+			defer releasePoll()
+
+			ring := authtest.NewKeyring()
+			host, err := newAppHost(http.NotFoundHandler(), upstream.URL, nil, false, "test", AppInfo{}, ring)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if change == "committed" {
+				host.setRuntimeAPI(waitingDeviceAuthScopeSink{Handler: http.NotFoundHandler(), started: pollStarted, release: pollReleased})
+			}
+			start := func() {
+				t.Helper()
+				rec := httptest.NewRecorder()
+				host.ServeHTTP(rec, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/start", `{}`))
+				if rec.Code != http.StatusOK {
+					t.Fatalf("start device grant: %d %s", rec.Code, rec.Body.String())
+				}
+			}
+			start()
+			pollRec := httptest.NewRecorder()
+			pollDone := make(chan struct{})
+			go func() {
+				defer close(pollDone)
+				host.ServeHTTP(pollRec, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/poll", `{"grantId":"grant-1"}`))
+			}()
+			select {
+			case <-pollStarted:
+			case <-time.After(3 * time.Second):
+				t.Fatal("upstream poll did not start")
+			}
+
+			switch change {
+			case "cancelled", "committed":
+				rec := httptest.NewRecorder()
+				host.ServeHTTP(rec, newJSONRequest(http.MethodPost, hostPrefix+"/auth/device/cancel", `{"grantId":"grant-1"}`))
+				var response struct {
+					Data struct {
+						OK *bool `json:"ok"`
+					} `json:"data"`
+				}
+				wantCanceled := change == "cancelled"
+				if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &response) != nil ||
+					response.Data.OK == nil || *response.Data.OK != wantCanceled || upstreamCanceled.Load() != wantCanceled {
+					t.Fatalf("cancel device grant: %d %s", rec.Code, rec.Body.String())
+				}
+			case "replaced":
+				start()
+			case "expired":
+				host.sessionMu.Lock()
+				host.pendingDeviceGrant.expiresAt = time.Now().Add(-time.Second)
+				host.sessionMu.Unlock()
+			}
+			releasePoll()
+			select {
+			case <-pollDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("upstream poll did not finish")
+			}
+			if change == "committed" {
+				if pollRec.Code != http.StatusOK || !strings.Contains(pollRec.Body.String(), `"status":"authenticated"`) ||
+					!host.NativeUIScopeSnapshot().Authenticated {
+					t.Fatalf("committed poll after cancel attempt: %d %s", pollRec.Code, pollRec.Body.String())
+				}
+				if token, err := ring.Get(auth.KeyringService, upstream.URL); err != nil || token != "refresh-dev" {
+					t.Fatal("late cancel changed committed credentials")
+				}
+				return
+			}
+			if pollRec.Code != http.StatusNotFound || !strings.Contains(pollRec.Body.String(), "device_grant_not_found") {
+				t.Fatalf("late poll: %d %s", pollRec.Code, pollRec.Body.String())
+			}
+			if host.NativeUIScopeSnapshot().Authenticated {
+				t.Fatal("late poll authenticated the native session")
+			}
+			if token, _ := ring.Get(auth.KeyringService, upstream.URL); token != "" {
+				t.Fatal("late poll wrote a refresh credential")
+			}
+			if change == "replaced" && host.pendingDeviceGrant == nil {
+				t.Fatal("late poll cleared the replacement grant")
+			}
+		})
 	}
 }

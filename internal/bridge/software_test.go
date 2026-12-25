@@ -572,3 +572,120 @@ func TestSoftwareListShowsLatestCompatibleVersionAndLocalUpdateStatus(t *testing
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSoftwareCatalogPropagatesUpstreamAuthErrors(t *testing.T) {
+	cases := []struct {
+		name           string
+		method         string
+		path           string
+		upstreamStatus int
+		wantStatus     int
+		wantCode       string
+	}{
+		{
+			name:           "list preserves 401 unauthorized",
+			method:         http.MethodGet,
+			path:           "/app/v1/software",
+			upstreamStatus: http.StatusUnauthorized,
+			wantStatus:     http.StatusUnauthorized,
+			wantCode:       "unauthorized",
+		},
+		{
+			name:           "list preserves 403 forbidden",
+			method:         http.MethodGet,
+			path:           "/app/v1/software",
+			upstreamStatus: http.StatusForbidden,
+			wantStatus:     http.StatusForbidden,
+			wantCode:       "forbidden",
+		},
+		{
+			name:           "install preserves 401 unauthorized",
+			method:         http.MethodPost,
+			path:           "/app/v1/software/0123456789abcdef0123456789abcdef/install",
+			upstreamStatus: http.StatusUnauthorized,
+			wantStatus:     http.StatusUnauthorized,
+			wantCode:       "unauthorized",
+		},
+		{
+			name:           "list maps 500 to 503 catalog_unavailable",
+			method:         http.MethodGet,
+			path:           "/app/v1/software",
+			upstreamStatus: http.StatusInternalServerError,
+			wantStatus:     http.StatusServiceUnavailable,
+			wantCode:       "catalog_unavailable",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.WriteHeader(tc.upstreamStatus)
+			}))
+			defer server.Close()
+
+			catalog, err := software.NewServerCatalog(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := authenticatedSoftwareTestHost(t, server.URL, nil)
+			library := newSoftwareLibrary(host, catalog)
+			runtimeAPI := &appRuntime{version: "0.1.0", software: library}
+
+			request := httptest.NewRequest(tc.method, tc.path, nil)
+			request.Header.Set("Authorization", "Bearer expired-token")
+			response := httptest.NewRecorder()
+			runtimeAPI.ServeHTTP(response, request)
+
+			if response.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", response.Code, tc.wantStatus, response.Body.String())
+			}
+			var payload struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload.Error.Code != tc.wantCode {
+				t.Fatalf("error.code = %q, want %q", payload.Error.Code, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestSoftwareCatalogListHonorsBlockedCredentialsAndPendingSwitch(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	catalog, err := software.NewServerCatalog(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := authenticatedSoftwareTestHost(t, server.URL, nil)
+	library := newSoftwareLibrary(host, catalog)
+	runtimeAPI := &appRuntime{version: "0.1.0", software: library}
+
+	host.credentialsBlocked.Store(true)
+	req := httptest.NewRequest(http.MethodGet, "/app/v1/software", nil)
+	req.Header.Set("Authorization", "Bearer old")
+	rec := httptest.NewRecorder()
+	runtimeAPI.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized || upstreamCalls.Load() != 0 {
+		t.Fatalf("blocked list status=%d upstream=%d", rec.Code, upstreamCalls.Load())
+	}
+
+	host.credentialsBlocked.Store(false)
+	target, _ := url.Parse("https://other.example")
+	host.pendingMu.Lock()
+	host.pending = target
+	host.pendingMu.Unlock()
+	rec = httptest.NewRecorder()
+	runtimeAPI.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || upstreamCalls.Load() != 0 {
+		t.Fatalf("pending switch list status=%d upstream=%d", rec.Code, upstreamCalls.Load())
+	}
+}

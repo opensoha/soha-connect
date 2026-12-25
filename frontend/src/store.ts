@@ -1,11 +1,11 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { invalidateServerRequests, setAccessToken } from '@/api'
+import { DEFAULT_SHORTCUTS, sanitizeShortcuts, type ShortcutConfig } from '@/shortcuts'
 import type { Bootstrap, ConnectionCheck, HostState, Principal, Session, UserProfile } from '@/types'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type LocaleCode = 'zh_CN' | 'en_US'
-export type PortalCardSize = 'standard' | 'compact'
 
 export interface VPNRecoveryPlan {
   scope: string
@@ -28,16 +28,15 @@ interface AppState {
   bootstrap: Bootstrap | null
   themeMode: ThemeMode
   locale: LocaleCode
-  portalCardSize: PortalCardSize
+  shortcuts: ShortcutConfig
   setHost: (host: HostState) => void
   setConnection: (connection: ConnectionCheck) => void
   commitSession: (session: Session, bootstrap?: Bootstrap | null) => void
-  setBootstrap: (bootstrap: Bootstrap) => void
   updateProfileSummary: (profile: UserProfile) => void
   clearSession: () => void
   setThemeMode: (themeMode: ThemeMode) => void
   setLocale: (locale: LocaleCode) => void
-  setPortalCardSize: (portalCardSize: PortalCardSize) => void
+  setShortcuts: (patch: Partial<ShortcutConfig>) => void
 }
 
 export const useAppStore = create<AppState>()(
@@ -49,7 +48,7 @@ export const useAppStore = create<AppState>()(
       bootstrap: null,
       themeMode: 'system',
       locale: 'zh_CN',
-      portalCardSize: 'standard',
+      shortcuts: { ...DEFAULT_SHORTCUTS },
       vpnRecovery: null,
       setVPNRecovery: (vpnRecovery) => set({ vpnRecovery }),
       setHost: (host) => {
@@ -70,7 +69,6 @@ export const useAppStore = create<AppState>()(
         setAccessToken(session.accessToken)
         set({ session, bootstrap, ...(changedUser ? { vpnRecovery: null } : {}) })
       },
-      setBootstrap: (bootstrap) => set({ bootstrap }),
       updateProfileSummary: (profile) =>
         set((state) => {
           if (!state.session) return state
@@ -90,7 +88,10 @@ export const useAppStore = create<AppState>()(
       },
       setThemeMode: (themeMode) => set({ themeMode }),
       setLocale: (locale) => set({ locale }),
-      setPortalCardSize: (portalCardSize) => set({ portalCardSize }),
+      setShortcuts: (patch) =>
+        set((state) => ({
+          shortcuts: sanitizeShortcuts({ ...state.shortcuts, ...patch }),
+        })),
     }),
     {
       name: 'soha-app-preferences',
@@ -98,7 +99,7 @@ export const useAppStore = create<AppState>()(
       partialize: (state) => ({
         themeMode: state.themeMode,
         locale: state.locale,
-        portalCardSize: state.portalCardSize,
+        shortcuts: state.shortcuts,
       }),
       merge: (persisted, current) => {
         const preferences =
@@ -110,7 +111,7 @@ export const useAppStore = create<AppState>()(
               ? preferences.themeMode
               : 'system',
           locale: preferences.locale === 'en_US' ? 'en_US' : 'zh_CN',
-          portalCardSize: preferences.portalCardSize === 'compact' ? 'compact' : 'standard',
+          shortcuts: sanitizeShortcuts(preferences.shortcuts),
         }
       },
     },

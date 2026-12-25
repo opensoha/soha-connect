@@ -25,7 +25,7 @@ func ensureWindowsStateDirectory(path string) error {
 	return requireWindowsStateACL(path, true)
 }
 
-func requireWindowsStateACL(path string, directory bool) error {
+func verifyNoReparseOrUntrustedOwner(path string, directory bool) error {
 	for component := path; ; component = filepath.Dir(component) {
 		wide, err := windows.UTF16PtrFromString(component)
 		if err != nil {
@@ -44,6 +44,23 @@ func requireWindowsStateACL(path string, directory bool) error {
 		if filepath.Dir(component) == component {
 			break
 		}
+	}
+	descriptor, err := windows.GetNamedSecurityInfo(
+		path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION,
+	)
+	if err != nil {
+		return err
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil || owner == nil || (!owner.IsWellKnown(windows.WinLocalSystemSid) && !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)) {
+		return errors.New("the Windows state owner is not LocalSystem or Administrators")
+	}
+	return nil
+}
+
+func requireWindowsStateACL(path string, directory bool) error {
+	if err := verifyNoReparseOrUntrustedOwner(path, directory); err != nil {
+		return err
 	}
 	descriptor, err := windows.GetNamedSecurityInfo(
 		path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION,
@@ -129,10 +146,7 @@ func writeWindowsProtectedFile(path string, data []byte, overwrite bool) error {
 	}
 	tmp := file.Name()
 	defer func() { _ = os.Remove(tmp) }()
-	if err := secureSecretFile(tmp, nil); err != nil {
-		return errors.Join(err, file.Close())
-	}
-	if err := requireWindowsStateACL(tmp, false); err != nil {
+	if err := applyWindowsStateDACL(tmp, windows.NO_INHERITANCE, false); err != nil {
 		return errors.Join(err, file.Close())
 	}
 	if _, err := file.Write(data); err != nil {

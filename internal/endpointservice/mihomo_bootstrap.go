@@ -80,6 +80,9 @@ func prepareMihomoBootstrap(ctx context.Context, configuration *MihomoConfigurat
 		if strings.HasPrefix(name, "soha-owned-outbound-") || !validMihomoName(name) || seen[name] || name == configuration.SelectorGroup || reservedMihomoName(name) && (configuration.SourceType != "manual_node" || name != mihomoManualProxyName) {
 			return errors.New("subscription node identity is unsafe")
 		}
+		if err := validateMihomoNodeBools(node); err != nil {
+			return err
+		}
 		seen[name] = true
 		configuration.GuardUDPExplicit[name] = node["udp"] == true
 		if node["type"] == "socks5" {
@@ -141,6 +144,17 @@ func fetchMihomoSubscription(ctx context.Context, rawURL string, protection *Mih
 	return raw, nil
 }
 
+func validateMihomoNodeBools(node map[string]any) error {
+	for _, key := range []string{"skip-cert-verify", "udp", "tls", "reduce-rtt", "fast-open", "udp-over-tcp", "udp-over-stream"} {
+		if value, exists := node[key]; exists {
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("subscription node %s must be a boolean", key)
+			}
+		}
+	}
+	return nil
+}
+
 func pinMihomoNode(ctx context.Context, node map[string]any, protection *MihomoProtection, egress ...guardedEgress) error {
 	kind, _ := node["type"].(string)
 	if !slices.Contains([]string{"http", "socks5", "ss", "ssr", "snell", "vmess", "vless", "trojan", "hysteria", "hysteria2", "tuic", "anytls"}, kind) {
@@ -155,7 +169,10 @@ func pinMihomoNode(ctx context.Context, node map[string]any, protection *MihomoP
 			return errors.New("subscription node contains an unmanaged option")
 		}
 	}
-	if node["skip-cert-verify"] == true {
+	if err := validateMihomoNodeBools(node); err != nil {
+		return err
+	}
+	if v, exists := node["skip-cert-verify"]; exists && v != false {
 		return errors.New("subscription cannot disable TLS verification")
 	}
 	host, ok := node["server"].(string)

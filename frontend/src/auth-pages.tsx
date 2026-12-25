@@ -1,22 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   CloudServerOutlined,
-  LockOutlined,
-  SafetyCertificateOutlined,
-  UserOutlined,
+  CopyOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons'
 import { Alert, App, Button, Form, Input, Spin } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import {
-  ApiError,
-  getAuthProviders,
+  cancelDeviceLogin,
   getBootstrap,
-  getLoginOptions,
-  loginWithPassword,
-  loginWithProvider,
+  loginWithSohaWeb,
+  pollDeviceLogin,
+  startDeviceLogin,
+  type DeviceLoginStart,
 } from '@/api'
-import { applyBranding, resolveBranding } from '@/branding'
 import { WindowDragStrip } from '@/components/window-controls'
 import { useText } from '@/i18n'
 import {
@@ -25,13 +23,14 @@ import {
   configureServer,
   getHostState,
   macNetworkService,
+  openBrowserURL,
   prepareServerSwitch,
   resetServerConfiguration,
   retryHostedAllocation,
 } from '@/native/host'
 import { connectionMessage, readableError, recoverHostAfterSwitch } from '@/pages'
 import { useAppStore } from '@/store'
-import type { AuthProvider, ConnectionCheck } from '@/types'
+import type { ConnectionCheck } from '@/types'
 
 export function MacNetworkAuthorization({
   allowDisable = false,
@@ -226,16 +225,15 @@ export function ConnectionPage() {
     <div className="auth-screen connection-screen" data-platform={host?.app.platform}>
       <WindowDragStrip />
       <main className="auth-main connection-main">
-        <section className="auth-panel connection-panel soha-solid-surface">
-          <div className="auth-brand-row">
-            <img alt="" aria-hidden="true" className="brand-mark" src="/logo.svg" />
-            <strong>{text.appName}</strong>
+        <section className="auth-panel connection-panel">
+          <div className="auth-brand-hero">
+            <div className="auth-brand-tile">
+              <CloudServerOutlined className="connection-icon" />
+            </div>
+            <strong className="auth-brand-kicker">{text.appName}</strong>
           </div>
-          <div className="auth-heading">
-            <CloudServerOutlined className="connection-icon" />
-            <h1>{text.connectTitle}</h1>
-            <p>{text.connectDescription}</p>
-          </div>
+          <h1>{text.connectTitle}</h1>
+          <p className="auth-subtitle">{text.connectDescription}</p>
           {connectionCopy ? (
             <Alert
               description={connectionCopy.description}
@@ -246,6 +244,7 @@ export function ConnectionPage() {
           ) : null}
           {localError ? <Alert showIcon title={localError} type="error" /> : null}
           <Form
+            className="connection-form"
             form={form}
             layout="vertical"
             onFinish={connect}
@@ -261,14 +260,20 @@ export function ConnectionPage() {
                 autoComplete="url"
                 autoCorrect="off"
                 disabled={host?.managedByEnvironment}
-                placeholder="https://soha.example.com"
+                placeholder="https://cloud.opensoha.com"
                 spellCheck={false}
               />
             </Form.Item>
             {host?.managedByEnvironment ? (
               <p className="field-note">{text.managedAddress}</p>
             ) : null}
-            <Button block htmlType="submit" loading={pending} type="primary">
+            <Button
+              block
+              className="soha-login-primary-btn"
+              htmlType="submit"
+              loading={pending}
+              type="primary"
+            >
               {connection && connection.status !== 'unconfigured'
                 ? text.retry
                 : text.connect}
@@ -296,10 +301,17 @@ export function LoginPage() {
   const navigate = useNavigate()
   const { message } = App.useApp()
   const text = useText()
-  const [pending, setPending] = useState(false)
-  const [providerPending, setProviderPending] = useState<AuthProvider | null>(null)
-  const authAttemptPending = useRef(false)
-  const providerController = useRef<AbortController | null>(null)
+  const [pkcePending, setPkcePending] = useState(false)
+  const [deviceWaiting, setDeviceWaiting] = useState<DeviceLoginStart | null>(null)
+  const [deviceStarting, setDeviceStarting] = useState(false)
+  const [retryingConnection, setRetryingConnection] = useState(false)
+  const pkceController = useRef<AbortController | null>(null)
+  const deviceBootstrapController = useRef<AbortController | null>(null)
+  const deviceCancellation = useRef<Promise<void> | null>(null)
+  const devicePollTimer = useRef<number | null>(null)
+  const devicePollToken = useRef(0)
+  const activeDeviceGrantRef = useRef<string | null>(null)
+  const mountedRef = useRef(true)
   const host = useAppStore((state) => state.host)
   const connection = useAppStore((state) => state.connection)
   const setHost = useAppStore((state) => state.setHost)
@@ -308,79 +320,199 @@ export function LoginPage() {
   const hostedUnassigned =
     host?.configurationSource === 'hosted' &&
     host.hostedAllocation?.status !== 'resolved'
-  const optionsQuery = useQuery({
-    queryKey: ['auth', 'login-options', host?.serverUrl],
-    queryFn: getLoginOptions,
-    enabled: !hostedUnassigned,
-  })
-  const providersQuery = useQuery({
-    queryKey: ['auth', 'providers', host?.serverUrl],
-    queryFn: getAuthProviders,
-    enabled: !hostedUnassigned,
-  })
-  const options = optionsQuery.data
-  const providers = (providersQuery.data || []).filter(
-    (provider) =>
-      provider.enabled &&
-      provider.type !== 'password' &&
-      typeof provider.id === 'string' &&
-      provider.id,
-  )
-  const passwordEnabled = options?.localPasswordLoginEnabled !== false
-  const branding = resolveBranding(options?.branding, text.appName)
+  const stopDevicePolling = () => {
+    devicePollToken.current += 1
+    deviceBootstrapController.current?.abort()
+    deviceBootstrapController.current = null
+    if (devicePollTimer.current !== null) {
+      window.clearTimeout(devicePollTimer.current)
+      devicePollTimer.current = null
+    }
+  }
 
   useEffect(() => {
-    if (options?.branding) applyBranding(options.branding)
-  }, [options?.branding])
-
-  useEffect(() => () => providerController.current?.abort(), [])
-
-  const login = async (values: { login: string; password: string }) => {
-    try {
-      const session = await loginWithPassword(values.login, values.password)
-      const bootstrap = await getBootstrap()
-      commitSession(session, bootstrap)
-      applyBranding(bootstrap.branding)
-      navigate('/home', { replace: true })
-    } catch (error) {
-      const isCredentialError =
-        error instanceof ApiError && (error.status === 401 || error.status === 403)
-      message.error(
-        isCredentialError ? text.loginFailed : readableError(error, text),
-      )
-    } finally {
-      authAttemptPending.current = false
-      setPending(false)
-    }
-  }
-
-  const loginProvider = async (provider: AuthProvider) => {
-    if (!provider.id || authAttemptPending.current) return
-    authAttemptPending.current = true
-    const controller = new AbortController()
-    providerController.current = controller
-    setProviderPending(provider)
-    try {
-      const session = await loginWithProvider(provider.id, controller.signal)
-      const bootstrap = await getBootstrap()
-      commitSession(session, bootstrap)
-      applyBranding(bootstrap.branding)
-      navigate('/home', { replace: true })
-    } catch (error) {
-      if (!controller.signal.aborted) message.error(readableError(error, text))
-    } finally {
-      if (providerController.current === controller) {
-        providerController.current = null
-        setProviderPending(null)
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      pkceController.current?.abort()
+      stopDevicePolling()
+      if (activeDeviceGrantRef.current && !deviceCancellation.current) {
+        const grantId = activeDeviceGrantRef.current
+        activeDeviceGrantRef.current = null
+        void cancelDeviceLogin(grantId).catch(() => undefined)
       }
-      authAttemptPending.current = false
+    }
+  }, [])
+
+  const loginSohaWeb = async () => {
+    if (pkceController.current || deviceWaiting || deviceStarting) return
+    const controller = new AbortController()
+    pkceController.current = controller
+    setPkcePending(true)
+    try {
+      const session = await loginWithSohaWeb(controller.signal)
+      if (!mountedRef.current || controller.signal.aborted) return
+      const bootstrap = await getBootstrap({ accessToken: session.accessToken, signal: controller.signal })
+      if (!mountedRef.current || controller.signal.aborted) return
+      commitSession(session, bootstrap)
+      navigate('/home', { replace: true })
+    } catch (error) {
+      if (mountedRef.current && !controller.signal.aborted) {
+        message.error(readableError(error, text))
+      }
+    } finally {
+      if (pkceController.current === controller) {
+        pkceController.current = null
+        if (mountedRef.current) {
+          setPkcePending(false)
+        }
+      }
     }
   }
 
-  const cancelProviderLogin = () => {
-    providerController.current?.abort()
-    providerController.current = null
-    setProviderPending(null)
+  const cancelPkceLogin = () => {
+    pkceController.current?.abort()
+    pkceController.current = null
+    setPkcePending(false)
+  }
+
+  const scheduleDevicePoll = (grant: DeviceLoginStart, token: number, delayMs: number) => {
+    if (!mountedRef.current || devicePollToken.current !== token) return
+    devicePollTimer.current = window.setTimeout(() => {
+      void (async () => {
+        if (deviceCancellation.current) await deviceCancellation.current
+        if (!mountedRef.current || devicePollToken.current !== token) return
+        try {
+          const result = await pollDeviceLogin(grant.grantId).finally(() => deviceCancellation.current)
+          if (!mountedRef.current || devicePollToken.current !== token) return
+          if (result.status === 'authenticated') {
+            activeDeviceGrantRef.current = null
+            setDeviceStarting(true)
+            const controller = new AbortController()
+            deviceBootstrapController.current = controller
+            const bootstrap = await getBootstrap({ accessToken: result.session.accessToken, signal: controller.signal })
+            if (!mountedRef.current || devicePollToken.current !== token) return
+            deviceBootstrapController.current = null
+            stopDevicePolling()
+            setDeviceStarting(false)
+            setDeviceWaiting(null)
+            commitSession(result.session, bootstrap)
+            navigate('/home', { replace: true })
+            return
+          }
+          if (result.status === 'error') {
+            activeDeviceGrantRef.current = null
+            stopDevicePolling()
+            setDeviceWaiting(null)
+            let errMsg = result.message || text.loginFailed
+            switch (result.code) {
+              case 'expired_token':
+                errMsg = text.deviceCodeExpired
+                break
+              case 'device_authorization_denied':
+                errMsg = text.deviceCodeDenied
+                break
+              case 'device_authorization_cancelled':
+              case 'device_authorization_closed':
+              case 'device_already_claimed':
+                errMsg = text.deviceCodeClosed
+                break
+            }
+            message.error(errMsg)
+            return
+          }
+          const nextDelay = Math.max(result.retryAfter || grant.interval || 2, 1) * 1000
+          scheduleDevicePoll(grant, token, nextDelay)
+        } catch (error) {
+          if (!mountedRef.current || devicePollToken.current !== token) return
+          activeDeviceGrantRef.current = null
+          stopDevicePolling()
+          setDeviceStarting(false)
+          setDeviceWaiting(null)
+          message.error(readableError(error, text))
+        }
+      })()
+    }, delayMs)
+  }
+
+  const startDeviceCodeLogin = async () => {
+    if (deviceStarting || deviceWaiting) return
+    if (pkceController.current) {
+      cancelPkceLogin()
+    }
+    setDeviceStarting(true)
+    try {
+      const started = await startDeviceLogin()
+      if (!mountedRef.current) {
+        void cancelDeviceLogin(started.grantId).catch(() => undefined)
+        return
+      }
+      activeDeviceGrantRef.current = started.grantId
+      setDeviceWaiting(started)
+      const token = devicePollToken.current + 1
+      devicePollToken.current = token
+      const initialDelay = Math.max(started.interval || 2, 1) * 1000
+      scheduleDevicePoll(started, token, initialDelay)
+    } catch (error) {
+      if (mountedRef.current) {
+        message.error(readableError(error, text))
+      }
+    } finally {
+      if (mountedRef.current) {
+        setDeviceStarting(false)
+      }
+    }
+  }
+
+  const cancelDeviceCodeLogin = () => {
+    const grantId = activeDeviceGrantRef.current
+    if (!grantId || deviceCancellation.current) return
+    setDeviceStarting(true)
+    const cancellation = cancelDeviceLogin(grantId)
+      .then(({ ok }) => {
+        if (!ok || !mountedRef.current || activeDeviceGrantRef.current !== grantId) return
+        activeDeviceGrantRef.current = null
+        stopDevicePolling()
+        setDeviceWaiting(null)
+      })
+      .catch((error) => {
+        if (mountedRef.current) message.error(readableError(error, text))
+      })
+      .finally(() => {
+        deviceCancellation.current = null
+        if (mountedRef.current) setDeviceStarting(false)
+      })
+    deviceCancellation.current = cancellation
+  }
+
+  const copyVerificationLink = async () => {
+    if (!deviceWaiting?.verificationUri) return
+    try {
+      await navigator.clipboard.writeText(deviceWaiting.verificationUri)
+      message.success(text.verificationLinkCopied)
+    } catch {
+      message.info(deviceWaiting.verificationUri)
+    }
+  }
+
+  const retryServerConnection = async (serverUrl = host?.serverUrl) => {
+    if (!serverUrl || retryingConnection) return
+    setRetryingConnection(true)
+    setConnection({ status: 'checking', serverUrl })
+    try {
+      const checked = await checkServer(serverUrl)
+      if (mountedRef.current) {
+        setConnection(checked)
+      }
+    } catch {
+      if (mountedRef.current) {
+        setConnection({ status: 'offline', serverUrl, code: 'host_unavailable' })
+      }
+    } finally {
+      if (mountedRef.current) {
+        setRetryingConnection(false)
+      }
+    }
   }
 
   const { mutate: retryLoginAllocation, isPending: allocationPending } = useMutation({
@@ -388,7 +520,7 @@ export function LoginPage() {
     onSuccess: (nextHost) => {
       setHost(nextHost)
       if (nextHost.hostedAllocation?.status === 'resolved') {
-        setConnection({ status: 'checking', serverUrl: nextHost.serverUrl })
+        void retryServerConnection(nextHost.serverUrl)
       }
     },
     onError: (error) => message.error(readableError(error, text)),
@@ -400,62 +532,77 @@ export function LoginPage() {
     }
   }, [hostedUnassigned, host?.hostedAllocation?.status, retryLoginAllocation])
 
-  const loginOptionsUnavailable = optionsQuery.isError || providersQuery.isError
   const loginConnectionStatus = hostedUnassigned
     ? 'unconfigured'
-    : loginOptionsUnavailable
-      ? 'offline'
-      : connection?.status ?? 'checking'
+    : connection?.status ?? 'checking'
   const connectionCopy =
     connection &&
     connection.status !== 'online' &&
     connection.status !== 'checking'
       ? connectionMessage(connection, text)
       : null
+  const isWaiting = pkcePending || Boolean(deviceWaiting)
 
   return (
     <div className="auth-screen login-screen" data-platform={host?.app.platform}>
       <WindowDragStrip />
       <main className="auth-main login-main">
-        <section className="auth-panel login-panel soha-solid-surface">
-          <div className="auth-brand-row">
-            {branding.loginLogoUrl ? (
-              <img alt="" className="login-logo" src={branding.loginLogoUrl} />
-            ) : (
-              <>
-                <img alt="" aria-hidden="true" className="brand-mark" src="/logo.svg" />
-                <strong>{branding.appTitle}</strong>
-              </>
-            )}
+        <section className="auth-panel login-panel">
+          <div className="auth-brand-hero">
+            <div className="auth-brand-tile">
+              <img
+                alt=""
+                aria-hidden="true"
+                className="auth-brand-tile__mark"
+                src="/logo.svg"
+              />
+            </div>
           </div>
-          <h1>{providerPending ? text.organizationLoginWaiting : text.loginTitle}</h1>
-          <p>
-            {providerPending
-              ? providerPending.name
-              : branding.slogan || text.loginDescription}
+          <h1>
+            {pkcePending
+              ? text.sohaWebLoginWaiting
+              : deviceWaiting
+                ? text.deviceCodeTitle
+                : text.loginTitle}
+          </h1>
+          <p className="auth-subtitle">
+            {pkcePending
+              ? text.sohaWebLoginHelp
+              : deviceWaiting
+                ? text.deviceCodeHelp
+                : text.loginDescription}
           </p>
           <div className={`login-server connection-indicator ${loginConnectionStatus}`}>
-            <i />{' '}
-            {hostedUnassigned ? text.hostedAllocationUnassigned : host?.serverUrl}
+            <span className="login-server__endpoint">
+              <i />
+              <span className="login-server__url">
+                {hostedUnassigned ? text.hostedAllocationUnassigned : host?.serverUrl}
+              </span>
+            </span>
+            <Button
+              className="login-server__action"
+              disabled={isWaiting || deviceStarting}
+              onClick={() => navigate('/connect')}
+              size="small"
+              type="link"
+            >
+              {text.backToConnection}
+            </Button>
           </div>
-          {!hostedUnassigned && (connectionCopy || loginOptionsUnavailable) ? (
+          {!hostedUnassigned && connectionCopy ? (
             <Alert
               action={
                 <Button
-                  onClick={() =>
-                    void Promise.all([
-                      optionsQuery.refetch(),
-                      providersQuery.refetch(),
-                    ])
-                  }
+                  loading={retryingConnection}
+                  onClick={() => void retryServerConnection()}
                   size="small"
                 >
                   {text.retry}
                 </Button>
               }
-              description={connectionCopy?.description || text.offlineHelp}
+              description={connectionCopy.description}
               showIcon
-              title={connectionCopy?.title || text.offlineTitle}
+              title={connectionCopy.title}
               type="warning"
             />
           ) : null}
@@ -482,91 +629,65 @@ export function LoginPage() {
           {hostedUnassigned && host?.app.platform === 'linux' ? (
             <Alert title={text.networkLinuxServiceSetup} type="info" />
           ) : null}
-          {providerPending ? (
+          {pkcePending ? (
             <div aria-live="polite" className="provider-waiting" role="status">
               <Spin size="large" />
-              <span>{text.organizationLoginHelp}</span>
-              <Button onClick={cancelProviderLogin}>{text.cancel}</Button>
+              <div className="waiting-actions">
+                <Button onClick={() => void startDeviceCodeLogin()}>
+                  {text.switchToDeviceCode}
+                </Button>
+                <Button onClick={cancelPkceLogin} type="text">
+                  {text.cancel}
+                </Button>
+              </div>
+            </div>
+          ) : deviceWaiting ? (
+            <div aria-live="polite" className="provider-waiting" role="status">
+              <div className="device-code-card">
+                <span className="device-code-value">{deviceWaiting.userCode}</span>
+              </div>
+              <div className="waiting-actions">
+                <Button
+                  icon={<CopyOutlined />}
+                  onClick={() => void copyVerificationLink()}
+                  size="small"
+                >
+                  {text.copyVerificationLink}
+                </Button>
+                <Button
+                  icon={<ReloadOutlined />}
+                  onClick={() => void openBrowserURL(deviceWaiting.verificationUri).catch(() => undefined)}
+                  size="small"
+                >
+                  {text.reopenBrowser}
+                </Button>
+                <Button disabled={deviceStarting} onClick={cancelDeviceCodeLogin} size="small" type="text">
+                  {text.cancel}
+                </Button>
+              </div>
             </div>
           ) : (
-            <>
-              {!passwordEnabled ? (
-                <Alert showIcon title={text.passwordDisabled} type="info" />
-              ) : null}
-              {passwordEnabled ? (
-                <Form
-                  layout="vertical"
-                  onFinish={login}
-                  onFinishFailed={() => {
-                    authAttemptPending.current = false
-                    setPending(false)
-                  }}
-                  onSubmitCapture={(event) => {
-                    if (authAttemptPending.current) {
-                      event.preventDefault()
-                      return
-                    }
-                    authAttemptPending.current = true
-                    setPending(true)
-                  }}
-                  requiredMark={false}
-                >
-                  <Form.Item
-                    label={text.username}
-                    name="login"
-                    rules={[{ required: true, message: text.username }]}
-                  >
-                    <Input autoComplete="username" prefix={<UserOutlined />} />
-                  </Form.Item>
-                  <Form.Item
-                    label={text.password}
-                    name="password"
-                    rules={[{ required: true, message: text.password }]}
-                  >
-                    <Input.Password
-                      autoComplete="current-password"
-                      prefix={<LockOutlined />}
-                    />
-                  </Form.Item>
-                  <Button
-                    block
-                    htmlType="submit"
-                    loading={pending}
-                    type="primary"
-                  >
-                    {text.signIn}
-                  </Button>
-                </Form>
-              ) : null}
-              {providers.length ? (
-                <div
-                  aria-label={text.organizationLogin}
-                  className="provider-list"
-                >
-                  <span>{text.organizationLogin}</span>
-                  {providers.map((provider) => (
-                    <Button
-                      block
-                      disabled={pending}
-                      icon={<SafetyCertificateOutlined />}
-                      key={provider.id}
-                      onClick={() => void loginProvider(provider)}
-                    >
-                      {provider.name}
-                    </Button>
-                  ))}
-                </div>
-              ) : null}
+            <div className="auth-actions">
               <Button
                 block
-                className="auth-switch-link"
-                disabled={pending}
-                onClick={() => navigate('/connect')}
-                type="link"
+                className="soha-login-primary-btn"
+                disabled={hostedUnassigned || deviceStarting}
+                onClick={() => void loginSohaWeb()}
+                type="primary"
               >
-                {text.backToConnection}
+                {text.loginWithSoha}
               </Button>
-            </>
+              <Button
+                block
+                className="auth-fallback-btn"
+                disabled={hostedUnassigned}
+                loading={deviceStarting}
+                onClick={() => void startDeviceCodeLogin()}
+                type="text"
+              >
+                {text.useDeviceCodeLogin}
+              </Button>
+            </div>
           )}
         </section>
       </main>

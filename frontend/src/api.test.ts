@@ -2,21 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
   buildWebPortalPathURL,
-  buildWebSpaceURL,
   changePassword,
-  createNetworkAccessGrant,
   createVPNIntent,
   vpnIntentValid,
   getBootstrap,
   getAnnouncementInbox,
   getNetworkAdmissionChoices,
-  getNetworkConnectionOptions,
   getPortalApplication,
   getPortalBootstrap,
   launchPortalApplication,
   loginWithProvider,
-  loginWithPassword,
   logoutServer,
+  pollDeviceLogin,
   registerEndpointDevice,
   requestResponse,
   setAccessToken,
@@ -111,6 +108,50 @@ describe('API transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['pkce', 'device'] as const)('isolates the %s login exchange and a canceled bootstrap from the active token', async (method) => {
+    const login = { user: principal, tokens: { accessToken: 'attempt-token' } }
+    const bootstrap = { user: principal, currentUser: principal }
+    let complete!: (response: Response) => void
+    const fetchMock = vi.fn((path: string, init: RequestInit) => {
+      const bearer = new Headers(init.headers).get('Authorization')
+      switch (path) {
+        case '/app/v1/auth/desktop/start':
+          return Promise.resolve(jsonResponse({ data: login }))
+        case '/app/v1/auth/device/poll':
+          return Promise.resolve(jsonResponse({ data: { status: 'authenticated', session: login } }))
+        case '/api/v1/auth/bootstrap':
+          if (bearer === 'Bearer attempt-token') {
+            return new Promise<Response>((resolve) => { complete = resolve })
+          }
+          return Promise.resolve(jsonResponse({ data: bootstrap }))
+        default:
+          throw new Error(`Unexpected request: ${path}`)
+      }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    setAccessToken('active-token')
+    const controller = new AbortController()
+    const result = method === 'pkce'
+      ? await loginWithProvider('soha', controller.signal)
+      : await pollDeviceLogin('grant-1').then((poll) => {
+          if (poll.status !== 'authenticated') throw new Error('Device poll was not authenticated')
+          return poll.session
+        })
+    await getBootstrap()
+    expect(new Headers(fetchMock.mock.calls[1][1].headers).get('Authorization')).toBe('Bearer active-token')
+
+    const pending = getBootstrap({ accessToken: result.accessToken, signal: controller.signal })
+    const canceled = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(new Headers(fetchMock.mock.calls[2][1].headers).get('Authorization')).toBe('Bearer attempt-token')
+    controller.abort()
+    expect(fetchMock.mock.calls[2][1].signal?.aborted).toBe(true)
+    setAccessToken('new-token')
+    complete(jsonResponse({ error: { code: 'unauthorized', message: 'Unauthorized' } }, 401))
+    await canceled
+    await getBootstrap()
+    expect(new Headers(fetchMock.mock.calls[3][1].headers).get('Authorization')).toBe('Bearer new-token')
+  })
+
   it('cancels an already-open stream when the server session changes', async () => {
     let input!: ReadableStreamDefaultController<Uint8Array>
     const canceled = vi.fn()
@@ -162,31 +203,6 @@ describe('API transport', () => {
     await result
     expect(listener).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledTimes(2)
-  })
-
-  it('sends password login JSON through the Wails body header', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
-      data: {
-        user: principal,
-        tokens: {
-          accessToken: 'password-access',
-          refreshToken: 'http-only-refresh',
-          tokenType: 'Bearer',
-          expiresIn: 300,
-          expiresAt: '2026-08-20T00:00:00Z',
-        },
-      },
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(loginWithPassword('opensoha', 'secret-password')).resolves.toMatchObject({
-      accessToken: 'password-access',
-    })
-
-    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(path).toBe('/api/v1/auth/login')
-    expect(decodedRequestBody(init)).toBe('{"login":"opensoha","password":"secret-password"}')
-    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
   })
 
   it('registers the local endpoint with the authenticated session', async () => {
@@ -254,9 +270,9 @@ describe('API transport', () => {
     vi.stubGlobal('fetch', fetchMock)
     setAccessToken('device-access')
 
-    await expect(getNetworkConnectionOptions('endpoint-mac-1')).resolves.toHaveLength(2)
+    await expect(getNetworkAdmissionChoices('endpoint-mac-1')).resolves.toMatchObject({ items: expect.any(Array) })
     const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(path).toBe('/api/v1/network-access/connection-options?deviceId=endpoint-mac-1')
+    expect(path).toBe('/api/v1/network-access/connection-options?deviceId=endpoint-mac-1&includeBootstrap=true&includeNasSession=true')
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer device-access')
   })
 
@@ -301,26 +317,28 @@ describe('API transport', () => {
     await expect(getNetworkAdmissionChoices('endpoint-mac-1')).rejects.toBeInstanceOf(ApiError)
   })
 
-  it('keeps password login JSON in the standard HTTP request body', async () => {
+  it('keeps profile update JSON in the standard HTTP request body', async () => {
     vi.stubGlobal('location', new URL('http://127.0.0.1:9245'))
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
       data: {
-        user: principal,
-        tokens: {
-          accessToken: 'password-access',
-          refreshToken: 'http-only-refresh',
-          tokenType: 'Bearer',
-          expiresIn: 300,
-          expiresAt: '2026-08-20T00:00:00Z',
-        },
+        userId: 'user-1',
+        username: 'admin',
+        displayName: 'Soha Admin',
+        email: 'admin@soha.local',
+        status: 'active',
+        roles: [],
+        teams: [],
+        projects: [],
+        tags: [],
+        identities: [],
       },
     }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await loginWithPassword('opensoha', 'secret-password')
+    await updateProfile({ displayName: 'Soha Admin', email: 'admin@soha.local' })
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(init.body).toBe('{"login":"opensoha","password":"secret-password"}')
+    expect(init.body).toBe('{"displayName":"Soha Admin","email":"admin@soha.local"}')
     expect(new Headers(init.headers).get(wailsRequestBodyHeader)).toBeNull()
   })
 
@@ -350,7 +368,6 @@ describe('API transport', () => {
             user: principal,
             currentUser: principal,
             permissionSnapshot: { permissionKeys: [] },
-            branding: {},
           },
         }))
       }
@@ -379,7 +396,7 @@ describe('API transport', () => {
     expect(refreshCalls).toBe(1)
     expect(listener).toHaveBeenCalledWith(
       { accessToken: 'new-token', user: { ...principal, permissionKeys: [] } },
-      { user: { ...principal, permissionKeys: [] }, currentUser: { ...principal, permissionKeys: [] }, permissionSnapshot: { permissionKeys: [] }, branding: {} },
+      { user: { ...principal, permissionKeys: [] }, currentUser: { ...principal, permissionKeys: [] }, permissionSnapshot: { permissionKeys: [] } },
     )
     expect(authorizations).toEqual([
       'Bearer old-token',
@@ -414,7 +431,7 @@ describe('API transport', () => {
         bootstrapCalls++
         expect(authorization).toBe('Bearer renewed-token')
         return Promise.resolve(jsonResponse({ data: {
-          user: principal, currentUser: principal, permissionSnapshot: { permissionKeys: [] }, branding: {},
+          user: principal, currentUser: principal, permissionSnapshot: { permissionKeys: [] },
         } }))
       }
       throw new Error(`unexpected request: ${path}`)
@@ -525,7 +542,6 @@ describe('API transport', () => {
             user: principal,
             currentUser: principal,
             permissionSnapshot: { permissionKeys: [] },
-            branding: {},
           },
         }))
       }
@@ -599,44 +615,6 @@ describe('API transport', () => {
 			.toBe('{"siteId":"site-1","networkSpaceId":"space-1","gatewayId":"gateway-b","mode":"internal_ztna","resourceIds":["resource-db"],"accessGrantId":"grant-1","accessGrantToken":"grant-token"}')
     expect(fetchMock.mock.calls[2]?.[0]).toBe('/app/v1/network/disconnect')
     expect(decodedRequestBody(fetchMock.mock.calls[2]?.[1] as RequestInit)).toBe('{}')
-  })
-
-  it('creates a short-lived network access grant through the authenticated management API', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
-      data: {
-        grant: {
-          id: 'grant-1',
-          subjectId: 'user-1',
-          deviceId: 'device-1',
-          siteId: 'site-1',
-          networkSpaceId: 'space-1',
-          mode: 'internal_ztna',
-          resourceIds: ['resource-db'],
-          policyVersion: 7,
-          status: 'issued',
-          createdBy: 'user-1',
-          createdAt: '2026-09-03T00:00:00Z',
-          expiresAt: '2026-09-03T00:05:00Z',
-        },
-        token: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-      },
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-    setAccessToken('access-token')
-
-    await expect(createNetworkAccessGrant({
-      deviceId: 'device-1',
-      siteId: 'site-1',
-      networkSpaceId: 'space-1',
-      mode: 'internal_ztna',
-      resourceIds: ['resource-db'],
-      ttlSeconds: 300,
-    })).resolves.toMatchObject({ token: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', grant: { id: 'grant-1' } })
-
-    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(path).toBe('/api/v1/network-access/access-grants')
-    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer access-token')
-    expect(decodedRequestBody(init)).toBe('{"deviceId":"device-1","siteId":"site-1","networkSpaceId":"space-1","mode":"internal_ztna","resourceIds":["resource-db"],"ttlSeconds":300}')
   })
 
   it('uses the authenticated profile, password, and logout contracts', async () => {
@@ -798,6 +776,112 @@ describe('API transport', () => {
     expect(new Headers(taskInit.headers).get('Authorization')).toBeNull()
   })
 
+  it('refreshes an expired access token and retries listSoftware once', async () => {
+    const listener = vi.fn()
+    setSessionListener(listener)
+    setAccessToken('stale-token')
+    const software = {
+      id: 'pkg-1',
+      name: 'Soha Agent',
+      publisher: 'OpenSoha',
+      version: '1.2.3',
+      size: 12_345,
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ data: { user: principal, tokens: { accessToken: 'fresh-token' } } }))
+      .mockResolvedValueOnce(jsonResponse({ data: { user: principal, currentUser: principal, permissionSnapshot: { permissionKeys: [] } } }))
+      .mockResolvedValueOnce(jsonResponse({ items: [software] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const listed = await listSoftware('stale-token')
+    expect(listed).toEqual({ items: [software] })
+    expect(listener).toHaveBeenCalledOnce()
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ accessToken: 'fresh-token' }),
+      expect.objectContaining({ user: expect.objectContaining({ userId: principal.userId }) }),
+    )
+    const [retryPath, retryInit] = fetchMock.mock.calls[3] as [string, RequestInit]
+    expect(retryPath).toBe('/app/v1/software')
+    expect(new Headers(retryInit.headers).get('Authorization')).toBe('Bearer fresh-token')
+  })
+
+  it('refreshes an expired access token and retries installSoftware once', async () => {
+    setSessionListener(vi.fn())
+    setAccessToken('stale-token')
+    const queued = {
+      id: 'task-1',
+      softwareId: 'pkg-1',
+      name: 'Soha Agent',
+      state: 'queued' as const,
+      progress: 0,
+      message: '等待下载',
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ data: { user: principal, tokens: { accessToken: 'fresh-token' } } }))
+      .mockResolvedValueOnce(jsonResponse({ data: { user: principal, currentUser: principal, permissionSnapshot: { permissionKeys: [] } } }))
+      .mockResolvedValueOnce(jsonResponse({ task: queued }, 202))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(installSoftware('pkg-1', 'stale-token')).resolves.toEqual({ task: queued })
+    const [retryPath, retryInit] = fetchMock.mock.calls[3] as [string, RequestInit]
+    expect(retryPath).toBe('/app/v1/software/pkg-1/install')
+    expect(retryInit.method).toBe('POST')
+    expect(new Headers(retryInit.headers).get('Authorization')).toBe('Bearer fresh-token')
+  })
+
+  it('clears the session and rejects with 401 HostError when refresh fails', async () => {
+    const listener = vi.fn()
+    setSessionListener(listener)
+    setAccessToken('stale-token')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: 'refresh expired' } }, 401))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(listSoftware('stale-token')).rejects.toMatchObject({ status: 401, code: 'unauthorized' })
+    expect(listener).toHaveBeenCalledOnce()
+    expect(listener).toHaveBeenCalledWith(null)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('falls through to single-flight refresh if a rotated token also gets 401', async () => {
+    const listener = vi.fn()
+    setSessionListener(listener)
+    setAccessToken('rotated-but-revoked')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'unauthorized', message: 'refresh expired' } }, 401))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(listSoftware('old-token')).rejects.toMatchObject({ status: 401, code: 'unauthorized' })
+    expect(new Headers((fetchMock.mock.calls[0] as [string, RequestInit])[1].headers).get('Authorization')).toBe('Bearer old-token')
+    expect(new Headers((fetchMock.mock.calls[1] as [string, RequestInit])[1].headers).get('Authorization')).toBe('Bearer rotated-but-revoked')
+    expect((fetchMock.mock.calls[2] as [string, RequestInit])[0]).toBe('/api/v1/auth/refresh')
+    expect(listener).toHaveBeenCalledOnce()
+    expect(listener).toHaveBeenCalledWith(null)
+  })
+
+  it('does not refresh software requests after session logout while in flight', async () => {
+    let complete!: (response: Response) => void
+    const listener = vi.fn()
+    setSessionListener(listener)
+    setAccessToken('stale-token')
+    const fetchMock = vi.fn().mockImplementation(() => new Promise<Response>((resolve) => { complete = resolve }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const pending = listSoftware('stale-token')
+    const result = expect(pending).rejects.toMatchObject({ status: 401, code: 'unauthorized' })
+    await vi.waitFor(() => expect(complete).toBeDefined())
+    setAccessToken(null)
+    complete(jsonResponse({ error: { code: 'unauthorized', message: '登录已过期，请重新登录' } }, 401))
+    await result
+    expect(listener).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('starts desktop provider login through the host and keeps only the access token', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
       data: {
@@ -903,16 +987,13 @@ describe('API transport', () => {
     })
   })
 
-  it('validates Web space and portal URLs against scheme and credential injection', () => {
-    expect(() => buildWebSpaceURL('https://admin:pass@soha.example.com')).toThrow()
-    expect(buildWebSpaceURL('https://soha.example.com')).toBe('https://soha.example.com/space/office')
-    expect(buildWebSpaceURL('http://127.0.0.1:8080')).toBe('http://127.0.0.1:8080/space/office')
-    expect(() => buildWebSpaceURL('javascript:alert(1)')).toThrow()
-    expect(() => buildWebSpaceURL('http://soha.example.com')).toThrow()
-
+  it('validates Web portal URLs against scheme and injection', () => {
     expect(buildWebPortalPathURL('https://soha.example.com', '/portal/security')).toBe(
       'https://soha.example.com/portal/security',
     )
+    expect(() => buildWebPortalPathURL('https://admin:pass@soha.example.com', '/portal/security')).toThrow()
+    expect(() => buildWebPortalPathURL('javascript:alert(1)', '/portal/security')).toThrow()
+    expect(() => buildWebPortalPathURL('http://soha.example.com', '/portal/security')).toThrow()
     expect(() => buildWebPortalPathURL('https://soha.example.com', '//evil.example.com/x')).toThrow()
     expect(() => buildWebPortalPathURL('https://soha.example.com', 'https://evil.example.com')).toThrow()
   })

@@ -1,4 +1,3 @@
-import { createContext } from 'react'
 import { theme, type ThemeConfig } from 'antd'
 
 export const LIGHT_PALETTE = {
@@ -127,5 +126,3 @@ export function buildAntdTheme(dark: boolean): ThemeConfig {
     },
   }
 }
-
-export const DarkModeContext = createContext(false)

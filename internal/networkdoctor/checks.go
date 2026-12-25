@@ -421,12 +421,6 @@ func (doctor *Doctor) checkWintunRuntime(ctx context.Context) CheckItem {
 			item.Summary += "; Wintun and mihomo hashes verified"
 		}
 	}
-	if componentWarning != "" && item.Status == CheckOK {
-		item.Status = CheckWarning
-		item.Code = "wintun_hash_unverified"
-		item.Summary = strings.TrimSuffix(item.Summary, "; "+componentWarning) + "; " + componentWarning
-		item.Remediation = "Repair or reinstall from the signed Soha package so the pinned component hashes can be verified."
-	}
 	return item
 }
 

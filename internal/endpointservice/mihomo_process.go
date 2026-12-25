@@ -346,20 +346,8 @@ func (p *mihomoProcess) start(ctx context.Context, payload string, health func(c
 	exited := make(chan struct{})
 	go func() {
 		_ = cmd.Wait()
-		releaseProcess()
 		close(exited)
-		p.mu.Lock()
-		p.cmd = nil
-		if p.status.State == "stopping" {
-			p.status.State = "stopped"
-		} else {
-			p.status.State = "exited"
-		}
-		p.status.PID = 0
-		_ = os.RemoveAll(directory)
-		release()
-		close(done)
-		p.mu.Unlock()
+		p.finishExit(directory, releaseProcess, release)
 	}()
 	healthCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -397,15 +385,33 @@ func (p *mihomoProcess) start(ctx context.Context, payload string, health func(c
 	}
 }
 
+func (p *mihomoProcess) finishExit(directory string, releaseProcess, releaseOwner func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	releaseProcess()
+	_ = os.RemoveAll(directory)
+	releaseOwner()
+	p.cmd = nil
+	p.kill = nil
+	if p.status.State == "stopping" {
+		p.status.State = "stopped"
+	} else {
+		p.status.State = "exited"
+	}
+	p.status.PID = 0
+	close(p.done)
+}
+
 func (p *mihomoProcess) stop(ctx context.Context) error {
 	p.mu.Lock()
-	if p.cmd == nil {
+	if p.cmd == nil || p.kill == nil {
 		p.mu.Unlock()
 		return nil
 	}
 	done := p.done
 	p.status.State = "stopping"
-	// Terminate only the process group/job created for this exact child.
+	// Terminate only the process group/job created for this exact child while holding p.mu
+	// so the reaper cannot release/close the job handle concurrently.
 	err := p.kill()
 	p.mu.Unlock()
 	if err != nil && !errors.Is(err, os.ErrProcessDone) {

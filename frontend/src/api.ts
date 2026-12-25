@@ -7,16 +7,11 @@ import type {
 import type {
   Announcement,
   AnnouncementInbox,
-  AuthProvider,
   Bootstrap,
-  Branding,
   EndpointDeviceRegistrationInput,
   IdentityApplication,
   LinkedIdentity,
-  LoginOptions,
   NasSessionObservation,
-  NetworkAccessGrantInput,
-  NetworkAccessGrantSecret,
   NetworkBootstrapOption,
   NetworkConnectionOption,
   NetworkConnectionOptions,
@@ -28,8 +23,14 @@ import type {
   UserProfile,
 } from "@/types";
 import {
+  HostError,
+  cancelDeviceAuth,
+  pollDeviceAuth,
+  setHostAuthRetry,
   startDesktopAuth,
+  startDeviceAuth,
   wailsRequestBodyHeader,
+  type DeviceAuthStartResponse,
 } from "@/native/host";
 
 export class ApiError extends Error {
@@ -80,26 +81,6 @@ export function setSessionListener(
   sessionListener = listener;
 }
 
-export async function loginWithPassword(
-  login: string,
-  password: string,
-): Promise<Session> {
-  const generation = sessionGeneration;
-  const payload = await request(
-    "/auth/login",
-    {
-      method: "POST",
-      body: JSON.stringify({ login, password }),
-    },
-    false,
-    false,
-  );
-  assertCurrentSession(generation);
-  const session = parseAuthSession(payload);
-  setAccessToken(session.accessToken);
-  return session;
-}
-
 export async function loginWithProvider(
   providerId: string,
   signal: AbortSignal,
@@ -109,8 +90,38 @@ export async function loginWithProvider(
     await startDesktopAuth(providerId, signal),
   );
   assertCurrentSession(generation);
-  setAccessToken(session.accessToken);
+  if (signal.aborted) throw new DOMException("Login canceled", "AbortError");
   return session;
+}
+
+export function loginWithSohaWeb(signal: AbortSignal): Promise<Session> {
+  return loginWithProvider("soha", signal);
+}
+
+export type DeviceLoginStart = DeviceAuthStartResponse;
+
+export type DeviceLoginPoll =
+  | { status: "pending"; retryAfter: number }
+  | { status: "authenticated"; session: Session }
+  | { status: "error"; code: string; message: string };
+
+export function startDeviceLogin(): Promise<DeviceLoginStart> {
+  return startDeviceAuth();
+}
+
+export async function pollDeviceLogin(grantId: string): Promise<DeviceLoginPoll> {
+  const generation = sessionGeneration;
+  const result = await pollDeviceAuth(grantId);
+  if (result.status !== "authenticated") {
+    return result;
+  }
+  const session = parseAuthSessionData(result.session);
+  assertCurrentSession(generation);
+  return { status: "authenticated", session };
+}
+
+export function cancelDeviceLogin(grantId: string): Promise<{ ok: boolean }> {
+  return cancelDeviceAuth(grantId);
 }
 
 export async function restoreSession(): Promise<Session | null> {
@@ -133,37 +144,17 @@ export async function restoreSession(): Promise<Session | null> {
   }
 }
 
-export async function getLoginOptions(): Promise<LoginOptions> {
-  const payload = await request("/auth/login-options", {}, false, false);
-  const data = envelopeData(payload);
-  if (
-    !isRecord(data) ||
-    !isRecord(data.verification) ||
-    typeof data.verification.sliderEnabled !== "boolean"
-  ) {
-    throw contractError();
-  }
-  return data as unknown as LoginOptions;
+type LoginBootstrapRequest = { accessToken: string; signal: AbortSignal };
+
+export async function getBootstrap(login?: LoginBootstrapRequest): Promise<Bootstrap> {
+  return readBootstrap(!login, login);
 }
 
-export async function getAuthProviders(): Promise<AuthProvider[]> {
-  const payload = await request("/auth/providers", {}, false, false);
-  if (!isRecord(payload)) throw contractError();
-  const providers = Array.isArray(payload.items)
-    ? payload.items
-    : Array.isArray(payload.data)
-      ? payload.data
-      : null;
-  if (!providers) throw contractError();
-  return providers.filter(isAuthProvider);
-}
-
-export async function getBootstrap(): Promise<Bootstrap> {
-  return readBootstrap(true);
-}
-
-async function readBootstrap(retryAfterRefresh: boolean): Promise<Bootstrap> {
-  const payload = await request("/auth/bootstrap", {}, true, retryAfterRefresh);
+async function readBootstrap(retryAfterRefresh: boolean, login?: LoginBootstrapRequest): Promise<Bootstrap> {
+  const init = login
+    ? { headers: { Authorization: `Bearer ${login.accessToken}` }, signal: login.signal }
+    : {};
+  const payload = await request("/auth/bootstrap", init, !login, retryAfterRefresh);
   const data = envelopeData(payload);
   if (
     !isRecord(data) ||
@@ -181,7 +172,6 @@ async function readBootstrap(retryAfterRefresh: boolean): Promise<Bootstrap> {
     permissionSnapshot: {
       permissionKeys: stringArray(snapshot.permissionKeys),
     },
-    branding: isRecord(data.branding) ? (data.branding as Branding) : {},
   };
 }
 
@@ -196,10 +186,6 @@ export function registerEndpointDevice(
       body: JSON.stringify(input),
     },
   ).then(() => undefined);
-}
-
-export async function getNetworkConnectionOptions(deviceId: string): Promise<NetworkConnectionOption[]> {
-  return (await readNetworkConnectionOptions(deviceId, false)).items;
 }
 
 export function getNetworkAdmissionChoices(deviceId: string): Promise<NetworkConnectionOptions> {
@@ -301,28 +287,6 @@ export function markAnnouncementRead(id: string): Promise<void> {
   }).then(() => undefined);
 }
 
-export async function createNetworkAccessGrant(
-  input: NetworkAccessGrantInput,
-): Promise<NetworkAccessGrantSecret> {
-  const data = envelopeData(
-    await request("/network-access/access-grants", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  );
-  if (
-    !isRecord(data) ||
-    !isRecord(data.grant) ||
-    typeof data.grant.id !== "string" ||
-    typeof data.token !== "string" ||
-    data.token.length < 32 ||
-    data.token.length > 256
-  ) {
-    throw contractError();
-  }
-  return { grant: { id: data.grant.id }, token: data.token };
-}
-
 export async function getPortalBootstrap({ cache, signal }: Pick<RequestInit, "cache" | "signal"> = {}): Promise<PortalBootstrap> {
   const data = envelopeData(await request("/portal/bootstrap", { cache, signal }));
   if (!isPortalBootstrap(data)) throw contractError();
@@ -406,10 +370,6 @@ export function buildWebPortalPathURL(serverURL: string, path: string): string {
     throw new ApiError(400, "invalid_web_path", "Invalid Soha web path");
   }
   return resolved.toString();
-}
-
-export function buildWebSpaceURL(serverURL: string): string {
-  return buildWebPortalPathURL(serverURL, "/space/office");
 }
 
 async function request(
@@ -574,6 +534,54 @@ function isWailsAssetTransport(): boolean {
   );
 }
 
+async function withHostAuthRetry<T>(
+  initialToken: string,
+  execute: (token: string) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const generation = sessionGeneration;
+  try {
+    const result = await execute(initialToken);
+    assertCurrentSession(generation);
+    return result;
+  } catch (error) {
+    if (
+      !(error instanceof HostError) ||
+      error.status !== 401 ||
+      signal?.aborted ||
+      generation !== sessionGeneration
+    ) {
+      throw error;
+    }
+    if (accessToken && accessToken !== initialToken) {
+      try {
+        const retried = await execute(accessToken);
+        assertCurrentSession(generation);
+        return retried;
+      } catch (retryError) {
+        if (
+          !(retryError instanceof HostError) ||
+          retryError.status !== 401 ||
+          signal?.aborted ||
+          generation !== sessionGeneration
+        ) {
+          throw retryError;
+        }
+      }
+    }
+    const session = await singleFlightRefresh();
+    if (session && !signal?.aborted) {
+      assertCurrentSession(generation);
+      const retried = await execute(session.accessToken);
+      assertCurrentSession(generation);
+      return retried;
+    }
+    throw error;
+  }
+}
+
+setHostAuthRetry(withHostAuthRetry);
+
 async function singleFlightRefresh(): Promise<Session | null> {
   if (!refreshInFlight) {
     const generation = sessionGeneration;
@@ -721,15 +729,6 @@ function normalizeIdentity(
 function envelopeData(payload: unknown): unknown {
   if (!isRecord(payload) || !("data" in payload)) throw contractError();
   return payload.data;
-}
-
-function isAuthProvider(value: unknown): value is AuthProvider {
-  return (
-    isRecord(value) &&
-    typeof value.type === "string" &&
-    typeof value.name === "string" &&
-    typeof value.enabled === "boolean"
-  );
 }
 
 function isPrincipal(value: unknown): value is Record<string, unknown> {

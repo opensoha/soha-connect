@@ -431,15 +431,6 @@ func (runtimeAPI *appRuntime) proxyCall(ctx context.Context, action string, inpu
 	}
 	return call(ctx, action, input, rules)
 }
-func (runtimeAPI *appRuntime) ProxyStatus(ctx context.Context) (endpointservice.ProxyWorkbench, error) {
-	return runtimeAPI.proxyCall(ctx, "proxy_status", nil, nil)
-}
-func (runtimeAPI *appRuntime) ProxyAction(ctx context.Context, input endpointservice.ProxyAction) (endpointservice.ProxyWorkbench, error) {
-	return runtimeAPI.proxyCall(ctx, "proxy_action", &input, nil)
-}
-func (runtimeAPI *appRuntime) ProxyRules(ctx context.Context, input api.NetworkProxyRulesInput) (endpointservice.ProxyWorkbench, error) {
-	return runtimeAPI.proxyCall(ctx, "proxy_rules", nil, &input)
-}
 func (runtimeAPI *appRuntime) handleProxy(w http.ResponseWriter, r *http.Request, action string) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
@@ -472,12 +463,6 @@ func (runtimeAPI *appRuntime) handleProxy(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, view)
 }
 
-func (runtimeAPI *appRuntime) GetLocalProxyInterception() (endpointservice.InterceptionStatus, error) {
-	return runtimeAPI.localInterception(context.Background(), nil)
-}
-func (runtimeAPI *appRuntime) SetLocalProxyInterception(intent endpointservice.InterceptionIntent) (endpointservice.InterceptionStatus, error) {
-	return runtimeAPI.localInterception(context.Background(), &intent)
-}
 func (runtimeAPI *appRuntime) localInterception(ctx context.Context, intent *endpointservice.InterceptionIntent) (endpointservice.InterceptionStatus, error) {
 	if runtimeAPI.networkDisabled {
 		return endpointservice.InterceptionStatus{}, errors.New("network control disabled")

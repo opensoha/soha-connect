@@ -30,5 +30,13 @@ func listenWindowsIPC(securityDescriptor string) (net.Listener, error) {
 }
 
 func dialIPC(ctx context.Context) (net.Conn, error) {
-	return winio.DialPipeContext(ctx, PipeName)
+	conn, err := winio.DialPipeContext(ctx, PipeName)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyHostedAliasPipeServer(conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { FolderOpenOutlined } from '@ant-design/icons'
 import { ConnectIcon } from '@/components/connect-icon'
-import { Alert, App, Button, Descriptions, Drawer, Form, Input, Modal, Segmented, Space, Tag } from 'antd'
+import { ShortcutRecorder } from '@/components/shortcut-recorder'
+import { Alert, App, Button, Descriptions, Drawer, Form, Input, Modal, Segmented, Space, Switch, Tag } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useText } from '@/i18n'
@@ -11,17 +12,20 @@ import {
   checkForUpdates,
   checkServer,
   configureServer,
+  getHostGlobalShortcut,
   getUpdateStatus,
   installUpdate,
   openBrowserURL,
   openLogDirectory,
   prepareServerSwitch,
   retryHostedAllocation,
+  setHostGlobalShortcut,
+  type HostGlobalShortcutState,
 } from '@/native/host'
+import { DEFAULT_SHORTCUTS } from '@/shortcuts'
 import { Page, SettingRow, connectionMessage, readableError, recoverHostAfterSwitch } from '@/pages'
 import {
   type LocaleCode,
-  type PortalCardSize,
   type ThemeMode,
   useAppStore,
 } from '@/store'
@@ -45,13 +49,77 @@ export function SettingsPage() {
   const session = useAppStore((state) => state.session)
   const themeMode = useAppStore((state) => state.themeMode)
   const locale = useAppStore((state) => state.locale)
-  const portalCardSize = useAppStore((state) => state.portalCardSize)
+  const shortcuts = useAppStore((state) => state.shortcuts)
   const setThemeMode = useAppStore((state) => state.setThemeMode)
   const setLocale = useAppStore((state) => state.setLocale)
-  const setPortalCardSize = useAppStore((state) => state.setPortalCardSize)
+  const setShortcuts = useAppStore((state) => state.setShortcuts)
   const setHost = useAppStore((state) => state.setHost)
   const setConnection = useAppStore((state) => state.setConnection)
   const clearSession = useAppStore((state) => state.clearSession)
+  const [globalShortcutState, setGlobalShortcutState] = useState<HostGlobalShortcutState | null>(null)
+  const [shortcutError, setShortcutError] = useState<string | null>(null)
+  const isMac = host?.app.platform === 'darwin'
+
+  useEffect(() => {
+    let active = true
+    void getHostGlobalShortcut()
+      .then((state) => {
+        if (active) setGlobalShortcutState(state)
+      })
+      .catch(() => {
+        if (active) setGlobalShortcutState(null)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const applyGlobalShortcut = async (nextAccelerator: string) => {
+    setShortcutError(null)
+    try {
+      const nextState = await setHostGlobalShortcut(nextAccelerator)
+      setGlobalShortcutState(nextState)
+      setShortcuts({ toggleWindow: nextAccelerator })
+    } catch {
+      setShortcutError(text.shortcutConflict)
+      message.error(text.shortcutConflict)
+      void getHostGlobalShortcut()
+        .then((state) => setGlobalShortcutState(state))
+        .catch(() => undefined)
+    }
+  }
+
+  const updateLocalShortcut = (field: 'commandPalette' | 'contextSearch', nextAccelerator: string) => {
+    const otherField = field === 'commandPalette' ? 'contextSearch' : 'commandPalette'
+    if (nextAccelerator && nextAccelerator === shortcuts[otherField]) {
+      setShortcutError(text.shortcutSameConflict)
+      message.warning(text.shortcutSameConflict)
+      return
+    }
+    setShortcutError(null)
+    setShortcuts({ [field]: nextAccelerator })
+  }
+
+  const handleResetShortcuts = async () => {
+    setShortcutError(null)
+    setShortcuts({
+      commandPalette: DEFAULT_SHORTCUTS.commandPalette,
+      contextSearch: DEFAULT_SHORTCUTS.contextSearch,
+      quickNavDigits: DEFAULT_SHORTCUTS.quickNavDigits,
+    })
+    if (globalShortcutState && !globalShortcutState.supported) return
+    try {
+      const nextState = await setHostGlobalShortcut(DEFAULT_SHORTCUTS.toggleWindow)
+      setGlobalShortcutState(nextState)
+      setShortcuts({ toggleWindow: DEFAULT_SHORTCUTS.toggleWindow })
+    } catch {
+      setShortcutError(text.shortcutConflict)
+      message.error(text.shortcutConflict)
+      void getHostGlobalShortcut()
+        .then((state) => setGlobalShortcutState(state))
+        .catch(() => undefined)
+    }
+  }
 
   useEffect(() => {
     if (searchParams.get('doctor') !== '1') return
@@ -206,18 +274,84 @@ export function SettingsPage() {
               value={locale}
             />
           </SettingRow>
-          <SettingRow label={text.portalCardSize}>
-            <Segmented
-              aria-label={text.portalCardSize}
-              onChange={(value) => setPortalCardSize(value as PortalCardSize)}
-              options={[
-                { label: text.portalCardStandard, value: 'standard' },
-                { label: text.portalCardCompact, value: 'compact' },
-              ]}
-              value={portalCardSize}
-            />
-          </SettingRow>
         </section>
+        </div>
+
+        <div className="settings-group">
+          <div className="settings-group-header">
+            <div className="settings-group-label">{text.shortcuts}</div>
+            <Button
+              onClick={() => void handleResetShortcuts()}
+              size="small"
+              type="text"
+            >
+              {text.shortcutReset}
+            </Button>
+          </div>
+          <section className="settings-section settings-group-card soha-elevated-surface">
+            <SettingRow
+              description={
+                globalShortcutState && !globalShortcutState.supported
+                  ? text.shortcutUnsupported
+                  : text.shortcutToggleWindowDesc
+              }
+              label={text.shortcutToggleWindow}
+            >
+              <span className="shortcut-row-label">
+                {globalShortcutState ? (
+                  !globalShortcutState.supported ? (
+                    <Tag>{text.shortcutDisabled}</Tag>
+                  ) : globalShortcutState.registered ? (
+                    <Tag color="green">{text.shortcutRegistered}</Tag>
+                  ) : (
+                    <Tag>{text.shortcutDisabled}</Tag>
+                  )
+                ) : null}
+                <ShortcutRecorder
+                  ariaLabel={text.shortcutToggleWindow}
+                  disabled={Boolean(globalShortcutState && !globalShortcutState.supported)}
+                  isMac={isMac}
+                  onChange={(next) => applyGlobalShortcut(next)}
+                  value={shortcuts.toggleWindow}
+                />
+              </span>
+            </SettingRow>
+            <SettingRow
+              description={text.shortcutCommandPaletteDesc}
+              label={text.shortcutCommandPalette}
+            >
+              <ShortcutRecorder
+                ariaLabel={text.shortcutCommandPalette}
+                isMac={isMac}
+                onChange={(next) => updateLocalShortcut('commandPalette', next)}
+                value={shortcuts.commandPalette}
+              />
+            </SettingRow>
+            <SettingRow
+              description={text.shortcutContextSearchDesc}
+              label={text.shortcutContextSearch}
+            >
+              <ShortcutRecorder
+                ariaLabel={text.shortcutContextSearch}
+                isMac={isMac}
+                onChange={(next) => updateLocalShortcut('contextSearch', next)}
+                value={shortcuts.contextSearch}
+              />
+            </SettingRow>
+            <SettingRow
+              description={text.shortcutQuickNavDesc}
+              label={text.shortcutQuickNav}
+            >
+              <Switch
+                aria-label={text.shortcutQuickNav}
+                checked={shortcuts.quickNavDigits}
+                onChange={(checked) => setShortcuts({ quickNavDigits: checked })}
+              />
+            </SettingRow>
+            {shortcutError ? (
+              <Alert showIcon title={shortcutError} type="warning" />
+            ) : null}
+          </section>
         </div>
 
         <div className="settings-group">

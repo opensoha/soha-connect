@@ -82,8 +82,28 @@ class TestMSIPackage(unittest.TestCase):
         self.assertIn("NOT UPGRADINGPRODUCTCODE", sequence["SohaRemove"].get("Condition"))
         self.assertEqual(package.find('.//{*}Shortcut').get("Arguments"), "launch")
 
+    def test_protocol_uses_the_installed_version_launcher(self):
+        package = xml.parse(BUILD / "msi/Product.wxs").find("{*}Package")
+        launcher = package.find(".//{*}Component[@Id='SohaLauncher']")
+        values = {
+            (value.get("Key"), value.get("Name")): (value.get("Root"), value.get("Value"))
+            for value in launcher.findall("{*}RegistryValue")
+        }
+        self.assertEqual(values[(r"Software\Classes\soha-connect", "URL Protocol")], ("HKLM", ""))
+        self.assertEqual(values[(r"Software\Classes\soha-connect\shell\open\command", None)],
+                         ("HKLM", '"[#SohaHelper]" launch'))
+
 
 class TestNSISPackage(unittest.TestCase):
+    def test_protocol_targets_the_active_executable_and_is_removed_on_uninstall(self):
+        nsis = (BUILD / "nsis/project.nsi").read_text(encoding="utf-8")
+        install, uninstall = nsis.split('Section "uninstall"', 1)
+        active = r'StrCpy $Active "$INSTDIR\versions\$Active"'
+        command = r"""WriteRegStr HKLM "${SOHA_PROTOCOL_KEY}\shell\open\command" "" '"$Active\${PRODUCT_EXECUTABLE}" "%1"'"""
+        self.assertIn(r'!define SOHA_PROTOCOL_KEY "Software\Classes\soha-connect"', install)
+        self.assertLess(install.index(active), install.index(command))
+        self.assertIn('DeleteRegKey HKLM "${SOHA_PROTOCOL_KEY}"', uninstall)
+
     def setUp(self):
         fixture = tempfile.TemporaryDirectory()
         self.addCleanup(fixture.cleanup)

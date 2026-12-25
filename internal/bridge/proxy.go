@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,12 +95,14 @@ type Host struct {
 	credentialsBlocked   atomic.Bool
 	credentialKeyring    keyring.Keyring
 	desktopAuthMu        sync.Mutex
+	pendingDeviceGrant   *pendingDeviceGrant
 	endpointOnboardingMu sync.Mutex
 	networkDisabled      bool
 	desktopAuthTimeout   time.Duration
 	rendererReady        sync.Once
 	nativeMu             sync.RWMutex
 	trayStateUpdate      func(desktop.TrayState)
+	globalShortcut       *desktop.GlobalShortcutController
 	windowControls       desktop.WindowControls
 	openLogDirectory     func() error
 	openBrowserURL       func(string) error
@@ -107,7 +110,6 @@ type Host struct {
 	nativeRuntime        *appRuntime
 	presetURL            string
 	hostedAllocatorURL   string
-	machineAllocations   appconfig.AllocationStore
 	hostedMu             sync.Mutex
 	hostedAllocation     *appconfig.AllocationStatus
 
@@ -201,6 +203,8 @@ func (h *Host) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		h.handleOpenLogDirectory(writer, request)
 	case request.URL.Path == hostPrefix+"/host/tray-state":
 		h.handleTrayState(writer, request)
+	case request.URL.Path == hostPrefix+"/host/global-shortcut":
+		h.handleGlobalShortcut(writer, request)
 	case request.URL.Path == windowControlsPrefix+"/state":
 		h.handleWindowState(writer, request)
 	case request.URL.Path == windowControlsPrefix+"/minimize",
@@ -211,6 +215,12 @@ func (h *Host) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		h.handleOpenBrowser(writer, request)
 	case request.URL.Path == hostPrefix+"/auth/desktop/start":
 		h.handleDesktopAuth(writer, request)
+	case request.URL.Path == hostPrefix+"/auth/device/start":
+		h.handleDeviceAuthStart(writer, request)
+	case request.URL.Path == hostPrefix+"/auth/device/poll":
+		h.handleDeviceAuthPoll(writer, request)
+	case request.URL.Path == hostPrefix+"/auth/device/cancel":
+		h.handleDeviceAuthCancel(writer, request)
 	case request.URL.Path == hostPrefix+"/network/onboarding":
 		h.handleEndpointOnboarding(writer, request)
 	case request.URL.Path == hostPrefix || strings.HasPrefix(request.URL.Path, hostPrefix+"/"):
@@ -273,20 +283,36 @@ func (h *Host) setTrayStateUpdate(update func(desktop.TrayState)) {
 	h.nativeMu.Unlock()
 }
 
+func (h *Host) setGlobalShortcut(controller *desktop.GlobalShortcutController) {
+	h.nativeMu.Lock()
+	h.globalShortcut = controller
+	h.nativeMu.Unlock()
+}
+
 func (h *Host) setRuntimeAPI(runtimeAPI http.Handler) {
 	h.nativeMu.Lock()
 	h.runtimeAPI = runtimeAPI
 	h.nativeMu.Unlock()
 }
 
+func (h *Host) UpdateReportedFacts(deviceType string, facts inventory.DeviceFacts) {
+	snapshot := facts
+	h.stateMu.Lock()
+	if deviceType != "" {
+		h.appInfo.DeviceType = deviceType
+	}
+	h.appInfo.ReportedFacts = &snapshot
+	h.stateMu.Unlock()
+}
+
 func (h *Host) currentState() hostState {
 	h.stateMu.RLock()
 	source := h.source
+	info := h.appInfo
 	h.stateMu.RUnlock()
 	h.nativeMu.RLock()
 	runtimeAPI := h.runtimeAPI
 	h.nativeMu.RUnlock()
-	info := h.appInfo
 	if runtimeHandler, ok := runtimeAPI.(*appRuntime); ok && runtimeHandler.updater != nil {
 		info.UpdateState = string(runtimeHandler.updater.State())
 	}
@@ -315,6 +341,11 @@ func (h *Host) hasPendingSwitch() bool {
 	return h.pending != nil
 }
 
+func isNativeAuthOnlyPath(rawPath string) bool {
+	clean := path.Clean(rawPath)
+	return strings.HasPrefix(clean, apiPrefix+"/auth/cli/device-")
+}
+
 func (h *Host) handleAPI(writer http.ResponseWriter, request *http.Request) {
 	if !isTrustedAppRequest(request) {
 		writeError(writer, http.StatusForbidden, "untrusted_origin", "Request origin is not allowed")
@@ -322,6 +353,10 @@ func (h *Host) handleAPI(writer http.ResponseWriter, request *http.Request) {
 	}
 	if isNativeEndpointOnboardingPath(request.URL.Path) {
 		writeError(writer, http.StatusForbidden, "endpoint_onboarding_native_only", "Endpoint onboarding uses the native service")
+		return
+	}
+	if isNativeAuthOnlyPath(request.URL.Path) {
+		writeError(writer, http.StatusForbidden, "auth_native_only", "Native authentication uses the host API")
 		return
 	}
 	h.sessionMu.Lock()
@@ -353,6 +388,10 @@ func (h *Host) handleAPI(writer http.ResponseWriter, request *http.Request) {
 }
 
 func (h *Host) handleState(writer http.ResponseWriter, request *http.Request) {
+	if !isTrustedAppRequest(request) {
+		writeError(writer, http.StatusForbidden, "untrusted_origin", "Request origin is not allowed")
+		return
+	}
 	if request.Method != http.MethodGet {
 		writeMethodNotAllowed(writer, http.MethodGet)
 		return
@@ -514,6 +553,51 @@ func (h *Host) handleTrayState(writer http.ResponseWriter, request *http.Request
 		update(*input)
 	}
 	writeData(writer, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (h *Host) handleGlobalShortcut(writer http.ResponseWriter, request *http.Request) {
+	if !isTrustedAppRequest(request) {
+		writeError(writer, http.StatusForbidden, "untrusted_origin", "Request origin is not allowed")
+		return
+	}
+	h.nativeMu.RLock()
+	ctrl := h.globalShortcut
+	h.nativeMu.RUnlock()
+	switch request.Method {
+	case http.MethodGet:
+		if ctrl == nil {
+			writeData(writer, http.StatusOK, desktop.GlobalShortcutState{Supported: false})
+			return
+		}
+		writeData(writer, http.StatusOK, ctrl.State())
+	case http.MethodPost:
+		if !validateHostMutation(writer, request) {
+			return
+		}
+		var input *struct {
+			Accelerator string `json:"accelerator"`
+		}
+		if err := decodeRequestJSON(request, &input); err != nil || input == nil {
+			writeError(writer, http.StatusBadRequest, "invalid_request", "Request body must be a global shortcut JSON object")
+			return
+		}
+		if _, err := desktop.NormalizeGlobalAccelerator(input.Accelerator); err != nil {
+			writeError(writer, http.StatusBadRequest, "invalid_shortcut", err.Error())
+			return
+		}
+		if ctrl == nil {
+			writeData(writer, http.StatusOK, desktop.GlobalShortcutState{Supported: false})
+			return
+		}
+		state, err := ctrl.Set(input.Accelerator)
+		if err != nil {
+			writeError(writer, http.StatusConflict, "shortcut_conflict", err.Error())
+			return
+		}
+		writeData(writer, http.StatusOK, state)
+	default:
+		writeError(writer, http.StatusMethodNotAllowed, "method_not_allowed", "Method is not allowed")
+	}
 }
 
 func (h *Host) handleOpenLogDirectory(writer http.ResponseWriter, request *http.Request) {
@@ -749,16 +833,17 @@ func (h *Host) newReverseProxy() *httputil.ReverseProxy {
 			proxyRequest.Out.Header.Set("X-Forwarded-Host", target.Host)
 			proxyRequest.Out.Header.Set("X-Forwarded-Proto", target.Scheme)
 			proxyRequest.Out.Header.Del("Origin")
+			cleanPath := path.Clean(proxyRequest.Out.URL.Path)
 			isAuthSessionRequest := proxyRequest.Out.Method == http.MethodPost &&
-				(proxyRequest.Out.URL.Path == "/api/v1/auth/login" ||
-					proxyRequest.Out.URL.Path == "/api/v1/auth/refresh" ||
-					(strings.HasPrefix(proxyRequest.Out.URL.Path, "/api/v1/auth/desktop/attempts/") &&
-						strings.HasSuffix(proxyRequest.Out.URL.Path, "/exchange")))
+				(cleanPath == "/api/v1/auth/login" ||
+					cleanPath == "/api/v1/auth/refresh" ||
+					(strings.HasPrefix(cleanPath, "/api/v1/auth/desktop/attempts/") &&
+						strings.HasSuffix(cleanPath, "/exchange")))
 			if isAuthSessionRequest {
 				proxyRequest.Out.Header.Set("Accept-Encoding", "identity")
 			}
 			if h.credentialsBlocked.Load() {
-				if proxyRequest.Out.Method == http.MethodPost && proxyRequest.Out.URL.Path == "/api/v1/auth/logout" {
+				if proxyRequest.Out.Method == http.MethodPost && cleanPath == "/api/v1/auth/logout" {
 					h.blockSession(target, "", authRequestGeneration(proxyRequest.Out))
 				}
 				proxyRequest.Out.Header.Del("Authorization")
@@ -766,10 +851,10 @@ func (h *Host) newReverseProxy() *httputil.ReverseProxy {
 				return
 			}
 			if proxyRequest.Out.Method == http.MethodPost &&
-				(proxyRequest.Out.URL.Path == "/api/v1/auth/refresh" || proxyRequest.Out.URL.Path == "/api/v1/auth/logout") {
+				(cleanPath == "/api/v1/auth/refresh" || cleanPath == "/api/v1/auth/logout") {
 				h.injectStoredRefreshCredential(proxyRequest.Out, target)
 			}
-			if proxyRequest.Out.Method == http.MethodPost && proxyRequest.Out.URL.Path == "/api/v1/auth/logout" {
+			if proxyRequest.Out.Method == http.MethodPost && cleanPath == "/api/v1/auth/logout" {
 				h.blockSession(target, "", authRequestGeneration(proxyRequest.Out))
 			}
 		},
@@ -796,12 +881,13 @@ func (h *Host) modifyProxyResponse(response *http.Response) error {
 	if event := proxyRejectionEvent(request, response.StatusCode); event != "" {
 		logging.Log.Warn("upstream request rejected", "component", "http_proxy", "event", "app.proxy.rejected", "reason", event, "status", response.StatusCode, "request_id", request.Header.Get("X-Request-ID"))
 	}
-	isPasswordLogin := request.Method == http.MethodPost && request.URL.Path == "/api/v1/auth/login"
-	isRefresh := request.Method == http.MethodPost && request.URL.Path == "/api/v1/auth/refresh"
-	isLogout := request.Method == http.MethodPost && request.URL.Path == "/api/v1/auth/logout"
+	cleanPath := path.Clean(request.URL.Path)
+	isPasswordLogin := request.Method == http.MethodPost && cleanPath == "/api/v1/auth/login"
+	isRefresh := request.Method == http.MethodPost && cleanPath == "/api/v1/auth/refresh"
+	isLogout := request.Method == http.MethodPost && cleanPath == "/api/v1/auth/logout"
 	isDesktopExchange := request.Method == http.MethodPost &&
-		strings.HasPrefix(request.URL.Path, "/api/v1/auth/desktop/attempts/") &&
-		strings.HasSuffix(request.URL.Path, "/exchange")
+		strings.HasPrefix(cleanPath, "/api/v1/auth/desktop/attempts/") &&
+		strings.HasSuffix(cleanPath, "/exchange")
 	if isRefresh && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
 		h.blockSession(requestTarget, auth.RequestRefreshToken(request), authRequestGeneration(request))
 		clearAuthCookieHeaders(response.Header, auth.RequiresSecureCookies(requestTarget))
@@ -857,14 +943,15 @@ func proxyRejectionEvent(request *http.Request, statusCode int) string {
 		return ""
 	}
 	if request.Method == http.MethodPost {
-		switch request.URL.Path {
+		cleanPath := path.Clean(request.URL.Path)
+		switch cleanPath {
 		case "/api/v1/auth/login":
 			return "auth_login_rejected"
 		case "/api/v1/auth/refresh":
 			return "session_refresh_rejected"
 		}
-		if strings.HasPrefix(request.URL.Path, "/api/v1/auth/desktop/attempts/") &&
-			strings.HasSuffix(request.URL.Path, "/exchange") {
+		if strings.HasPrefix(cleanPath, "/api/v1/auth/desktop/attempts/") &&
+			strings.HasSuffix(cleanPath, "/exchange") {
 			return "desktop_auth_exchange_rejected"
 		}
 	}
@@ -873,15 +960,21 @@ func proxyRejectionEvent(request *http.Request, statusCode int) string {
 
 func (h *Host) markAuthenticated(requestTarget *url.URL, refreshToken string, scope auth.ResponseScope) bool {
 	h.sessionMu.Lock()
+	authenticated := h.markAuthenticatedLocked(requestTarget, refreshToken, scope)
+	h.sessionMu.Unlock()
+	if authenticated {
+		h.publishNativeUIScope()
+	}
+	return authenticated
+}
+
+func (h *Host) markAuthenticatedLocked(requestTarget *url.URL, refreshToken string, scope auth.ResponseScope) bool {
 	if requestTarget == nil || requestTarget != h.target.Load() || scope.Generation != h.nativeScope.Generation {
-		h.sessionMu.Unlock()
 		return false
 	}
 	h.persistAuthenticatedLocked(requestTarget, refreshToken)
 	h.advanceNativeUIScopeGenerationLocked()
 	h.setAuthenticatedNativeUIScopeLocked(requestTarget, scope)
-	h.sessionMu.Unlock()
-	h.publishNativeUIScope()
 	return true
 }
 

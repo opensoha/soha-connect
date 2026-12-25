@@ -3,25 +3,7 @@ package endpointservice
 import (
 	"fmt"
 	"net/netip"
-	"strings"
 )
-
-func renderWireGuardConfig(plan TunnelPlan) []byte {
-	var config strings.Builder
-	fmt.Fprintf(&config, "[Interface]\nPrivateKey = %s\nAddress = %s\n", plan.PrivateKey, strings.Join(plan.Addresses, ", "))
-	if len(plan.DNSServers) != 0 {
-		fmt.Fprintf(&config, "DNS = %s\n", strings.Join(plan.DNSServers, ", "))
-	}
-	fmt.Fprintf(&config, "MTU = %d\n", plan.MTU)
-	for _, peer := range tunnelPeers(plan.Peer, plan.Peers) {
-		fmt.Fprintf(&config, "\n[Peer]\nPublicKey = %s\nAllowedIPs = %s\n", peer.PublicKey, strings.Join(peer.AllowedIPs, ", "))
-		if peer.Endpoint != "" {
-			fmt.Fprintf(&config, "Endpoint = %s\n", peer.Endpoint)
-		}
-		fmt.Fprintf(&config, "PersistentKeepalive = %d\n", peer.PersistentKeepaliveSeconds)
-	}
-	return []byte(config.String())
-}
 
 func verifyRouteSet(actual []netip.Prefix, required, allowedExtras []string) error {
 	allowed := make(map[string]struct{}, len(required)+len(allowedExtras))
